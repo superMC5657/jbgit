@@ -2025,3 +2025,576 @@ fn uppercase_global_shortcuts_work_unshadowed_across_all_non_editor_panes() {
         }
     }
 }
+
+#[test]
+fn log_filter_bar_keyboard_navigation_chords_and_empty_context_menu() {
+    use crate::log_view::{FilterBarItem, FilterField};
+    use crossterm::event::{KeyCode, KeyModifiers};
+    use jbgit_core::BranchFilter;
+
+    let mut ts = TestSession::with_snapshot(snapshot());
+    ts.dispatch(Action::SwitchTab(WorkspaceTab::Log));
+    ts.dispatch(Action::FocusPane(PaneId::LogCommitTable));
+    let _ = ts.render(120, 30);
+
+    // `/` focuses filter text; `Tab` walks every focusable item in order.
+    ts.send_key(KeyCode::Char('/'), KeyModifiers::NONE);
+    assert!(ts.state().log.filter.editing_text);
+    assert_eq!(ts.state().log.filter.bar_focus, Some(FilterBarItem::Text));
+
+    let expected_order = [
+        FilterBarItem::Regex,
+        FilterBarItem::Case,
+        FilterBarItem::Chip(FilterField::Branch),
+        FilterBarItem::Chip(FilterField::User),
+        FilterBarItem::Chip(FilterField::Date),
+        FilterBarItem::Chip(FilterField::Paths),
+        FilterBarItem::NoMerges,
+        FilterBarItem::Presentation,
+    ];
+    for expected in expected_order {
+        ts.send_key(KeyCode::Tab, KeyModifiers::NONE);
+        assert!(!ts.state().log.filter.editing_text);
+        assert_eq!(ts.state().log.filter.bar_focus, Some(expected));
+    }
+
+    // Footer switches into FilterBarNav hints while a non-text bar item is focused.
+    let footer_buf = ts.render(120, 30);
+    let footer_line = row_text(&footer_buf, 29);
+    assert!(
+        footer_line.contains("Tab") && footer_line.contains("Esc"),
+        "expected FilterBarNav footer hints, got: {footer_line}"
+    );
+
+    // BackTab steps backwards to Regex and Enter toggles it.
+    for _ in 0..7 {
+        ts.send_key(KeyCode::BackTab, KeyModifiers::SHIFT);
+    }
+    assert_eq!(ts.state().log.filter.bar_focus, Some(FilterBarItem::Regex));
+    ts.send_key(KeyCode::Enter, KeyModifiers::NONE);
+    assert!(ts.state().log.filter.spec.text.regex);
+
+    // Step to Branch chip, press Enter to open popup, Esc closes popup, Del clears active chip.
+    ts.send_key(KeyCode::Tab, KeyModifiers::NONE); // Case
+    ts.send_key(KeyCode::Tab, KeyModifiers::NONE); // Branch
+    assert_eq!(
+        ts.state().log.filter.bar_focus,
+        Some(FilterBarItem::Chip(FilterField::Branch))
+    );
+    let _ = ts.render(120, 30);
+    ts.send_key(KeyCode::Enter, KeyModifiers::NONE);
+    assert!(matches!(
+        ts.state().modal_stack.last(),
+        Some(ModalLayer::FilterEditor {
+            field: FilterField::Branch,
+            ..
+        })
+    ));
+    ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
+    assert!(ts.state().modal_stack.is_empty());
+
+    // Apply a branch filter and verify ClearAll appears and Del clears the focused chip.
+    ts.state_mut().log.filter.spec.branch = BranchFilter::parse("main");
+    let items = ts.state().log.filter.focusable_items(false);
+    assert!(items.contains(&FilterBarItem::ClearAll));
+    ts.state_mut()
+        .log
+        .filter
+        .set_bar_focus(Some(FilterBarItem::Chip(FilterField::Branch)));
+    ts.send_key(KeyCode::Delete, KeyModifiers::NONE);
+    assert!(ts.state().log.filter.spec.branch.is_empty());
+
+    // Esc exits FilterBarNav cleanly.
+    ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
+    assert_eq!(ts.state().log.filter.bar_focus, None);
+
+    // Direct `z` chords open each filter / presentation menu on keyboard.
+    for (ch, mods, expected_field) in [
+        ('B', KeyModifiers::SHIFT, FilterField::Branch),
+        ('U', KeyModifiers::SHIFT, FilterField::User),
+        ('D', KeyModifiers::SHIFT, FilterField::Date),
+        ('P', KeyModifiers::SHIFT, FilterField::Paths),
+    ] {
+        ts.send_key(KeyCode::Char('z'), KeyModifiers::NONE);
+        ts.send_key(KeyCode::Char(ch), mods);
+        assert!(
+            matches!(
+                ts.state().modal_stack.last(),
+                Some(ModalLayer::FilterEditor { field, .. }) if *field == expected_field
+            ),
+            "expected FilterEditor({expected_field:?}) after `z {ch}`"
+        );
+        ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
+        assert!(ts.state().modal_stack.is_empty());
+    }
+
+    ts.send_key(KeyCode::Char('z'), KeyModifiers::NONE);
+    ts.send_key(KeyCode::Char('p'), KeyModifiers::NONE);
+    assert!(matches!(
+        ts.state().modal_stack.last(),
+        Some(ModalLayer::ContextMenu { .. })
+    ));
+    ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
+
+    // `.` on LogCommitTable exposes `Filter…` even when filtered commits are empty.
+    ts.send_key(KeyCode::Char('.'), KeyModifiers::NONE);
+    let has_filter = matches!(
+        ts.state().modal_stack.last(),
+        Some(ModalLayer::ContextMenu { items, .. })
+            if items.iter().any(|item| matches!(item.kind, crate::app::ContextMenuEntryKind::Submenu(_)) && item.label.contains("Filter"))
+    );
+    assert!(has_filter, "populated Log menu must expose Filter submenu");
+    ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
+
+    // Filter commits to 0 rows and verify `.` still opens a fallback menu with Filter…
+    ts.state_mut().log.graph.cached = None;
+    ts.send_key(KeyCode::Char('.'), KeyModifiers::NONE);
+    let empty_has_menu = matches!(
+        ts.state().modal_stack.last(),
+        Some(ModalLayer::ContextMenu { items, .. }) if !items.is_empty()
+    );
+    assert!(
+        empty_has_menu,
+        "empty LogCommitTable must still open a context menu on `.`"
+    );
+}
+
+#[test]
+fn commit_options_and_undo_last_commit_are_keyboard_reachable() {
+    use crossterm::event::{KeyCode, KeyModifiers};
+    use jbgit_core::{RequestSlotId, StageStatusSnapshot};
+    use jbgit_engine::{CommitPrecheckInfo, EngineEvent, TaskRequest};
+    use std::sync::Arc;
+
+    let mut ts = TestSession::with_snapshot(snapshot());
+    ts.dispatch(Action::SwitchTab(WorkspaceTab::Commit));
+    ts.dispatch(Action::FocusPane(PaneId::CommitChangesTree));
+    let _ = ts.render(120, 30);
+
+    // Hooks present -> Alt+h toggles Run Commit Hooks.
+    let pre_ep = ts
+        .state()
+        .request_slots
+        .latest(RequestSlotId::CommitPrecheck)
+        .max(1);
+    ts.deliver_engine_event(EngineEvent::CommitPrecheckLoaded {
+        info: CommitPrecheckInfo {
+            has_commit_hooks: true,
+            ..Default::default()
+        },
+        epoch: pre_ep,
+    });
+    assert!(ts.state().stage_workbench.precheck().has_commit_hooks);
+    let initial_hooks = ts.state().stage_workbench.run_hooks();
+    ts.send_key(KeyCode::Char('h'), KeyModifiers::ALT);
+    assert_eq!(ts.state().stage_workbench.run_hooks(), !initial_hooks);
+
+    // No hooks present -> Alt+h emits status notice.
+    ts.deliver_engine_event(EngineEvent::CommitPrecheckLoaded {
+        info: CommitPrecheckInfo {
+            has_commit_hooks: false,
+            ..Default::default()
+        },
+        epoch: pre_ep + 1,
+    });
+    ts.send_key(KeyCode::Char('h'), KeyModifiers::ALT);
+    assert!(ts.state().status_notice.is_some());
+
+    // Alt+y toggles Allow Empty.
+    let initial_empty = ts.state().stage_workbench.allow_empty();
+    ts.send_key(KeyCode::Char('y'), KeyModifiers::ALT);
+    assert_eq!(ts.state().stage_workbench.allow_empty(), !initial_empty);
+
+    // Alt+i toggles Author override and focuses CommitMessageEditor; Esc exits author input.
+    ts.send_key(KeyCode::Char('i'), KeyModifiers::ALT);
+    assert!(ts.state().stage_workbench.show_author_input());
+    assert_eq!(ts.state().focused_pane, PaneId::CommitMessageEditor);
+    ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
+    assert!(!ts.state().stage_workbench.editing_author());
+
+    // Populate CommitChangesTree and verify `.` exposes `Commit Options…`.
+    let stage_ep = ts
+        .state()
+        .request_slots
+        .latest(RequestSlotId::StageStatus)
+        .max(1);
+    ts.deliver_engine_event(EngineEvent::StageStatusLoaded {
+        status: Arc::new(StageStatusSnapshot {
+            staged: vec![jbgit_core::StageEntry {
+                path: "a.rs".into(),
+                old_path: None,
+                kind: jbgit_core::FileStatusKind::Modified,
+            }],
+            ..Default::default()
+        }),
+        epoch: stage_ep,
+    });
+    ts.dispatch(Action::FocusPane(PaneId::CommitChangesTree));
+    ts.send_key(KeyCode::Char('.'), KeyModifiers::NONE);
+    let has_options = matches!(
+        ts.state().modal_stack.last(),
+        Some(ModalLayer::ContextMenu { items, .. })
+            if items.iter().any(|item| matches!(item.kind, crate::app::ContextMenuEntryKind::Submenu(_)) && item.label.contains("Commit Options"))
+    );
+    assert!(has_options, "stage menu must expose Commit Options submenu");
+    ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
+
+    // Clear CommitChangesTree and verify `.` still opens Commit Options / Undo fallback menu.
+    ts.deliver_engine_event(EngineEvent::StageStatusLoaded {
+        status: Arc::new(StageStatusSnapshot::default()),
+        epoch: stage_ep + 1,
+    });
+    ts.send_key(KeyCode::Char('.'), KeyModifiers::NONE);
+    let empty_has_menu = matches!(
+        ts.state().modal_stack.last(),
+        Some(ModalLayer::ContextMenu { items, .. }) if !items.is_empty()
+    );
+    assert!(
+        empty_has_menu,
+        "empty CommitChangesTree must open Commit Options / Undo menu on `.`"
+    );
+    ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
+
+    // Alt+Shift+U invokes UndoLastCommit (either task request or safety confirmation dialog).
+    let _ = ts.take_requests();
+    ts.send_key(KeyCode::Char('U'), KeyModifiers::ALT | KeyModifiers::SHIFT);
+    let triggered_task = ts
+        .take_requests()
+        .iter()
+        .any(|(r, _)| matches!(r, TaskRequest::UndoLastCommit));
+    let opened_dialog = matches!(ts.state().modal_stack.last(), Some(ModalLayer::Dialog(_)));
+    assert!(
+        triggered_task || opened_dialog,
+        "UndoLastCommit chord must trigger TaskRequest::UndoLastCommit or safety confirmation dialog"
+    );
+}
+
+#[test]
+fn tree_multi_select_works_via_keyboard_in_commit_and_branches_across_presets() {
+    use crate::config::{KeymapConfig, KeymapPreset};
+    use crossterm::event::{KeyCode, KeyModifiers};
+    use jbgit_core::{FileStatusKind, StageEntry, StageStatusSnapshot};
+    use jbgit_engine::EngineEvent;
+    use std::sync::Arc;
+
+    let mut ts = TestSession::with_snapshot(snapshot());
+    ts.dispatch(Action::SwitchTab(WorkspaceTab::Commit));
+    ts.dispatch(Action::FocusPane(PaneId::CommitChangesTree));
+    ts.deliver_engine_event(EngineEvent::StageStatusLoaded {
+        status: Arc::new(StageStatusSnapshot {
+            staged: vec![
+                StageEntry {
+                    path: "one.rs".into(),
+                    old_path: None,
+                    kind: FileStatusKind::Modified,
+                },
+                StageEntry {
+                    path: "two.rs".into(),
+                    old_path: None,
+                    kind: FileStatusKind::Modified,
+                },
+                StageEntry {
+                    path: "three.rs".into(),
+                    old_path: None,
+                    kind: FileStatusKind::Modified,
+                },
+            ],
+            ..Default::default()
+        }),
+        epoch: 1,
+    });
+    let _ = ts.render(120, 30);
+
+    // Move onto first file row (`one.rs`), toggle with `m`, extend with `Shift+Down`, clear with `Esc`.
+    ts.send_key(KeyCode::Down, KeyModifiers::NONE);
+    ts.send_key(KeyCode::Char('m'), KeyModifiers::NONE);
+    assert_eq!(ts.state().stage_workbench.multi_selected().len(), 1);
+    ts.send_key(KeyCode::Down, KeyModifiers::SHIFT);
+    assert!(ts.state().stage_workbench.multi_selected().len() >= 2);
+    ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
+    assert!(ts.state().stage_workbench.multi_selected().is_empty());
+
+    // LogBranchesTree: Insert + Shift+Down + Esc work in both Default and Jetbrains (`tree_speed_search = true`) presets.
+    for preset in [KeymapPreset::Default, KeymapPreset::Jetbrains] {
+        ts.state_mut().config.keymap = KeymapConfig::for_preset(preset.clone());
+        ts.dispatch(Action::SwitchTab(WorkspaceTab::Log));
+        ts.dispatch(Action::FocusPane(PaneId::LogBranchesTree));
+        let _ = ts.render(120, 30);
+
+        ts.send_key(KeyCode::Insert, KeyModifiers::NONE);
+        assert_eq!(
+            ts.state().log.branches.multi.len(),
+            1,
+            "Insert must toggle branch multi-select under {preset:?}"
+        );
+        ts.send_key(KeyCode::Down, KeyModifiers::SHIFT);
+        assert!(
+            ts.state().log.branches.multi.len() >= 2,
+            "Shift+Down must extend branch multi-select under {preset:?}"
+        );
+        ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
+        assert!(
+            ts.state().log.branches.multi.is_empty(),
+            "Esc must clear branch multi-select under {preset:?}"
+        );
+    }
+}
+
+#[test]
+fn splitters_resize_and_reset_via_keyboard_in_views_and_modals() {
+    use crossterm::event::{KeyCode, KeyModifiers};
+    use jbgit_core::SplitterId;
+
+    let mut ts = TestSession::with_snapshot(snapshot());
+
+    // Log main horizontal splitter (`LogCommitTable` -> `LogRightHorizontal`)
+    ts.dispatch(Action::SwitchTab(WorkspaceTab::Log));
+    ts.dispatch(Action::FocusPane(PaneId::LogCommitTable));
+    let _ = ts.render(120, 30);
+    let initial_log_ratio = ts.state().splitters.ratio(SplitterId::LogRightHorizontal);
+    ts.send_key(KeyCode::Right, KeyModifiers::ALT | KeyModifiers::SHIFT);
+    let widened_log_ratio = ts.state().splitters.ratio(SplitterId::LogRightHorizontal);
+    assert!(widened_log_ratio > initial_log_ratio);
+    ts.send_key(KeyCode::Char('0'), KeyModifiers::ALT);
+    let reset_log_ratio = ts.state().splitters.ratio(SplitterId::LogRightHorizontal);
+    assert!((reset_log_ratio - initial_log_ratio).abs() < 0.01);
+
+    // Commit main horizontal splitter
+    ts.dispatch(Action::SwitchTab(WorkspaceTab::Commit));
+    ts.dispatch(Action::FocusPane(PaneId::CommitChangesTree));
+    let _ = ts.render(120, 30);
+    let initial_commit_ratio = ts.state().splitters.ratio(SplitterId::CommitMainHorizontal);
+    ts.send_key(KeyCode::Left, KeyModifiers::ALT | KeyModifiers::SHIFT);
+    let narrowed_commit_ratio = ts.state().splitters.ratio(SplitterId::CommitMainHorizontal);
+    assert!(narrowed_commit_ratio < initial_commit_ratio);
+    ts.send_key(KeyCode::Char('0'), KeyModifiers::ALT);
+    let reset_commit_ratio = ts.state().splitters.ratio(SplitterId::CommitMainHorizontal);
+    assert!((reset_commit_ratio - initial_commit_ratio).abs() < 0.01);
+
+    // Reflog modal splitters (`Alt+Shift+Arrows` & `Alt+0`)
+    ts.dispatch(Action::OpenReflog("HEAD".into()));
+    let _ = ts.render(120, 30);
+    assert!(ts.state().modal_stack.reflog().is_some());
+    let initial_reflog_h = ts.state().splitters.ratio(SplitterId::ReflogHorizontal);
+    ts.send_key(KeyCode::Right, KeyModifiers::ALT | KeyModifiers::SHIFT);
+    assert!(ts.state().splitters.ratio(SplitterId::ReflogHorizontal) > initial_reflog_h);
+    ts.send_key(KeyCode::Char('0'), KeyModifiers::ALT);
+    assert!(
+        (ts.state().splitters.ratio(SplitterId::ReflogHorizontal) - initial_reflog_h).abs() < 0.01
+    );
+    ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
+
+    // File History modal splitters (`Alt+Shift+Arrows` & `Alt+0`)
+    ts.dispatch(Action::OpenFileHistory {
+        path: "README.md".into(),
+        start_oid: None,
+        follow_renames: true,
+        line_range: None,
+    });
+    let _ = ts.render(120, 30);
+    assert!(ts.state().modal_stack.file_history().is_some());
+    let initial_fh_h = ts
+        .state()
+        .splitters
+        .ratio(SplitterId::FileHistoryHorizontal);
+    ts.send_key(KeyCode::Left, KeyModifiers::ALT | KeyModifiers::SHIFT);
+    assert!(
+        ts.state()
+            .splitters
+            .ratio(SplitterId::FileHistoryHorizontal)
+            < initial_fh_h
+    );
+    ts.send_key(KeyCode::Char('0'), KeyModifiers::ALT);
+    assert!(
+        (ts.state()
+            .splitters
+            .ratio(SplitterId::FileHistoryHorizontal)
+            - initial_fh_h)
+            .abs()
+            < 0.01
+    );
+}
+
+#[test]
+fn active_actions_have_i18n_and_valid_presets() {
+    use crate::config::{KeymapConfig, KeymapPreset, KeymapScope};
+    use crate::i18n::{EMBEDDED_EN_US, EMBEDDED_ZH_CN};
+    use crate::keymap::KeyAction;
+
+    fn get_nested<'a>(root: &'a toml::Value, dot_key: &str) -> Option<&'a str> {
+        let mut cur = root;
+        for seg in dot_key.split('.') {
+            cur = cur.get(seg)?;
+        }
+        cur.as_str()
+    }
+
+    let en: toml::Value = toml::from_str(EMBEDDED_EN_US).expect("valid en-US.toml");
+    let zh: toml::Value = toml::from_str(EMBEDDED_ZH_CN).expect("valid zh-CN.toml");
+
+    for action in KeyAction::all_active() {
+        let help_key = format!("help.action.{}", action.as_str());
+        assert!(
+            get_nested(&en, &help_key).is_some(),
+            "missing en-US key {help_key}"
+        );
+        assert!(
+            get_nested(&zh, &help_key).is_some(),
+            "missing zh-CN key {help_key}"
+        );
+        if let Some(pill_key) = action.footer_pill_key() {
+            assert!(
+                get_nested(&en, pill_key).is_some(),
+                "missing en-US pill {pill_key}"
+            );
+            assert!(
+                get_nested(&zh, pill_key).is_some(),
+                "missing zh-CN pill {pill_key}"
+            );
+        }
+    }
+
+    for preset in [
+        KeymapPreset::Default,
+        KeymapPreset::Jetbrains,
+        KeymapPreset::Vim,
+    ] {
+        let cfg = KeymapConfig::for_preset(preset.clone());
+        for scope in KeymapScope::ALL {
+            for b in cfg.bindings_for(scope) {
+                assert!(
+                    !matches!(b.run, KeyAction::Unknown(_)),
+                    "unknown action in {preset:?}/{scope:?}: {:?}",
+                    b.run
+                );
+                if !b.on.is_empty() {
+                    assert!(
+                        b.parsed_seq().is_some(),
+                        "unparseable key {:?} in {preset:?}/{scope:?}",
+                        b.on
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn review_fixes_keyboard_reachability_and_routing_work_end_to_end() {
+    use crate::keymap::{KeyAction, catalog};
+    use crossterm::event::{KeyCode, KeyModifiers};
+    use jbgit_core::SplitterId;
+    use jbgit_engine::EngineEvent;
+    use std::sync::Arc;
+
+    let mut ts = TestSession::with_snapshot(snapshot());
+
+    // 1. Splitter resize & reset work even while Log filter text box has focus.
+    ts.dispatch(Action::SwitchTab(WorkspaceTab::Log));
+    ts.dispatch(Action::FocusPane(PaneId::LogCommitTable));
+    let _ = ts.render(120, 30);
+    ts.send_key(KeyCode::Char('/'), KeyModifiers::NONE);
+    assert!(ts.state().log.filter.editing_text);
+    let before = ts.state().splitters.ratio(SplitterId::LogRightHorizontal);
+    ts.send_key(KeyCode::Right, KeyModifiers::ALT | KeyModifiers::SHIFT);
+    assert!(ts.state().splitters.ratio(SplitterId::LogRightHorizontal) > before);
+    ts.send_key(KeyCode::Char('0'), KeyModifiers::ALT);
+    assert!((ts.state().splitters.ratio(SplitterId::LogRightHorizontal) - before).abs() < 0.01);
+    ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
+
+    // 2. LogBranchesTree: `m` toggles multi-select in Default preset, and Shift+Down extends
+    //    multi-select even while branch search mode (`branches.searching`) is active.
+    ts.dispatch(Action::FocusPane(PaneId::LogBranchesTree));
+    ts.send_key(KeyCode::Char('m'), KeyModifiers::NONE);
+    assert_eq!(ts.state().log.branches.multi.len(), 1);
+    ts.send_key(KeyCode::Char('/'), KeyModifiers::NONE);
+    assert!(ts.state().log.branches.searching);
+    ts.send_key(KeyCode::Down, KeyModifiers::SHIFT);
+    assert!(ts.state().log.branches.multi.len() >= 2);
+    ts.send_key(KeyCode::Esc, KeyModifiers::NONE); // exit search
+    ts.send_key(KeyCode::Esc, KeyModifiers::NONE); // clear multi
+
+    // 3. BranchesPopup: `Alt+S` opens the settings context menu.
+    ts.send_key(KeyCode::Char('B'), KeyModifiers::SHIFT);
+    assert!(matches!(
+        ts.state().modal_stack.last(),
+        Some(ModalLayer::BranchesPopup { .. })
+    ));
+    ts.send_key(KeyCode::Char('s'), KeyModifiers::ALT);
+    assert!(matches!(
+        ts.state().modal_stack.last(),
+        Some(ModalLayer::ContextMenu { items, .. }) if !items.is_empty()
+    ));
+    ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
+    ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
+
+    // 4. Commit view: `f` toggles diff preview collapse, `Alt+t` triggers Stash All, and
+    //    OngoingContinue / OngoingSkip / OngoingAbort become applicable when rebasing.
+    ts.dispatch(Action::SwitchTab(WorkspaceTab::Commit));
+    ts.dispatch(Action::FocusPane(PaneId::CommitChangesTree));
+    let _ = ts.render(120, 30);
+    let was_collapsed = ts.state().stage_workbench.diff_collapsed();
+    ts.send_key(KeyCode::Char('f'), KeyModifiers::NONE);
+    assert_eq!(ts.state().stage_workbench.diff_collapsed(), !was_collapsed);
+    ts.send_key(KeyCode::Char('f'), KeyModifiers::NONE);
+    assert_eq!(ts.state().stage_workbench.diff_collapsed(), was_collapsed);
+
+    let _ = ts.take_requests();
+    ts.send_key(KeyCode::Char('t'), KeyModifiers::ALT);
+    assert!(
+        ts.take_requests().iter().any(|(r, _)| {
+            matches!(
+                r,
+                jbgit_engine::TaskRequest::RunGitOp {
+                    op: jbgit_core::GitOp::StashPush { .. }
+                }
+            )
+        }),
+        "StashAll (`Alt+t`) must dispatch GitOp::StashPush"
+    );
+
+    let mut rebase_snap = snapshot();
+    rebase_snap.state = jbgit_core::RepositoryState::Rebase {
+        progress: Some((1, 2)),
+        branch: Some("feat".into()),
+    };
+    let snap_ep = ts
+        .state()
+        .request_slots
+        .latest(jbgit_core::RequestSlotId::RepoSnapshot)
+        .max(1);
+    ts.deliver_engine_event(EngineEvent::RepoSnapshotLoaded {
+        snapshot: Arc::new(rebase_snap),
+        epoch: snap_ep,
+    });
+    assert!(catalog::is_action_applicable(
+        &KeyAction::OngoingContinue,
+        ts.state()
+    ));
+    assert!(catalog::is_action_applicable(
+        &KeyAction::OngoingSkip,
+        ts.state()
+    ));
+    assert!(catalog::is_action_applicable(
+        &KeyAction::OngoingAbort,
+        ts.state()
+    ));
+
+    // Commit `.` menu shows Ongoing submenu when an ongoing operation is active.
+    let expected_ongoing = ts
+        .state()
+        .i18n
+        .ongoing_title(jbgit_core::OngoingKind::Rebase)
+        .to_string();
+    ts.send_key(KeyCode::Char('.'), KeyModifiers::NONE);
+    let has_ongoing_menu = matches!(
+        ts.state().modal_stack.last(),
+        Some(ModalLayer::ContextMenu { items, .. })
+            if items.iter().any(|item| matches!(item.kind, crate::app::ContextMenuEntryKind::Submenu(_))
+                && item.label.contains(&expected_ongoing))
+    );
+    assert!(
+        has_ongoing_menu,
+        "Commit `.` menu must include ongoing '{expected_ongoing}' submenu"
+    );
+}

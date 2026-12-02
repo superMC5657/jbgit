@@ -317,7 +317,7 @@ impl LogWorkbench {
             self.details.diff.zoomed = false;
         }
         self.details.diff.search.editing = false;
-        self.filter.editing_text = false;
+        self.filter.set_bar_focus(None);
         self.speed_search.editing = false;
         self.branches.searching = false;
     }
@@ -835,6 +835,26 @@ impl LogWorkbench {
                     self.branches.selected = *idx;
                 }
             }
+            Action::BranchesExtendMulti(delta) => {
+                let len = self.branches.rows.len();
+                if len > 0 {
+                    let cur = self.branches.selected.min(len - 1);
+                    if self.branches.multi.is_empty()
+                        && let Some(row) = self.branches.rows.get(cur).copied()
+                    {
+                        let key = self.branches.model.nodes[row.node].key.clone();
+                        self.branches.toggle_multi(&key);
+                    }
+                    let next = (cur as isize + *delta).clamp(0, len as isize - 1) as usize;
+                    self.branches.selected = next;
+                    if let Some(row) = self.branches.rows.get(next).copied() {
+                        let key = self.branches.model.nodes[row.node].key.clone();
+                        if !self.branches.multi.contains(&key) {
+                            self.branches.toggle_multi(&key);
+                        }
+                    }
+                }
+            }
             Action::BranchesApplyFilter => {
                 let names = self.branches.filter_ref_names();
                 if !names.is_empty() {
@@ -969,7 +989,17 @@ impl LogWorkbench {
         match action {
             Action::FocusFilterText => {
                 *ctx.focused_pane = PaneId::LogCommitTable;
-                self.filter.editing_text = true;
+                self.filter.focus_text();
+            }
+            Action::FilterBarStep(delta) => {
+                *ctx.focused_pane = PaneId::LogCommitTable;
+                self.flush_pending_text_filter(ctx);
+                self.filter
+                    .step_bar_focus(*delta, self.branch_compare.is_some());
+            }
+            Action::FilterBarBlur => {
+                self.filter.set_bar_focus(None);
+                self.flush_pending_text_filter(ctx);
             }
             Action::FilterTextInput(ch) => {
                 self.filter.push_text_char(*ch, ctx.now);
@@ -1034,7 +1064,7 @@ impl LogWorkbench {
                 );
             }
             Action::LogSpeedSearchOpen => {
-                self.filter.editing_text = false;
+                self.filter.set_bar_focus(None);
                 self.speed_search.open();
                 *ctx.focused_pane = PaneId::LogCommitTable;
                 self.speed_search.graph_revision = self.graph.visible_revision;
@@ -1219,6 +1249,8 @@ impl LogWorkbench {
             Action::ClearAllFilters => {
                 self.filter.saved_before_dir_history = None;
                 self.filter.spec = Default::default();
+                self.branch_compare = None;
+                self.details.compare_override = None;
                 self.on_filter_changed(
                     ctx.snap,
                     ctx.branch_colors,
@@ -1877,6 +1909,18 @@ impl LogWorkbench {
                     key,
                 });
             }
+        }
+    }
+
+    fn flush_pending_text_filter(&mut self, ctx: &mut LogDispatchCtx<'_>) {
+        if self.filter.text_apply_at.take().is_some() {
+            self.on_filter_changed(
+                ctx.snap,
+                ctx.branch_colors,
+                ctx.async_graph_enabled,
+                ctx.i18n,
+                ctx.status_notice,
+            );
         }
     }
 }

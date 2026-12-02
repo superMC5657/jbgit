@@ -31,6 +31,7 @@ pub type CommandResult = Result<Vec<Action>, String>;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ContextMode {
     FilterTextEditing,
+    FilterBarNav,
     BranchSpeedSearch,
     ZoomedDiff,
     CommitEditor { editing_author: bool },
@@ -53,18 +54,29 @@ pub struct NormalStructuralHints {
     pub help_trailing: Option<StructuralHint>,
 }
 
-const COMMIT_EDITOR_ACTIONS: [KeyAction; 6] = [
+const COMMIT_EDITOR_ACTIONS: [KeyAction; 12] = [
     KeyAction::Commit,
     KeyAction::CommitAndPush,
     KeyAction::ToggleAmend,
     KeyAction::ToggleSignoff,
+    KeyAction::ToggleHooks,
+    KeyAction::ToggleAllowEmpty,
+    KeyAction::ToggleAuthor,
+    KeyAction::CycleGpgSign,
     KeyAction::CommitHistory,
     KeyAction::EditCommitMessageExternal,
+    KeyAction::ToggleCommitDiff,
+    KeyAction::StashAllChanges,
 ];
 
-const ADVANCED_TOOL_ACTIONS: [KeyAction; 10] = [
+const ADVANCED_TOOL_ACTIONS: [KeyAction; 15] = [
     KeyAction::CloneRepository,
     KeyAction::CycleGpgSign,
+    KeyAction::UndoLastCommit,
+    KeyAction::OngoingContinue,
+    KeyAction::OngoingSkip,
+    KeyAction::OngoingAbort,
+    KeyAction::ResetPaneLayout,
     KeyAction::Palette,
     KeyAction::ToggleGlyphMode,
     KeyAction::CycleGraphRenderer,
@@ -86,6 +98,9 @@ pub const fn advanced_tool_actions() -> &'static [KeyAction] {
 pub fn context_mode(state: &AppState) -> ContextMode {
     if state.active_tab == WorkspaceTab::Log && state.log.filter.editing_text {
         return ContextMode::FilterTextEditing;
+    }
+    if state.active_tab == WorkspaceTab::Log && state.log.filter.bar_focus.is_some() {
+        return ContextMode::FilterBarNav;
     }
     if state.active_tab == WorkspaceTab::Log
         && state.focused_pane == PaneId::LogBranchesTree
@@ -127,6 +142,38 @@ pub fn filter_editing_hints(state: &AppState) -> Vec<StructuralHint> {
         StructuralHint {
             key: "Alt+C".into(),
             label: t("view.footer.pill.case"),
+            action: None,
+        },
+        StructuralHint {
+            key: "Tab".into(),
+            label: t("view.footer.pill.filter_chips"),
+            action: None,
+        },
+    ]
+}
+
+pub fn filter_bar_nav_hints(state: &AppState) -> Vec<StructuralHint> {
+    let t = |k: &str| state.i18n.t(k).to_string();
+    // Priority-mode controls in `route_log_priority_key` (not user-rebindable).
+    vec![
+        StructuralHint {
+            key: "←/→/Tab".into(),
+            label: t("view.footer.pill.focus_next"),
+            action: None,
+        },
+        StructuralHint {
+            key: "Enter".into(),
+            label: t("view.footer.pill.apply"),
+            action: None,
+        },
+        StructuralHint {
+            key: "Del".into(),
+            label: t("view.footer.pill.clear_item"),
+            action: None,
+        },
+        StructuralHint {
+            key: "Esc".into(),
+            label: t("view.footer.pill.back"),
             action: None,
         },
     ]
@@ -400,7 +447,14 @@ pub fn is_action_applicable(run: &KeyAction, state: &AppState) -> bool {
         | KeyAction::ResolveConflicts
         | KeyAction::Palette
         | KeyAction::ToggleGlyphMode
-        | KeyAction::CycleGraphRenderer => true,
+        | KeyAction::CycleGraphRenderer
+        | KeyAction::ResetPaneLayout => true,
+        KeyAction::ResizePaneLeft | KeyAction::ResizePaneRight => state
+            .active_splitter_for_axis(jbgit_core::SplitAxis::Horizontal)
+            .is_some(),
+        KeyAction::ResizePaneUp | KeyAction::ResizePaneDown => state
+            .active_splitter_for_axis(jbgit_core::SplitAxis::Vertical)
+            .is_some(),
         KeyAction::UpdateSubmodules => state
             .repo_snapshot
             .as_ref()
@@ -421,7 +475,28 @@ pub fn is_action_applicable(run: &KeyAction, state: &AppState) -> bool {
         | KeyAction::BisectBad
         | KeyAction::BisectSkip
         | KeyAction::BisectReset => state.is_bisecting(),
-        KeyAction::CycleGpgSign => state.active_tab == WorkspaceTab::Commit,
+        KeyAction::CycleGpgSign
+        | KeyAction::ToggleHooks
+        | KeyAction::ToggleAllowEmpty
+        | KeyAction::ToggleAuthor
+        | KeyAction::StashAllChanges
+        | KeyAction::ToggleCommitDiff => state.active_tab == WorkspaceTab::Commit,
+        KeyAction::OngoingContinue | KeyAction::OngoingAbort => state.ongoing_kind().is_some(),
+        KeyAction::OngoingSkip => state.ongoing_kind().is_some_and(|k| k.can_skip()),
+        KeyAction::UndoLastCommit => {
+            state.active_tab == WorkspaceTab::Commit
+                && state
+                    .repo_snapshot
+                    .as_ref()
+                    .is_some_and(|s| s.head_oid.is_some())
+        }
+        KeyAction::ToggleStageRowSelection => {
+            state.active_tab == WorkspaceTab::Commit
+                && state.focused_pane == PaneId::CommitChangesTree
+        }
+        KeyAction::ToggleBranchRowSelection => {
+            state.active_tab == WorkspaceTab::Log && state.focused_pane == PaneId::LogBranchesTree
+        }
         KeyAction::GitStatusProbe => {
             state.active_tab == WorkspaceTab::Console
                 && state.focused_pane == PaneId::ConsoleCommandList
@@ -533,6 +608,12 @@ pub fn is_action_applicable(run: &KeyAction, state: &AppState) -> bool {
         | KeyAction::CompareVersions
         | KeyAction::GotoRevision
         | KeyAction::FocusFilter
+        | KeyAction::FilterBranch
+        | KeyAction::FilterUser
+        | KeyAction::FilterDate
+        | KeyAction::FilterPaths
+        | KeyAction::ClearLogFilters
+        | KeyAction::OpenPresentationMenu
         | KeyAction::ToggleNoMerges
         | KeyAction::ToggleLinearBek
         | KeyAction::OpenReflog
@@ -737,6 +818,41 @@ pub fn execute_action(run: &KeyAction, state: &AppState) -> Option<Vec<Action>> 
         KeyAction::BisectSkip => Some(vec![Action::RunGitOp(GitOp::BisectSkip)]),
         KeyAction::BisectReset => Some(vec![Action::RunGitOp(GitOp::BisectReset)]),
         KeyAction::CycleGpgSign => Some(vec![Action::CommitCycleGpgSign]),
+        KeyAction::ToggleHooks => Some(vec![Action::CommitToggleRunHooks]),
+        KeyAction::ToggleAllowEmpty => Some(vec![Action::CommitToggleAllowEmpty]),
+        KeyAction::ToggleAuthor => Some(vec![Action::CommitToggleAuthorInput]),
+        KeyAction::UndoLastCommit => Some(vec![Action::UndoLastCommit]),
+        KeyAction::StashAllChanges => Some(vec![Action::StashAll]),
+        KeyAction::ToggleCommitDiff => Some(vec![Action::StageToggleDiffCollapsed]),
+        KeyAction::OngoingContinue => Some(crate::input::menus::ongoing_button_actions(
+            state,
+            crate::hit_test::OngoingButton::Continue,
+        )),
+        KeyAction::OngoingSkip => Some(crate::input::menus::ongoing_button_actions(
+            state,
+            crate::hit_test::OngoingButton::Skip,
+        )),
+        KeyAction::OngoingAbort => Some(crate::input::menus::ongoing_button_actions(
+            state,
+            crate::hit_test::OngoingButton::Abort,
+        )),
+        KeyAction::ResizePaneLeft => Some(vec![Action::AdjustSplitter {
+            axis: jbgit_core::SplitAxis::Horizontal,
+            delta: -crate::input::keyboard::SPLITTER_H_STEP,
+        }]),
+        KeyAction::ResizePaneRight => Some(vec![Action::AdjustSplitter {
+            axis: jbgit_core::SplitAxis::Horizontal,
+            delta: crate::input::keyboard::SPLITTER_H_STEP,
+        }]),
+        KeyAction::ResizePaneUp => Some(vec![Action::AdjustSplitter {
+            axis: jbgit_core::SplitAxis::Vertical,
+            delta: -crate::input::keyboard::SPLITTER_V_STEP,
+        }]),
+        KeyAction::ResizePaneDown => Some(vec![Action::AdjustSplitter {
+            axis: jbgit_core::SplitAxis::Vertical,
+            delta: crate::input::keyboard::SPLITTER_V_STEP,
+        }]),
+        KeyAction::ResetPaneLayout => Some(vec![Action::ResetViewSplitters]),
         KeyAction::Worktrees => Some(if !crate::worktrees_view::worktrees_supported(state) {
             vec![crate::worktrees_view::unsupported_notice(state)]
         } else if state.repo_snapshot.is_some() {
@@ -1047,6 +1163,36 @@ pub fn execute_action(run: &KeyAction, state: &AppState) -> Option<Vec<Action>> 
             }
         }
         KeyAction::FocusFilter => Some(vec![Action::FocusFilterText]),
+        KeyAction::FilterBranch => {
+            Some(vec![state.open_filter_editor_action(
+                crate::log_view::FilterField::Branch,
+            )])
+        }
+        KeyAction::FilterUser => {
+            Some(vec![state.open_filter_editor_action(
+                crate::log_view::FilterField::User,
+            )])
+        }
+        KeyAction::FilterDate => {
+            Some(vec![state.open_filter_editor_action(
+                crate::log_view::FilterField::Date,
+            )])
+        }
+        KeyAction::FilterPaths => {
+            Some(vec![state.open_filter_editor_action(
+                crate::log_view::FilterField::Paths,
+            )])
+        }
+        KeyAction::ClearLogFilters => Some(vec![Action::ClearAllFilters]),
+        KeyAction::OpenPresentationMenu => Some(vec![state.open_presentation_menu_action()]),
+        KeyAction::ToggleStageRowSelection => {
+            let idx = state.stage_workbench.selected_idx();
+            Some(vec![Action::StageToggleMulti(idx)])
+        }
+        KeyAction::ToggleBranchRowSelection => {
+            let idx = state.log.branches.selected;
+            Some(vec![Action::BranchesToggleMulti(idx)])
+        }
         KeyAction::FileHistory => {
             if state.active_tab == WorkspaceTab::Log && state.focused_pane == PaneId::LogChangesTree
             {

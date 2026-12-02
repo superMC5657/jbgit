@@ -763,6 +763,11 @@ pub fn log_commit_menu_items(state: &AppState) -> Vec<ContextMenuItem> {
         ));
     }
     items.push(ContextMenuItem::submenu(
+        i18n.t("menu.log.filter"),
+        Some('z'),
+        log_filter_submenu_items(state),
+    ));
+    items.push(ContextMenuItem::submenu(
         i18n.t("menu.log.presentation"),
         Some('o'),
         crate::input::presentation_menu_items(state),
@@ -792,6 +797,118 @@ pub fn log_commit_menu_items(state: &AppState) -> Vec<ContextMenuItem> {
             .enabled_if(
                 snap.default_remote().is_some(),
                 i18n.t("toast.no_remote_for_unshallow"),
+            ),
+        );
+    }
+    items
+}
+
+/// Filter submenu for the Log view (`.`).
+pub fn log_filter_submenu_items(state: &AppState) -> Vec<ContextMenuItem> {
+    let i18n = &state.i18n;
+    let check = |on: bool| if on { "✓" } else { " " };
+    let sc = |a: &KeyAction| catalog::shortcut_for_action(state, &[KeymapScope::Log], a);
+    let f = &state.log.filter.spec;
+    let has_range = f.range.is_some() || state.log.branch_compare.is_some();
+    let has_any = !f.is_empty() || state.log.branch_compare.is_some();
+    vec![
+        run(
+            i18n.t("menu.log.filter_branch"),
+            Some('b'),
+            sc(&KeyAction::FilterBranch).as_deref(),
+            vec![state.open_filter_editor_action(crate::log_view::FilterField::Branch)],
+        ),
+        run(
+            i18n.t("menu.log.filter_user"),
+            Some('u'),
+            sc(&KeyAction::FilterUser).as_deref(),
+            vec![state.open_filter_editor_action(crate::log_view::FilterField::User)],
+        ),
+        run(
+            i18n.t("menu.log.filter_date"),
+            Some('d'),
+            sc(&KeyAction::FilterDate).as_deref(),
+            vec![state.open_filter_editor_action(crate::log_view::FilterField::Date)],
+        ),
+        run(
+            i18n.t("menu.log.filter_paths"),
+            Some('p'),
+            sc(&KeyAction::FilterPaths).as_deref(),
+            vec![state.open_filter_editor_action(crate::log_view::FilterField::Paths)],
+        ),
+        ContextMenuItem::separator(),
+        run(
+            format!(
+                "{} {}",
+                check(f.text.regex),
+                i18n.t("menu.log.filter_regex")
+            ),
+            Some('r'),
+            None,
+            vec![Action::ToggleFilterRegex],
+        ),
+        run(
+            format!(
+                "{} {}",
+                check(f.text.match_case),
+                i18n.t("menu.log.filter_case")
+            ),
+            Some('c'),
+            None,
+            vec![Action::ToggleFilterCase],
+        ),
+        run(
+            format!("{} {}", check(f.no_merges), i18n.t("filter.no_merges")),
+            Some('n'),
+            sc(&KeyAction::ToggleNoMerges).as_deref(),
+            vec![Action::ToggleNoMergesFilter],
+        ),
+        ContextMenuItem::separator(),
+        run(
+            i18n.t("menu.log.clear_range_filter"),
+            Some('g'),
+            None,
+            vec![Action::ClearRangeFilter],
+        )
+        .enabled_if(has_range, i18n.t("menu.log.no_active_range_filter")),
+        run(
+            i18n.t("menu.log.clear_all_filters"),
+            Some('x'),
+            sc(&KeyAction::ClearLogFilters).as_deref(),
+            vec![Action::ClearAllFilters],
+        )
+        .enabled_if(has_any, i18n.t("menu.log.no_active_filters")),
+    ]
+}
+
+/// Fallback Log menu when no commit row is visible (e.g. strict filter).
+pub fn log_empty_menu_items(state: &AppState) -> Vec<ContextMenuItem> {
+    let i18n = &state.i18n;
+    let mut items = vec![
+        ContextMenuItem::submenu(
+            i18n.t("menu.log.filter"),
+            Some('z'),
+            log_filter_submenu_items(state),
+        ),
+        ContextMenuItem::submenu(
+            i18n.t("menu.log.presentation"),
+            Some('o'),
+            crate::input::presentation_menu_items(state),
+        ),
+    ];
+    if let Some(snap) = state.repo_snapshot.as_deref()
+        && snap.has_more_commits
+    {
+        items.push(
+            run(
+                i18n.t("menu.log.load_more"),
+                Some('m'),
+                None,
+                vec![Action::LoadMoreCommits],
+            )
+            .enabled_if(
+                !state.loading_more_commits,
+                i18n.t("view.log.loading_more_btn"),
             ),
         );
     }

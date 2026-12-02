@@ -114,6 +114,11 @@ pub enum Action {
         col: u16,
         row: u16,
     },
+    AdjustSplitter {
+        axis: jbgit_core::SplitAxis,
+        delta: isize,
+    },
+    ResetViewSplitters,
     StageDiffSelectLine {
         row_idx: usize,
         extend: bool,
@@ -130,6 +135,7 @@ pub enum Action {
     BranchesExpand(bool),
     BranchesToggleRow(usize),
     BranchesToggleMulti(usize),
+    BranchesExtendMulti(isize),
     BranchesApplyFilter,
     BranchesNavigate,
     BranchesToggleFavorite,
@@ -145,6 +151,10 @@ pub enum Action {
 
     // ── Filter bar ──
     FocusFilterText,
+    FilterBarStep(isize),
+    FilterBarActivate,
+    FilterBarClearFocused,
+    FilterBarBlur,
     FilterTextInput(char),
     FilterTextBackspace,
     FilterTextDone,
@@ -279,6 +289,8 @@ pub enum Action {
     StageExpand(bool),
     StageToggleRow(usize),
     StageToggleMulti(usize),
+    StageExtendMulti(isize),
+    StageClearMultiSelection,
     StageSelectAll,
     StageToggleGroupByDir,
     StageExpandAll(bool),

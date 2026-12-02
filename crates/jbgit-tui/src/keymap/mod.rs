@@ -156,6 +156,28 @@ pub enum KeyAction {
     ChangesExpandAll,
     ChangesCollapseAll,
     EditCommitMessageExternal,
+    FilterBranch,
+    FilterUser,
+    FilterDate,
+    FilterPaths,
+    ClearLogFilters,
+    OpenPresentationMenu,
+    ToggleHooks,
+    ToggleAllowEmpty,
+    ToggleAuthor,
+    UndoLastCommit,
+    ToggleStageRowSelection,
+    ToggleBranchRowSelection,
+    ResizePaneLeft,
+    ResizePaneRight,
+    ResizePaneUp,
+    ResizePaneDown,
+    ResetPaneLayout,
+    StashAllChanges,
+    ToggleCommitDiff,
+    OngoingContinue,
+    OngoingSkip,
+    OngoingAbort,
     Unknown(String),
 }
 
@@ -290,6 +312,28 @@ impl KeyAction {
             "stash_drop" => Self::StashDrop,
             "stash_branch" => Self::StashBranch,
             "stash_clear" => Self::StashClear,
+            "filter_branch" => Self::FilterBranch,
+            "filter_user" => Self::FilterUser,
+            "filter_date" => Self::FilterDate,
+            "filter_paths" => Self::FilterPaths,
+            "clear_log_filters" => Self::ClearLogFilters,
+            "open_presentation_menu" => Self::OpenPresentationMenu,
+            "toggle_hooks" => Self::ToggleHooks,
+            "toggle_allow_empty" => Self::ToggleAllowEmpty,
+            "toggle_author" => Self::ToggleAuthor,
+            "undo_last_commit" => Self::UndoLastCommit,
+            "toggle_stage_row_selection" => Self::ToggleStageRowSelection,
+            "toggle_branch_row_selection" => Self::ToggleBranchRowSelection,
+            "resize_pane_left" => Self::ResizePaneLeft,
+            "resize_pane_right" => Self::ResizePaneRight,
+            "resize_pane_up" => Self::ResizePaneUp,
+            "resize_pane_down" => Self::ResizePaneDown,
+            "reset_pane_layout" => Self::ResetPaneLayout,
+            "stash_all_changes" => Self::StashAllChanges,
+            "toggle_commit_diff" => Self::ToggleCommitDiff,
+            "ongoing_continue" => Self::OngoingContinue,
+            "ongoing_skip" => Self::OngoingSkip,
+            "ongoing_abort" => Self::OngoingAbort,
             other => Self::Unknown(other.to_string()),
         }
     }
@@ -424,6 +468,28 @@ impl KeyAction {
             Self::StashDrop => "stash_drop",
             Self::StashBranch => "stash_branch",
             Self::StashClear => "stash_clear",
+            Self::FilterBranch => "filter_branch",
+            Self::FilterUser => "filter_user",
+            Self::FilterDate => "filter_date",
+            Self::FilterPaths => "filter_paths",
+            Self::ClearLogFilters => "clear_log_filters",
+            Self::OpenPresentationMenu => "open_presentation_menu",
+            Self::ToggleHooks => "toggle_hooks",
+            Self::ToggleAllowEmpty => "toggle_allow_empty",
+            Self::ToggleAuthor => "toggle_author",
+            Self::UndoLastCommit => "undo_last_commit",
+            Self::ToggleStageRowSelection => "toggle_stage_row_selection",
+            Self::ToggleBranchRowSelection => "toggle_branch_row_selection",
+            Self::ResizePaneLeft => "resize_pane_left",
+            Self::ResizePaneRight => "resize_pane_right",
+            Self::ResizePaneUp => "resize_pane_up",
+            Self::ResizePaneDown => "resize_pane_down",
+            Self::ResetPaneLayout => "reset_pane_layout",
+            Self::StashAllChanges => "stash_all_changes",
+            Self::ToggleCommitDiff => "toggle_commit_diff",
+            Self::OngoingContinue => "ongoing_continue",
+            Self::OngoingSkip => "ongoing_skip",
+            Self::OngoingAbort => "ongoing_abort",
             Self::Unknown(s) => s.as_str(),
         }
     }
@@ -562,6 +628,28 @@ impl KeyAction {
             Self::ChangesExpandAll,
             Self::ChangesCollapseAll,
             Self::EditCommitMessageExternal,
+            Self::FilterBranch,
+            Self::FilterUser,
+            Self::FilterDate,
+            Self::FilterPaths,
+            Self::ClearLogFilters,
+            Self::OpenPresentationMenu,
+            Self::ToggleHooks,
+            Self::ToggleAllowEmpty,
+            Self::ToggleAuthor,
+            Self::UndoLastCommit,
+            Self::ToggleStageRowSelection,
+            Self::ToggleBranchRowSelection,
+            Self::ResizePaneLeft,
+            Self::ResizePaneRight,
+            Self::ResizePaneUp,
+            Self::ResizePaneDown,
+            Self::ResetPaneLayout,
+            Self::StashAllChanges,
+            Self::ToggleCommitDiff,
+            Self::OngoingContinue,
+            Self::OngoingSkip,
+            Self::OngoingAbort,
         ];
         // Compile-time guard: adding a new KeyAction variant forces updating `all` above.
         for a in &all {
@@ -694,7 +782,29 @@ impl KeyAction {
                 | Self::ToggleBranchCompareTreeDiff
                 | Self::ChangesExpandAll
                 | Self::ChangesCollapseAll
-                | Self::EditCommitMessageExternal => {}
+                | Self::EditCommitMessageExternal
+                | Self::FilterBranch
+                | Self::FilterUser
+                | Self::FilterDate
+                | Self::FilterPaths
+                | Self::ClearLogFilters
+                | Self::OpenPresentationMenu
+                | Self::ToggleHooks
+                | Self::ToggleAllowEmpty
+                | Self::ToggleAuthor
+                | Self::UndoLastCommit
+                | Self::ToggleStageRowSelection
+                | Self::ToggleBranchRowSelection
+                | Self::ResizePaneLeft
+                | Self::ResizePaneRight
+                | Self::ResizePaneUp
+                | Self::ResizePaneDown
+                | Self::ResetPaneLayout
+                | Self::StashAllChanges
+                | Self::ToggleCommitDiff
+                | Self::OngoingContinue
+                | Self::OngoingSkip
+                | Self::OngoingAbort => {}
             }
         }
         all
@@ -828,6 +938,29 @@ impl KeyAction {
             Self::ChangesExpandAll => "view.footer.pill.expand_all",
             Self::ChangesCollapseAll => "view.footer.pill.collapse_all",
             Self::EditCommitMessageExternal => "view.footer.pill.edit",
+            Self::FilterBranch => "view.footer.pill.filter_branch",
+            Self::FilterUser => "view.footer.pill.filter_user",
+            Self::FilterDate => "view.footer.pill.filter_date",
+            Self::FilterPaths => "view.footer.pill.filter_paths",
+            Self::ClearLogFilters => "view.footer.pill.clear_filters",
+            Self::OpenPresentationMenu => "view.footer.pill.presentation",
+            Self::ToggleHooks => "view.footer.pill.hooks",
+            Self::ToggleAllowEmpty => "view.footer.pill.allow_empty",
+            Self::ToggleAuthor => "view.footer.pill.author",
+            Self::UndoLastCommit => "view.footer.pill.undo_commit",
+            Self::ToggleStageRowSelection | Self::ToggleBranchRowSelection => {
+                "view.footer.pill.select_row"
+            }
+            Self::ResizePaneLeft => "view.footer.pill.resize_left",
+            Self::ResizePaneRight => "view.footer.pill.resize_right",
+            Self::ResizePaneUp => "view.footer.pill.resize_up",
+            Self::ResizePaneDown => "view.footer.pill.resize_down",
+            Self::ResetPaneLayout => "view.footer.pill.reset_layout",
+            Self::StashAllChanges => "view.footer.pill.stash_new",
+            Self::ToggleCommitDiff => "view.footer.pill.diff_toggle",
+            Self::OngoingContinue => "view.footer.pill.ongoing_continue",
+            Self::OngoingSkip => "view.footer.pill.ongoing_skip",
+            Self::OngoingAbort => "view.footer.pill.ongoing_abort",
         })
     }
 }

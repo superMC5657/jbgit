@@ -1,12 +1,13 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use jbgit_core::{GitOp, PaneId, RefreshScope, RequestSlotId, WorkspaceTab};
+use jbgit_core::{GitOp, PaneId, RefreshScope, RequestSlotId, SplitAxis, SplitterId, WorkspaceTab};
 
 use crate::dialogs::{ChoiceDialog, Dialog};
 use crate::log_view::{
-    AnnotateFocus, AnnotateNavFrame, AnnotateState, DETAILS_DEBOUNCE, FileHistoryState,
-    LogDispatchCtx, LogReconcileCtx, PushDialogFocus,
+    AnnotateFocus, AnnotateNavFrame, AnnotateState, DETAILS_DEBOUNCE, DiffPreviewDock,
+    FileHistoryState, FilterBarItem, FilterField, LogDispatchCtx, LogReconcileCtx, PushDialogFocus,
+    ReflogFocus,
 };
 
 use super::{
@@ -14,6 +15,129 @@ use super::{
 };
 
 impl AppState {
+    pub(crate) fn open_filter_editor_action(&self, field: FilterField) -> Action {
+        let mut initial_query = self.log.filter.field_expr(field);
+        if !initial_query.is_empty() {
+            match field {
+                FilterField::User => initial_query.push_str(", "),
+                _ => initial_query.push(' '),
+            }
+        }
+        Action::OpenPopup {
+            kind: PopupKind::FilterEditor(field),
+            initial_query,
+        }
+    }
+
+    pub(crate) fn open_presentation_menu_action(&self) -> Action {
+        let anchor = self
+            .hit_registry
+            .find(|t| matches!(t, crate::hit_test::HitTarget::FilterPresentation))
+            .map(|r| (r.rect.x, r.rect.y.saturating_add(1)))
+            .unwrap_or_else(|| (self.terminal_area.right().saturating_sub(24), 4));
+        Action::OpenContextMenu {
+            anchor,
+            items: crate::input::presentation_menu_items(self),
+            depth: 0,
+        }
+    }
+
+    pub(crate) fn active_splitter_for_axis(&self, axis: SplitAxis) -> Option<SplitterId> {
+        match self.modal_stack.last() {
+            Some(ModalLayer::FileHistory(_)) => Some(match axis {
+                SplitAxis::Horizontal => SplitterId::FileHistoryHorizontal,
+                SplitAxis::Vertical => SplitterId::FileHistoryVertical,
+            }),
+            Some(ModalLayer::Reflog(rf)) => Some(match axis {
+                SplitAxis::Horizontal => SplitterId::ReflogHorizontal,
+                SplitAxis::Vertical => {
+                    if rf.focus == ReflogFocus::Entries {
+                        SplitterId::ReflogVertical
+                    } else {
+                        SplitterId::ReflogRightVertical
+                    }
+                }
+            }),
+            Some(_) => None,
+            None => match (self.active_tab, axis) {
+                (WorkspaceTab::Commit, SplitAxis::Horizontal) => {
+                    Some(SplitterId::CommitMainHorizontal)
+                }
+                (WorkspaceTab::Commit, SplitAxis::Vertical) => Some(SplitterId::CommitLeftVertical),
+                (WorkspaceTab::Log, SplitAxis::Horizontal) => {
+                    if self.focused_pane == PaneId::LogBranchesTree
+                        && !self.log.branches.is_collapsed(self.terminal_area.width)
+                    {
+                        Some(SplitterId::LogLeftHorizontal)
+                    } else if self.focused_pane == PaneId::LogDetailsDiff
+                        && self.log.details.diff_preview
+                        && self.log.details.diff_dock == DiffPreviewDock::Right
+                    {
+                        Some(SplitterId::LogDiffRightHorizontal)
+                    } else {
+                        Some(SplitterId::LogRightHorizontal)
+                    }
+                }
+                (WorkspaceTab::Log, SplitAxis::Vertical) => {
+                    if self.focused_pane == PaneId::LogDetailsDiff
+                        && self.log.details.diff_preview
+                        && self.log.details.diff_dock == DiffPreviewDock::Bottom
+                    {
+                        Some(SplitterId::LogDiffBottomVertical)
+                    } else {
+                        Some(SplitterId::LogDetailsVertical)
+                    }
+                }
+                (WorkspaceTab::Stash, SplitAxis::Horizontal) => {
+                    Some(SplitterId::StashMainHorizontal)
+                }
+                (WorkspaceTab::Stash, SplitAxis::Vertical) => {
+                    Some(SplitterId::StashPreviewVertical)
+                }
+                (WorkspaceTab::Console, SplitAxis::Horizontal) => {
+                    Some(SplitterId::ConsoleMainHorizontal)
+                }
+                (WorkspaceTab::Console, SplitAxis::Vertical) => None,
+            },
+        }
+    }
+
+    fn reset_active_view_splitters(&mut self) {
+        let ids: &[SplitterId] = match self.modal_stack.last() {
+            Some(ModalLayer::FileHistory(_)) => &[
+                SplitterId::FileHistoryHorizontal,
+                SplitterId::FileHistoryVertical,
+            ],
+            Some(ModalLayer::Reflog(_)) => &[
+                SplitterId::ReflogHorizontal,
+                SplitterId::ReflogVertical,
+                SplitterId::ReflogRightVertical,
+            ],
+            Some(_) => &[],
+            None => match self.active_tab {
+                WorkspaceTab::Commit => &[
+                    SplitterId::CommitMainHorizontal,
+                    SplitterId::CommitLeftVertical,
+                ],
+                WorkspaceTab::Log => &[
+                    SplitterId::LogLeftHorizontal,
+                    SplitterId::LogRightHorizontal,
+                    SplitterId::LogDetailsVertical,
+                    SplitterId::LogDiffRightHorizontal,
+                    SplitterId::LogDiffBottomVertical,
+                ],
+                WorkspaceTab::Stash => &[
+                    SplitterId::StashMainHorizontal,
+                    SplitterId::StashPreviewVertical,
+                ],
+                WorkspaceTab::Console => &[SplitterId::ConsoleMainHorizontal],
+            },
+        };
+        for &id in ids {
+            self.splitters.reset(id);
+        }
+    }
+
     fn handle_mouse_move(&mut self, col: u16, row: u16) {
         self.hover_pos = Some((col, row));
         let next_target = self
@@ -797,6 +921,67 @@ impl AppState {
             }
             Action::ResetSplitter(id) => {
                 self.splitters.reset(id);
+            }
+            Action::AdjustSplitter { axis, delta } => {
+                if let Some(id) = self.active_splitter_for_axis(axis) {
+                    let container = self.splitter_containers.get(&id).map(|(_, rect)| *rect);
+                    self.splitters.step_by_cells(id, axis, container, delta);
+                }
+            }
+            Action::ResetViewSplitters => {
+                self.reset_active_view_splitters();
+            }
+            Action::FilterBarActivate => {
+                let Some(item) = self.log.filter.bar_focus else {
+                    return effects;
+                };
+                match item {
+                    FilterBarItem::Text => {}
+                    FilterBarItem::Regex => {
+                        effects.extend(self.dispatch(Action::ToggleFilterRegex));
+                    }
+                    FilterBarItem::Case => {
+                        effects.extend(self.dispatch(Action::ToggleFilterCase));
+                    }
+                    FilterBarItem::NoMerges => {
+                        effects.extend(self.dispatch(Action::ToggleNoMergesFilter));
+                    }
+                    FilterBarItem::Chip(field) => {
+                        let act = self.open_filter_editor_action(field);
+                        effects.extend(self.dispatch(act));
+                    }
+                    FilterBarItem::RangeClear => {
+                        self.log.filter.set_bar_focus(None);
+                        effects.extend(self.dispatch(Action::ClearRangeFilter));
+                    }
+                    FilterBarItem::ClearAll => {
+                        self.log.filter.set_bar_focus(None);
+                        effects.extend(self.dispatch(Action::ClearAllFilters));
+                    }
+                    FilterBarItem::Presentation => {
+                        let act = self.open_presentation_menu_action();
+                        effects.extend(self.dispatch(act));
+                    }
+                }
+            }
+            Action::FilterBarClearFocused => {
+                let Some(item) = self.log.filter.bar_focus else {
+                    return effects;
+                };
+                match item {
+                    FilterBarItem::Chip(field) => {
+                        effects.extend(self.dispatch(Action::ClearFilterField(field)));
+                    }
+                    FilterBarItem::RangeClear => {
+                        self.log.filter.set_bar_focus(None);
+                        effects.extend(self.dispatch(Action::ClearRangeFilter));
+                    }
+                    FilterBarItem::ClearAll => {
+                        self.log.filter.set_bar_focus(None);
+                        effects.extend(self.dispatch(Action::ClearAllFilters));
+                    }
+                    _ => {}
+                }
             }
             Action::FlushPendingDetails => {
                 let now = self.now();

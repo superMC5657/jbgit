@@ -336,6 +336,47 @@ pub fn activate_row(state: &AppState, query: &str, idx: usize) -> Vec<Action> {
     }
 }
 
+/// Context menu action for the Branches popup settings gear (`⚙` / `Alt+S`).
+pub(crate) fn settings_menu_action(state: &AppState) -> Action {
+    let rect = popup_layout(state.terminal_area, 1, 0).rect;
+    let check = |on: bool| if on { "✓" } else { " " };
+    let o = &state.log.branches.settings.options;
+    let i18n = &state.i18n;
+    Action::OpenContextMenu {
+        anchor: (rect.right().saturating_sub(20), rect.y + 1),
+        items: vec![
+            crate::app::ContextMenuItem::run(
+                format!(
+                    "{} {}",
+                    check(o.group_by_directory),
+                    i18n.t("view.branches_popup.opt_group_by_dir")
+                ),
+                Some('d'),
+                None,
+                vec![Action::BranchesToggleGroupByDir],
+            ),
+            crate::app::ContextMenuItem::run(
+                format!(
+                    "{} {}",
+                    check(o.show_tags),
+                    i18n.t("view.branches_popup.opt_show_tags")
+                ),
+                Some('t'),
+                None,
+                vec![Action::BranchesToggleShowTags],
+            ),
+            crate::app::ContextMenuItem::separator(),
+            crate::app::ContextMenuItem::run(
+                i18n.t("view.branches_popup.fetch_all_remotes"),
+                Some('f'),
+                Some("Alt+F"),
+                vec![Action::RunGitOp(jbgit_core::GitOp::Fetch)],
+            ),
+        ],
+        depth: 0,
+    }
+}
+
 /// Resolves the active, unshadowed single-key editor chord for `KeyAction::NewBranch`
 /// inside the branches popup.
 fn popup_new_branch_seq(state: &AppState) -> Option<KeySequence> {
@@ -399,6 +440,7 @@ pub fn route_branches_popup_key(key: &KeyEvent, state: &AppState) -> Vec<Action>
         KeyCode::Char('f') if alt => {
             vec![Action::PopModal, Action::RunGitOp(jbgit_core::GitOp::Fetch)]
         }
+        KeyCode::Char('s') if alt => vec![settings_menu_action(state)],
         KeyCode::Backspace => {
             let mut q = query;
             q.pop();

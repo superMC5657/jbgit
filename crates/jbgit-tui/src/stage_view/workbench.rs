@@ -1978,6 +1978,25 @@ impl CommitWorkbench {
             Action::StageToggleMulti(idx) => {
                 self.toggle_multi_select(*idx);
             }
+            Action::StageExtendMulti(delta) => {
+                let len = self.rows.len();
+                if len > 0 {
+                    let cur = self.selected_idx.min(len - 1);
+                    if self.multi_selected.is_empty()
+                        && let Some(row) = self.rows.get(cur)
+                    {
+                        self.multi_selected.insert(row.key.clone());
+                    }
+                    let next = (cur as isize + *delta).clamp(0, len as isize - 1) as usize;
+                    self.select_row(next);
+                    if let Some(row) = self.rows.get(next) {
+                        self.multi_selected.insert(row.key.clone());
+                    }
+                }
+            }
+            Action::StageClearMultiSelection => {
+                self.multi_selected.clear();
+            }
             Action::StageSelectAll => {
                 self.select_all_files();
             }
@@ -2692,6 +2711,9 @@ impl CommitWorkbench {
                 self.show_author_input = !self.show_author_input;
                 self.editing_author = self.show_author_input;
                 self.author_completion_idx = 0;
+                if self.show_author_input {
+                    *ctx.focused_pane = PaneId::CommitMessageEditor;
+                }
             }
             Action::CommitFocusAuthorInput => {
                 *ctx.focused_pane = PaneId::CommitMessageEditor;
