@@ -68,6 +68,11 @@ key_bindings = [
     { on = [ "<A-S-r>" ], run = "bisect_reset", desc = "结束并重置二分查找 (Bisect Reset)" },
     { on = [ "<F12>" ], run = "toggle_glyph_mode", desc = "切换 Unicode / NerdFont 图标模式" },
     { on = [ "<F8>" ], run = "cycle_graph_renderer", desc = "切换提交图谱渲染器" },
+    { on = [ "<A-S-Left>" ], run = "resize_pane_left", desc = "向左调整面板分割线" },
+    { on = [ "<A-S-Right>" ], run = "resize_pane_right", desc = "向右调整面板分割线" },
+    { on = [ "<A-S-Up>" ], run = "resize_pane_up", desc = "向上调整面板分割线" },
+    { on = [ "<A-S-Down>" ], run = "resize_pane_down", desc = "向下调整面板分割线" },
+    { on = [ "<A-0>" ], run = "reset_pane_layout", desc = "重置当前视图面板布局比例" },
 ]
 
 [log]
@@ -127,6 +132,12 @@ key_bindings = [
     { on = [ "z", "m" ], run = "toggle_no_merges", desc = "切换 No-Merges (--no-merges) 筛选" },
     { on = [ "z", "a" ], run = "toggle_only_affected_changes", desc = "切换「仅显示受影响变更」（路径筛选生效时）" },
     { on = [ "z", "t" ], run = "toggle_branch_compare_tree_diff", desc = "分支对比时切换完整目录树差异" },
+    { on = [ "z", "B" ], run = "filter_branch", desc = "按分支表达式筛选提交 (Branch Filter…)" },
+    { on = [ "z", "U" ], run = "filter_user", desc = "按作者/提交者筛选提交 (User Filter…)" },
+    { on = [ "z", "D" ], run = "filter_date", desc = "按日期范围筛选提交 (Date Filter…)" },
+    { on = [ "z", "P" ], run = "filter_paths", desc = "按文件/目录路径筛选提交 (Paths Filter…)" },
+    { on = [ "z", "x" ], run = "clear_log_filters", desc = "清除全部 Log 筛选条件" },
+    { on = [ "z", "p" ], run = "open_presentation_menu", desc = "打开视图展示选项菜单 (Presentation)" },
 ]
 
 [log_changes]
@@ -156,6 +167,8 @@ key_bindings = [
     { on = [ "<Del>" ], run = "delete_branch", desc = "删除分支" },
     { on = [ "J" ], run = "navigate_branch", desc = "定位到日志中的分支顶端" },
     { on = [ "g", "l" ], run = "open_reflog", desc = "查看选中分支的 Git Reflog" },
+    { on = [ "m" ], run = "toggle_branch_row_selection", desc = "勾选 / 取消勾选分支（多分支组合筛选）" },
+    { on = [ "<Insert>" ], run = "toggle_branch_row_selection", desc = "勾选 / 取消勾选分支（多分支组合筛选）" },
 ]
 
 [commit]
@@ -192,6 +205,14 @@ key_bindings = [
     { on = [ "g", "a" ], run = "apply_patch", desc = "应用 Patch 文件 (Apply Patch…)" },
     { on = [ "<A-p>" ], run = "apply_patch", desc = "应用 Patch 文件 (Apply Patch…)" },
     { on = [ "<A-S-p>" ], run = "apply_patch_clipboard", desc = "从剪贴板应用 Patch" },
+    { on = [ "m" ], run = "toggle_stage_row_selection", desc = "勾选 / 取消勾选变更条目（非连续多选）" },
+    { on = [ "<Insert>" ], run = "toggle_stage_row_selection", desc = "勾选 / 取消勾选变更条目（非连续多选）" },
+    { on = [ "<A-h>" ], run = "toggle_hooks", desc = "切换是否运行 Git Commit Hooks" },
+    { on = [ "<A-y>" ], run = "toggle_allow_empty", desc = "切换允许空提交 (--allow-empty)" },
+    { on = [ "<A-i>" ], run = "toggle_author", desc = "开关并编辑提交作者覆写 (--author)" },
+    { on = [ "<A-S-u>" ], run = "undo_last_commit", desc = "撤回最近一次提交并回填提交说明" },
+    { on = [ "f" ], run = "toggle_commit_diff", desc = "折叠 / 展开右侧差异预览面板" },
+    { on = [ "<A-t>" ], run = "stash_all_changes", desc = "贮藏当前工作区全部更改 (Stash All…)" },
 ]
 
 [diff]

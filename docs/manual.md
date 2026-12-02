@@ -69,6 +69,7 @@ jbgit 默认采用**四层金字塔零冲突键位（`preset = "default"`）**�
 | `C` / `<Alt-c>` | **解决合并冲突 (`Resolve Conflicts…`)** |
 | `<Ctrl-Alt-n>` | 从当前 HEAD 新建分支 |
 | `<Alt-z>` / `<Alt-x>` | 触发当前底部通知栏的快捷动作 / 关闭通知 |
+| `<Alt-Shift-←/→/↑/↓>` / `<Alt-0>` | 调整当前聚焦视图分割线比例 / 重置当前视图布局比例 |
 | `<F8>` / `<F12>` | 循环切换图谱渲染引擎（Auto / Vector / Cell） / 切换图标模式（Nerd Font / Unicode） |
 
 ### 提交日志视图 (Log View)
@@ -83,7 +84,8 @@ jbgit 默认采用**四层金字塔零冲突键位（`preset = "default"`）**�
 | `<Left>` / `<Right>` / `<Shift-Right>` | *(提交表)* 跳转至子提交 / 第 1 父提交 / 第 2 父提交（多父时弹出选择） |
 | `<Alt-Left>` / `<Alt-Right>` | *(提交表)* 导航历史后退 / 前进 |
 | `<Enter>` / `<Esc>` | 提交表 → 右侧变更树 → Diff 预览逐级进入，`<Esc>` 逐级返回 |
-| `/` / `<Ctrl-f>` / `<Ctrl-l>` | 聚焦分支与提交过滤输入框（搜索框内支持 `<Alt-r>` 正则、`<Alt-c>` 大小写敏感、`<Ctrl-u>` 清空） |
+| `/` / `<Ctrl-f>` / `<Ctrl-l>` | 聚焦分支与提交过滤输入框（搜索框内支持 `<Alt-r>` 正则、`<Alt-c>` 大小写敏感、`<Ctrl-u>` 清空；按 `<Tab>`/`<Shift-Tab>` 可沿过滤栏芯片依次导航，`<Enter>`/`<Space>` 激活、`<Del>` 清除、`Esc` 返回） |
+| `z B` / `z U` / `z D` / `z P` / `z x` / `z p` | 直接打开 Branch / User / Date / Paths 筛选器、清除全部筛选条件 (`z x`) 或打开展示选项菜单 (`z p`)（亦可经 `.` 菜单「筛选日志…」或 `?` 面板执行） |
 | `<Ctrl-b>` / `<Alt-b>` | 折叠 / 展开左侧分支树栏位 |
 | `c` | 检出 (Checkout) 选中的提交或分支 |
 | `n` | 在当前提交创建新分支 |
@@ -111,6 +113,7 @@ jbgit 默认采用**四层金字塔零冲突键位（`preset = "default"`）**�
 | `/` / `<Ctrl-f>`（`<Esc>` 退出） | 进入分支树模糊搜索（可在 `jbgit.toml` 的 `[keymap]` 或 `keymaps/<preset>.toml` 中设为 `tree_speed_search = true` 开启直接打字速查） |
 | `<Left>` / `<Right>` / `<PageUp>` / `<PageDown>` | 折叠或展开分组节点 / 翻页滚动 |
 | `<Space>` | 添加 / 取消收藏当前分支（置顶显示） |
+| `<Insert>` / `m` / `<Shift-↑>` / `<Shift-↓>` | 勾选 / 扩展多选分支（配合 `<Enter>` 进行多分支组合过滤，`<Esc>` 清空多选；`jetbrains` 预设开启直接打字速查时请使用 `<Insert>` / `.` 菜单） |
 | `<Enter>` | 按选中分支过滤提交日志 |
 | `J` | 跳转至选中分支对应的提交记录 |
 | `c` / `n` / `<Ctrl-Alt-n>` / `r`（或 `<F2>`） / `d`（或 `<Del>`） / `g l` | 检出 (`c`) / 新建分支 (`n`/`Ctrl+Alt+N`，支持实时空格→`_` 自动清洗、覆盖已有分支 `-B` 与 `--track` 追踪) / 重命名 (`r`/`F2`，可勾选同时取消上游追踪) / 删除分支或 Tag (`d`/`Del`，未合并分支确认框会列出未合并提交列表) / 查看 Reflog (`g l`) |
@@ -125,7 +128,7 @@ jbgit 默认采用**四层金字塔零冲突键位（`preset = "default"`）**�
 | `直接打字` / `<Ctrl-u>` | Speed Search 模糊速查过滤分支与 Tag / 清空输入 |
 | `<Enter>` / `<Right>` | 打开选中分支的操作子菜单（检出、新建、重命名、删除、对比等） |
 | `<Ctrl-Alt-n>` | 从当前 HEAD 新建分支（跟随 `new_branch` 修饰键配置） |
-| `<Alt-f>` / `<Esc>` | 执行远程 Fetch / 关闭浮窗 |
+| `<Alt-f>` / `<Alt-s>` / `<Esc>` | 执行远程 Fetch / 打开浮窗显示设置菜单 (`⚙`) / 关闭浮窗 |
 | 顶部 `↓ Update Project…` | 选择 `Follow Git config` / `Merge` / `Rebase` 后执行 Update Project（仅在非游离 HEAD 时显示） |
 | 顶部 `🧹 Cleanup Branches…` | 打开已合并分支批量清理窗口（支持切换基准分支 `HEAD`/`main`、识别 `[gone]` 上游、多选勾选批量删除并在删除后一键恢复） |
 | 顶部 `⚙ Configure Remotes…` | 打开远端管理窗口（同 `g m` / `<Alt-r>`） |
@@ -143,7 +146,8 @@ jbgit 默认采用**四层金字塔零冲突键位（`preset = "default"`）**�
 | `<Ctrl-s>` / `<Ctrl-Enter>` / `<Alt-Enter>` | 执行提交（编辑区内 `<Ctrl-Alt-k>` 提交并推送） |
 | `a`（编辑区内 `<Alt-a>` / `<Alt-m>`） | 切换追加至上一提交 (`Amend`) 模式 |
 | `<Alt-s>` / `<Ctrl-m>` | 切换 Signed-off-by 签名 / 打开历史提交说明选择器 |
-| `<Ctrl-a>` | 全选变更文件 |
+| `<Alt-h>` / `<Alt-y>` / `<Alt-i>` / `<Alt-Shift-u>` | 切换 Git Hooks (`--no-verify`) / 允许空提交 (`--allow-empty`) / 开关并编辑作者覆写 (`--author`) / 撤回最近一次提交并回填提交说明（亦在 `.` 菜单「提交选项…」与 `?` 面板提供） |
+| `f` / `<Alt-t>` / `m` / `<Insert>` / `<Shift-↑>` / `<Shift-↓>` / `<Ctrl-a>` | 折叠或展开右侧差异预览 (`f`) / 贮藏全部更改 (`<Alt-t>`，亦在「视图选项…」与 `?` 面板) / 变更树非连续与连续多选 / 全选（`<Esc>` 清空多选） |
 | `d` / `<Del>` / `<Ctrl-Alt-z>` | 放弃选中文件或代码块的本地修改 (Discard Changes) |
 | `v` / `e` / `h` / `b`（兼容 `<Alt-g>`） | 按目录树分组 (`v`) / 外部编辑器 (`e`) / 文件历史 (`h`) / Git Blame 逐行追溯 (`b`/`<Alt-g>`) |
 | `<Ctrl-e>` / `<Alt-q>` / `<Ctrl-z>` / `<Ctrl-y>` / `<Ctrl-w>` | *(提交说明编辑器内)* 外部编辑器编辑说明 / 72 列正文自动重排 (`Reformat`，保留标题行、列表、代码块、Trailers 与注释行) / 撤销 / 重做（亦支持 `<Ctrl-Shift-z>`）/ 删词（亦支持 `<Alt-Backspace>`） |
@@ -602,11 +606,11 @@ prepend_keymap = [
 
 | 作用域 | 可用 `run` 动作标识符 |
 | :--- | :--- |
-| `global` | `quit`, `help`, `context_menu`, `refresh`, `tab_commit`, `tab_log`, `tab_branches`, `tab_stash`, `tab_console`, `focus_next`, `focus_prev`, `toggle_branches_popup`, `toggle_branches_pane`, `git_fetch`, `git_pull`, `git_pull_dialog`, `git_rebase_dialog`, `git_push`, `update_project`, `configure_remotes`, `switch_repository`, `clone_repository`, `worktrees`, `new_branch`, `resolve_conflicts`, `update_submodules`, `unshallow`, `bisect_good`, `bisect_bad`, `bisect_skip`, `bisect_reset`, `cycle_gpg_sign`, `goto_revision`, `palette`, `toggle_glyph_mode`, `cycle_graph_renderer`, `noop` |
-| `log` | `cursor_down`, `cursor_up`, `goto_top`, `goto_bottom`, `page_down_half`, `page_up_half`, `nav_log_back`, `nav_log_forward`, `goto_revision`, `focus_filter`, `toggle_branches_pane`, `toggle_log_row_selection`, `compare_or_diff`, `swap_compare_direction`, `toggle_branch_compare_tree_diff`, `toggle_only_affected_changes`, `zoom_diff`, `copy_hash`, `copy_commit_message`, `copy_row_summary`, `checkout`, `new_branch`, `uncommit`, `reword`, `drop_commit`, `choose_parent`, `toggle_group`, `file_history`, `annotate`, `collapse_linear_branch`, `expand_linear_branch`, `collapse_all_linear_branches`, `expand_all_linear_branches`, `browse_revision`, `toggle_no_merges`, `toggle_linear_bek`, `log_speed_search`, `maximize_commit_message`, `open_reflog`, `log_load_more` |
+| `global` | `quit`, `help`, `context_menu`, `refresh`, `tab_commit`, `tab_log`, `tab_branches`, `tab_stash`, `tab_console`, `focus_next`, `focus_prev`, `toggle_branches_popup`, `toggle_branches_pane`, `git_fetch`, `git_pull`, `git_pull_dialog`, `git_rebase_dialog`, `git_push`, `update_project`, `configure_remotes`, `switch_repository`, `clone_repository`, `worktrees`, `new_branch`, `resolve_conflicts`, `ongoing_continue`, `ongoing_skip`, `ongoing_abort`, `update_submodules`, `unshallow`, `bisect_good`, `bisect_bad`, `bisect_skip`, `bisect_reset`, `cycle_gpg_sign`, `goto_revision`, `palette`, `toggle_glyph_mode`, `cycle_graph_renderer`, `resize_pane_left`, `resize_pane_right`, `resize_pane_up`, `resize_pane_down`, `reset_pane_layout`, `noop` |
+| `log` | `cursor_down`, `cursor_up`, `goto_top`, `goto_bottom`, `page_down_half`, `page_up_half`, `nav_log_back`, `nav_log_forward`, `goto_revision`, `focus_filter`, `filter_branch`, `filter_user`, `filter_date`, `filter_paths`, `clear_log_filters`, `open_presentation_menu`, `toggle_branches_pane`, `toggle_log_row_selection`, `compare_or_diff`, `swap_compare_direction`, `toggle_branch_compare_tree_diff`, `toggle_only_affected_changes`, `zoom_diff`, `copy_hash`, `copy_commit_message`, `copy_row_summary`, `checkout`, `new_branch`, `uncommit`, `reword`, `drop_commit`, `choose_parent`, `toggle_group`, `file_history`, `annotate`, `collapse_linear_branch`, `expand_linear_branch`, `collapse_all_linear_branches`, `expand_all_linear_branches`, `browse_revision`, `toggle_no_merges`, `toggle_linear_bek`, `log_speed_search`, `maximize_commit_message`, `open_reflog`, `log_load_more` |
 | `log_changes` | `prev_commit`, `next_commit`, `copy_file_path`, `copy_file_patch`, `compare_file_with_local`, `changes_expand_all`, `changes_collapse_all` |
-| `branch` | `branch_search`, `toggle_favorite`, `checkout`, `new_branch`, `rename_branch`, `delete_branch`, `navigate_branch`, `open_reflog` |
-| `commit` | `cursor_down`, `cursor_up`, `goto_top`, `goto_bottom`, `toggle_stage`, `stage_selection`, `unstage_selection`, `focus_commit_msg`, `edit_commit_message_external`, `commit`, `commit_and_push`, `toggle_amend`, `toggle_signoff`, `commit_history`, `select_all`, `discard_changes`, `toggle_group`, `changes_expand_all`, `changes_collapse_all`, `edit_file`, `file_history`, `annotate`, `apply_patch`, `apply_patch_clipboard` |
+| `branch` | `branch_search`, `toggle_favorite`, `toggle_branch_row_selection`, `checkout`, `new_branch`, `rename_branch`, `delete_branch`, `navigate_branch`, `open_reflog` |
+| `commit` | `cursor_down`, `cursor_up`, `goto_top`, `goto_bottom`, `toggle_stage`, `stage_selection`, `unstage_selection`, `toggle_stage_row_selection`, `focus_commit_msg`, `edit_commit_message_external`, `commit`, `commit_and_push`, `toggle_amend`, `toggle_signoff`, `toggle_hooks`, `toggle_allow_empty`, `toggle_author`, `undo_last_commit`, `toggle_commit_diff`, `stash_all_changes`, `commit_history`, `select_all`, `discard_changes`, `toggle_group`, `changes_expand_all`, `changes_collapse_all`, `edit_file`, `file_history`, `annotate`, `apply_patch`, `apply_patch_clipboard` |
 | `diff` | `cursor_down`, `cursor_up`, `goto_top`, `goto_bottom`, `prev_hunk`, `next_hunk`, `prev_file`, `next_file`, `toggle_side_by_side`, `cycle_diff_context`, `cycle_diff_whitespace`, `toggle_diff_soft_wrap`, `diff_scroll_left`, `diff_scroll_right`, `diff_search`, `diff_search_next`, `diff_search_prev`, `cycle_diff_dock`, `choose_parent`, `zoom_diff`, `swap_compare_direction`, `toggle_stage`, `stage_selection`, `unstage_selection`, `toggle_visual`, `rollback_selection`, `undo_rollback`, `switch_diff_side`, `three_way_inspector` |
 | `stash` | `cursor_down`, `cursor_up`, `goto_top`, `goto_bottom`, `stash_new`, `stash_apply`, `stash_pop`, `stash_drop`, `stash_branch`, `stash_clear`, `toggle_group`, `changes_expand_all`, `changes_collapse_all` |
 | `console` | `cursor_down`, `cursor_up`, `goto_top`, `goto_bottom`, `page_down_half`, `page_up_half`, `git_status_probe` |

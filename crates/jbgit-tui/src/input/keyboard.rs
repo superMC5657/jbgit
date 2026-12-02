@@ -13,6 +13,39 @@ use super::menus::{
     route_stash_fallback_key,
 };
 
+pub(crate) const SPLITTER_H_STEP: isize = 3;
+pub(crate) const SPLITTER_V_STEP: isize = 2;
+
+pub(crate) fn splitter_chord_action(key: &KeyEvent) -> Option<Action> {
+    let alt = key.modifiers.contains(KeyModifiers::ALT);
+    let shift = key.modifiers.contains(KeyModifiers::SHIFT);
+    if alt && shift {
+        return match key.code {
+            KeyCode::Left => Some(Action::AdjustSplitter {
+                axis: jbgit_core::SplitAxis::Horizontal,
+                delta: -SPLITTER_H_STEP,
+            }),
+            KeyCode::Right => Some(Action::AdjustSplitter {
+                axis: jbgit_core::SplitAxis::Horizontal,
+                delta: SPLITTER_H_STEP,
+            }),
+            KeyCode::Up => Some(Action::AdjustSplitter {
+                axis: jbgit_core::SplitAxis::Vertical,
+                delta: -SPLITTER_V_STEP,
+            }),
+            KeyCode::Down => Some(Action::AdjustSplitter {
+                axis: jbgit_core::SplitAxis::Vertical,
+                delta: SPLITTER_V_STEP,
+            }),
+            _ => None,
+        };
+    }
+    if alt && key.code == KeyCode::Char('0') {
+        return Some(Action::ResetViewSplitters);
+    }
+    None
+}
+
 fn plain_char(key: &KeyEvent) -> Option<char> {
     match key.code {
         KeyCode::Char(c)
@@ -390,6 +423,8 @@ fn route_pane_fallback_key(key: KeyEvent, state: &AppState) -> Vec<Action> {
 
     match state.focused_pane {
         PaneId::LogBranchesTree => match key.code {
+            KeyCode::Down if shift => vec![Action::BranchesExtendMulti(1)],
+            KeyCode::Up if shift => vec![Action::BranchesExtendMulti(-1)],
             KeyCode::PageDown => vec![Action::ScrollBranches(10)],
             KeyCode::PageUp => vec![Action::ScrollBranches(-10)],
             KeyCode::Right => vec![Action::BranchesExpand(true)],
@@ -691,11 +726,13 @@ fn route_log_priority_key(key: &KeyEvent, state: &AppState) -> Option<Vec<Action
         return Some(out);
     }
 
-    if state.log.filter.editing_text {
+    if state.log.filter.editing_text && splitter_chord_action(key).is_none() {
         return Some(match key.code {
-            KeyCode::Esc | KeyCode::Enter | KeyCode::Down | KeyCode::Tab => {
+            KeyCode::Esc | KeyCode::Enter | KeyCode::Down => {
                 vec![Action::FilterTextDone]
             }
+            KeyCode::Tab => vec![Action::FilterBarStep(1)],
+            KeyCode::BackTab => vec![Action::FilterBarStep(-1)],
             KeyCode::Backspace => vec![Action::FilterTextBackspace],
             KeyCode::Char('r') if alt => vec![Action::ToggleFilterRegex],
             KeyCode::Char('c') if alt => vec![Action::ToggleFilterCase],
@@ -704,6 +741,22 @@ fn route_log_priority_key(key: &KeyEvent, state: &AppState) -> Option<Vec<Action
                 Some(c) => vec![Action::FilterTextInput(c)],
                 None => Vec::new(),
             },
+        });
+    }
+
+    if state.log.filter.bar_focus.is_some() && splitter_chord_action(key).is_none() {
+        return Some(match key.code {
+            KeyCode::Esc | KeyCode::Down => vec![Action::FilterBarBlur],
+            KeyCode::Char('j') if !ctrl && !alt => vec![Action::FilterBarBlur],
+            KeyCode::Tab | KeyCode::Right => vec![Action::FilterBarStep(1)],
+            KeyCode::Char('l') if !ctrl && !alt => vec![Action::FilterBarStep(1)],
+            KeyCode::BackTab | KeyCode::Left => vec![Action::FilterBarStep(-1)],
+            KeyCode::Char('h') if !ctrl && !alt => vec![Action::FilterBarStep(-1)],
+            KeyCode::Enter | KeyCode::Char(' ') if !ctrl && !alt => vec![Action::FilterBarActivate],
+            KeyCode::Delete | KeyCode::Backspace => vec![Action::FilterBarClearFocused],
+            KeyCode::Char('x') if !ctrl && !alt => vec![Action::FilterBarClearFocused],
+            KeyCode::Char('/') if !ctrl && !alt => vec![Action::FocusFilterText],
+            _ => Vec::new(),
         });
     }
 
@@ -753,8 +806,20 @@ fn route_log_priority_key(key: &KeyEvent, state: &AppState) -> Option<Vec<Action
         if active_search {
             match key.code {
                 KeyCode::Enter => return Some(vec![Action::BranchesSearchDone]),
-                KeyCode::Up => return Some(vec![Action::ScrollBranches(-1)]),
-                KeyCode::Down => return Some(vec![Action::ScrollBranches(1)]),
+                KeyCode::Up
+                    if !key
+                        .modifiers
+                        .intersects(KeyModifiers::SHIFT | KeyModifiers::ALT) =>
+                {
+                    return Some(vec![Action::ScrollBranches(-1)]);
+                }
+                KeyCode::Down
+                    if !key
+                        .modifiers
+                        .intersects(KeyModifiers::SHIFT | KeyModifiers::ALT) =>
+                {
+                    return Some(vec![Action::ScrollBranches(1)]);
+                }
                 KeyCode::Char('u') if ctrl => return Some(vec![Action::BranchesSearchClear]),
                 _ => {}
             }
@@ -854,6 +919,10 @@ fn route_file_history_key(key: &KeyEvent, state: &AppState) -> Vec<Action> {
             && diff_focused
         {
             prefix.push(Action::DiffSearchOpen(DiffScope::FileHistory));
+            return prefix;
+        }
+        if let Some(action) = splitter_chord_action(key) {
+            prefix.push(action);
             return prefix;
         }
         match key.code {
@@ -1384,6 +1453,9 @@ fn route_reflog_key(key: &KeyEvent, state: &AppState) -> Vec<Action> {
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     let alt = key.modifiers.contains(KeyModifiers::ALT);
     let shift = key.modifiers.contains(KeyModifiers::SHIFT);
+    if let Some(action) = splitter_chord_action(key) {
+        return vec![action];
+    }
     match key.code {
         KeyCode::Esc if rf.diff.search.active => vec![Action::DiffSearchClose(DiffScope::Reflog)],
         KeyCode::Esc => vec![Action::CloseReflog],

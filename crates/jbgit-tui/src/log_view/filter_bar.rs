@@ -291,6 +291,19 @@ impl LogSpeedSearchState {
     }
 }
 
+/// Focusable items along the Log Filter Bar (`/` / `Tab` navigation).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FilterBarItem {
+    Text,
+    Regex,
+    Case,
+    NoMerges,
+    Chip(FilterField),
+    RangeClear,
+    ClearAll,
+    Presentation,
+}
+
 #[derive(Debug, Default)]
 pub struct FilterBarState {
     pub spec: LogFilterSpec,
@@ -299,6 +312,8 @@ pub struct FilterBarState {
     pub saved_before_dir_history: Option<LogFilterSpec>,
     /// Text box has keyboard focus (`Ctrl+L` / `/`).
     pub editing_text: bool,
+    /// Currently focused item along the Filter Bar when navigating by keyboard.
+    pub bar_focus: Option<FilterBarItem>,
     /// Path matches for `spec.paths` (paths they were computed for + set).
     pub path_matches: Option<PathMatches>,
     /// Paths + snapshot of the in-flight path request.
@@ -311,6 +326,60 @@ pub struct FilterBarState {
 }
 
 impl FilterBarState {
+    /// Ordered ring of focusable items currently present on the Filter Bar.
+    pub fn focusable_items(&self, branch_compare_active: bool) -> Vec<FilterBarItem> {
+        let mut items = vec![
+            FilterBarItem::Text,
+            FilterBarItem::Regex,
+            FilterBarItem::Case,
+        ];
+        if self.spec.range.is_some() {
+            items.push(FilterBarItem::RangeClear);
+        }
+        items.push(FilterBarItem::Chip(FilterField::Branch));
+        items.push(FilterBarItem::Chip(FilterField::User));
+        items.push(FilterBarItem::Chip(FilterField::Date));
+        items.push(FilterBarItem::Chip(FilterField::Paths));
+        items.push(FilterBarItem::NoMerges);
+        if !self.spec.is_empty() || branch_compare_active {
+            items.push(FilterBarItem::ClearAll);
+        }
+        items.push(FilterBarItem::Presentation);
+        items
+    }
+
+    pub fn focus_text(&mut self) {
+        self.editing_text = true;
+        self.bar_focus = Some(FilterBarItem::Text);
+    }
+
+    pub fn set_bar_focus(&mut self, item: Option<FilterBarItem>) {
+        self.bar_focus = item;
+        self.editing_text = item == Some(FilterBarItem::Text);
+    }
+
+    pub fn step_bar_focus(&mut self, delta: isize, branch_compare_active: bool) {
+        let ring = self.focusable_items(branch_compare_active);
+        if ring.is_empty() {
+            self.set_bar_focus(None);
+            return;
+        }
+        let current = self
+            .bar_focus
+            .or(self.editing_text.then_some(FilterBarItem::Text));
+        let next_idx = match current.and_then(|c| ring.iter().position(|&i| i == c)) {
+            Some(pos) => (pos as isize + delta).rem_euclid(ring.len() as isize) as usize,
+            None => {
+                if delta < 0 {
+                    ring.len() - 1
+                } else {
+                    0
+                }
+            }
+        };
+        self.set_bar_focus(Some(ring[next_idx]));
+    }
+
     pub fn record_history(&mut self, field: FilterField, expr: &str) {
         let trimmed = match field {
             FilterField::User => expr.trim().trim_end_matches([',', '|']).trim(),
@@ -387,6 +456,7 @@ impl FilterBarState {
     /// Leaves text-edit mode; returns `true` when an un-flushed edit was pending.
     pub fn finish_text_edit(&mut self) -> bool {
         self.editing_text = false;
+        self.bar_focus = None;
         self.text_apply_at.take().is_some()
     }
 

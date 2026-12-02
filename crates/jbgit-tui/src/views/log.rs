@@ -12,7 +12,7 @@ use crate::graph::{
     CellGridGraphBackend, GraphRenderBackend, GraphViewportSlice, RenderGraphElement, RowGraphSlice,
 };
 use crate::hit_test::{GraphHitKind, HitTarget};
-use crate::log_view::{DiffPreviewDock, FilterField, format_absolute_time};
+use crate::log_view::{DiffPreviewDock, FilterBarItem, FilterField, format_absolute_time};
 use crate::views::log_branches::{render_branches_pane, render_branches_stripe};
 use crate::views::log_details::{
     render_changes_pane, render_details_or_diff, render_docked_diff, render_zoomed_diff,
@@ -375,7 +375,12 @@ fn render_filter_bar(
     let hover_target = ctx.hover_target;
     if area.width > gear_w + 10 {
         let rect = Rect::new(right - gear_w, area.y, gear_w, 1);
-        let gear_style = if hover_target == Some(&HitTarget::FilterPresentation) {
+        let gear_style = if filter.bar_focus == Some(FilterBarItem::Presentation) {
+            Style::default()
+                .fg(theme.fg_bright)
+                .bg(theme.bg_selection_focused)
+                .add_modifier(Modifier::BOLD)
+        } else if hover_target == Some(&HitTarget::FilterPresentation) {
             Style::default().fg(theme.fg_bright).bg(theme.bg_hover)
         } else {
             Style::default().fg(theme.fg_primary).bg(theme.bg_panel)
@@ -400,8 +405,24 @@ fn render_filter_bar(
             return false;
         }
         let rect = Rect::new(*x, area.y, w, 1);
+        let kb_focused = filter
+            .bar_focus
+            .is_some_and(|bf| match (bf, target.as_ref()) {
+                (FilterBarItem::Regex, Some(HitTarget::FilterRegexToggle))
+                | (FilterBarItem::Case, Some(HitTarget::FilterCaseToggle))
+                | (FilterBarItem::NoMerges, Some(HitTarget::FilterNoMergesToggle))
+                | (FilterBarItem::RangeClear, Some(HitTarget::FilterRangeClear))
+                | (FilterBarItem::ClearAll, Some(HitTarget::FilterClearAll)) => true,
+                (FilterBarItem::Chip(f), Some(HitTarget::FilterChip(tf))) => f == *tf,
+                _ => false,
+            });
         let hovered = target.as_ref().is_some_and(|t| hover_target == Some(t));
-        let effective_style = if hovered {
+        let effective_style = if kb_focused {
+            Style::default()
+                .fg(theme.fg_bright)
+                .bg(theme.bg_selection_focused)
+                .add_modifier(Modifier::BOLD)
+        } else if hovered {
             match target.as_ref() {
                 Some(
                     HitTarget::FilterClear(_)
@@ -1027,6 +1048,17 @@ fn render_filter_bar(
                 reserve,
             );
         }
+    }
+
+    if hidden_active == 0 && filter.bar_focus == Some(FilterBarItem::ClearAll) {
+        put(
+            frame,
+            &mut x,
+            " [×] ",
+            nm_active_style,
+            Some(HitTarget::FilterClearAll),
+            reserve,
+        );
     }
 }
 

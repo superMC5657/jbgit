@@ -556,6 +556,15 @@ fn collect_footer_hints(state: &AppState) -> FooterHints {
                 help: None,
             };
         }
+        ContextMode::FilterBarNav => {
+            return FooterHints {
+                pills: catalog::filter_bar_nav_hints(state)
+                    .into_iter()
+                    .map(|h| FooterPill::new(h.key, h.label))
+                    .collect(),
+                help: None,
+            };
+        }
         ContextMode::BranchSpeedSearch => {
             return FooterHints {
                 pills: catalog::branch_speed_search_hints(state)

@@ -198,6 +198,34 @@ impl SplitterState {
         OneCellSplitter::compute_layout(area, axis, ratio, spec.min_first, spec.min_second)
     }
 
+    fn set_ratio_from_offset<F>(
+        &mut self,
+        id: SplitterId,
+        axis: SplitAxis,
+        container: Rect,
+        compute_offset: F,
+    ) where
+        F: FnOnce(u16, isize) -> isize,
+    {
+        let spec = self.spec(id);
+        let total = match axis {
+            SplitAxis::Horizontal => container.width,
+            SplitAxis::Vertical => container.height,
+        };
+        let min_total = spec
+            .min_first
+            .saturating_add(1)
+            .saturating_add(spec.min_second);
+        if total <= 1 || total < min_total {
+            return;
+        }
+        let max_offset = total.saturating_sub(1).saturating_sub(spec.min_second) as isize;
+        let cur_offset = (self.ratio(id) * f32::from(total)).round() as isize;
+        let clamped = compute_offset(total, cur_offset).clamp(spec.min_first as isize, max_offset);
+        let new_ratio = (clamped as f32) / f32::from(total);
+        self.ratios.insert(id, new_ratio.clamp(0.05, 0.95));
+    }
+
     pub fn update_from_pointer(
         &mut self,
         id: SplitterId,
@@ -206,32 +234,31 @@ impl SplitterState {
         col: u16,
         row: u16,
     ) {
-        let spec = self.spec(id);
-        let total = match axis {
-            SplitAxis::Horizontal => container.width,
-            SplitAxis::Vertical => container.height,
-        };
-        if total <= 1 {
-            return;
-        }
-        let min_total = spec
-            .min_first
-            .saturating_add(1)
-            .saturating_add(spec.min_second);
-        if total < min_total {
-            return;
-        }
-
         let offset = match axis {
             SplitAxis::Horizontal => col.saturating_sub(container.x),
             SplitAxis::Vertical => row.saturating_sub(container.y),
+        } as isize;
+        self.set_ratio_from_offset(id, axis, container, |_, _| offset);
+    }
+
+    /// Adjusts `id` by `delta_cells` terminal columns/rows using the last known container rect.
+    pub fn step_by_cells(
+        &mut self,
+        id: SplitterId,
+        axis: SplitAxis,
+        container: Option<Rect>,
+        delta_cells: isize,
+    ) {
+        if delta_cells == 0 {
+            return;
+        }
+        let Some(c) = container else {
+            let delta = (delta_cells as f32) * 0.025;
+            let next = (self.ratio(id) + delta).clamp(0.10, 0.90);
+            self.ratios.insert(id, next);
+            return;
         };
-        let clamped = offset.clamp(
-            spec.min_first,
-            total.saturating_sub(1).saturating_sub(spec.min_second),
-        );
-        let new_ratio = (clamped as f32) / (total as f32);
-        self.ratios.insert(id, new_ratio.clamp(0.05, 0.95));
+        self.set_ratio_from_offset(id, axis, c, |_, cur_offset| cur_offset + delta_cells);
     }
 }
 

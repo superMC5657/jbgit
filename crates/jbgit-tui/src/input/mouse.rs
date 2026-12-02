@@ -424,19 +424,7 @@ fn route_mouse_left_down(
         HitTarget::FilterRegexToggle => vec![Action::ToggleFilterRegex],
         HitTarget::FilterCaseToggle => vec![Action::ToggleFilterCase],
         HitTarget::FilterNoMergesToggle => vec![Action::ToggleNoMergesFilter],
-        HitTarget::FilterChip(field) => {
-            let mut initial = state.log.filter.field_expr(field);
-            if !initial.is_empty() {
-                match field {
-                    crate::log_view::FilterField::User => initial.push_str(", "),
-                    _ => initial.push(' '),
-                }
-            }
-            vec![Action::OpenPopup {
-                kind: PopupKind::FilterEditor(field),
-                initial_query: initial,
-            }]
-        }
+        HitTarget::FilterChip(field) => vec![state.open_filter_editor_action(field)],
         HitTarget::FilterClear(field) => vec![Action::ClearFilterField(field)],
         HitTarget::FilterClearAll => vec![Action::ClearAllFilters],
         HitTarget::FilterRangeClear => vec![Action::ClearRangeFilter],

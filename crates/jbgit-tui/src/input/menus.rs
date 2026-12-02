@@ -16,7 +16,7 @@ use crate::hit_test::{
     ChangesToolbarButton, ConflictMergeButtonKind, ConflictQueueButtonKind, DialogButtonKind,
     DiffToolbarButton, HitTarget, OngoingButton,
 };
-use crate::input_stage::stage_tree_context_menu_items;
+use crate::input_stage::{stage_empty_tree_context_menu_items, stage_tree_context_menu_items};
 use crate::keymap::{KeyAction, catalog};
 use crate::log_view::PresentationToggle;
 use crate::menus;
@@ -31,6 +31,32 @@ fn menus_over_branches_popup(state: &AppState) -> bool {
         .rev()
         .find(|l| !matches!(l, ModalLayer::ContextMenu { .. }))
         .is_some_and(|l| matches!(l, ModalLayer::BranchesPopup { .. }))
+}
+
+pub(crate) fn ongoing_button_actions(state: &AppState, btn: OngoingButton) -> Vec<Action> {
+    let Some(kind) = state.ongoing_kind() else {
+        return Vec::new();
+    };
+    let step = |s| vec![Action::RunGitOp(GitOp::Ongoing { kind, step: s })];
+    match btn {
+        OngoingButton::Resolve => vec![Action::OngoingResolve],
+        OngoingButton::Continue if state.conflicted_count() > 0 => {
+            let count_s = state.conflicted_count().to_string();
+            vec![Action::Notice(state.i18n.t_fmt(
+                "toast.resolve_before_continue",
+                &[("count", &count_s)],
+            ))]
+        }
+        OngoingButton::Continue => step(OngoingStep::Continue),
+        OngoingButton::Skip => {
+            if kind.can_skip() {
+                step(OngoingStep::Skip)
+            } else {
+                Vec::new()
+            }
+        }
+        OngoingButton::Abort => step(OngoingStep::Abort),
+    }
 }
 
 /// Activates item `idx` of the topmost context menu (pure read).
@@ -446,45 +472,7 @@ pub fn route_overlay_and_stash_click(
             }
         }
         HitTarget::BranchPopupFetch => vec![Action::PopModal, Action::RunGitOp(GitOp::Fetch)],
-        HitTarget::BranchPopupSettings => {
-            let rect = crate::branches_popup::popup_layout(state.terminal_area, 1, 0).rect;
-            let check = |on: bool| if on { "✓" } else { " " };
-            let o = &state.log.branches.settings.options;
-            let i18n = &state.i18n;
-            vec![Action::OpenContextMenu {
-                anchor: (rect.right().saturating_sub(20), rect.y + 1),
-                items: vec![
-                    ContextMenuItem::run(
-                        format!(
-                            "{} {}",
-                            check(o.group_by_directory),
-                            i18n.t("view.branches_popup.opt_group_by_dir")
-                        ),
-                        Some('d'),
-                        None,
-                        vec![Action::BranchesToggleGroupByDir],
-                    ),
-                    ContextMenuItem::run(
-                        format!(
-                            "{} {}",
-                            check(o.show_tags),
-                            i18n.t("view.branches_popup.opt_show_tags")
-                        ),
-                        Some('t'),
-                        None,
-                        vec![Action::BranchesToggleShowTags],
-                    ),
-                    ContextMenuItem::separator(),
-                    ContextMenuItem::run(
-                        i18n.t("view.branches_popup.fetch_all_remotes"),
-                        Some('f'),
-                        Some("Alt+F"),
-                        vec![Action::RunGitOp(GitOp::Fetch)],
-                    ),
-                ],
-                depth: 0,
-            }]
-        }
+        HitTarget::BranchPopupSettings => vec![crate::branches_popup::settings_menu_action(state)],
         HitTarget::BisectBanner(btn) => {
             use crate::hit_test::BisectButton;
             let op = match btn {
@@ -501,25 +489,7 @@ pub fn route_overlay_and_stash_click(
             };
             vec![Action::RunGitOp(op)]
         }
-        HitTarget::OngoingBanner(btn) => {
-            let Some(kind) = state.ongoing_kind() else {
-                return Some(Vec::new());
-            };
-            let step = |s| vec![Action::RunGitOp(GitOp::Ongoing { kind, step: s })];
-            match btn {
-                OngoingButton::Resolve => vec![Action::OngoingResolve],
-                OngoingButton::Continue if state.conflicted_count() > 0 => {
-                    let count_s = state.conflicted_count().to_string();
-                    vec![Action::Notice(state.i18n.t_fmt(
-                        "toast.resolve_before_continue",
-                        &[("count", &count_s)],
-                    ))]
-                }
-                OngoingButton::Continue => step(OngoingStep::Continue),
-                OngoingButton::Skip => step(OngoingStep::Skip),
-                OngoingButton::Abort => step(OngoingStep::Abort),
-            }
-        }
+        HitTarget::OngoingBanner(btn) => return Some(ongoing_button_actions(state, *btn)),
         HitTarget::NotificationAction => vec![Action::NotificationActivate],
         HitTarget::NotificationDismiss => vec![Action::NotificationDismiss],
         HitTarget::StashRow(i) => vec![
@@ -854,6 +824,13 @@ pub(crate) fn build_menu_items_for_target(
         HitTarget::CommitTableRow { .. }
         | HitTarget::CommitSignatureCell { .. }
         | HitTarget::GraphPrintElement { .. } => menus::log_commit_menu_items(state),
+        HitTarget::Pane(PaneId::LogCommitTable) => {
+            if state.log_commit_at(state.log.graph.selected_idx).is_some() {
+                menus::log_commit_menu_items(state)
+            } else {
+                menus::log_empty_menu_items(state)
+            }
+        }
         HitTarget::CommitRefPill {
             visible_row,
             ref_name,
@@ -985,16 +962,36 @@ pub(crate) fn build_menu_items_for_target(
                 None,
                 vec![Action::OpenBranchCleanup],
             ));
+            let multi_sc = catalog::shortcut_for_action(
+                state,
+                &[KeymapScope::Branch],
+                &KeyAction::ToggleBranchRowSelection,
+            );
             items.push(ContextMenuItem::run(
-                if is_leaf {
-                    i18n.t_fmt("menu.branch.show_only_branch", &[("name", &branch_name)])
-                } else {
-                    i18n.t("menu.branch.show_only_branches").to_string()
-                },
-                Some('s'),
-                Some("Enter"),
-                vec![Action::BranchesApplyFilter],
+                i18n.t("menu.branch.toggle_multi"),
+                None,
+                multi_sc.as_deref(),
+                vec![Action::BranchesToggleMulti(idx)],
             ));
+            if !state.log.branches.multi.is_empty() {
+                items.push(ContextMenuItem::run(
+                    i18n.t("menu.branch.show_only_branches"),
+                    Some('s'),
+                    Some("Enter"),
+                    vec![Action::BranchesApplyFilter],
+                ));
+            } else {
+                items.push(ContextMenuItem::run(
+                    if is_leaf {
+                        i18n.t_fmt("menu.branch.show_only_branch", &[("name", &branch_name)])
+                    } else {
+                        i18n.t("menu.branch.show_only_branches").to_string()
+                    },
+                    Some('s'),
+                    Some("Enter"),
+                    vec![Action::BranchesApplyFilter],
+                ));
+            }
             if is_leaf {
                 items.push(ContextMenuItem::run(
                     i18n.t("menu.branch.navigate_to_tip"),
@@ -1060,21 +1057,16 @@ pub(crate) fn build_menu_items_for_target(
             items
         }
         HitTarget::ChangesTreeNode { node_id, .. } => {
-            let mut items = stage_tree_context_menu_items(state, node_id.0 as usize);
-            items.push(ContextMenuItem::submenu(
-                state.i18n.t("menu.stage.git_probes"),
-                Some('p'),
-                probe_submenu_items(&state.i18n),
-            ));
-            items
+            stage_tree_context_menu_items(state, node_id.0 as usize)
         }
+        HitTarget::Pane(PaneId::CommitChangesTree) => stage_empty_tree_context_menu_items(state),
         HitTarget::ConsoleCommandRow { .. } => probe_submenu_items(&state.i18n),
         _ => return None,
     };
     Some(items)
 }
 
-fn probe_submenu_items(i18n: &crate::i18n::I18n) -> Vec<ContextMenuItem> {
+pub(crate) fn probe_submenu_items(i18n: &crate::i18n::I18n) -> Vec<ContextMenuItem> {
     vec![
         ContextMenuItem::run(
             i18n.t("menu.stage.probe_status"),
@@ -1128,6 +1120,7 @@ pub fn keyboard_menu_target(state: &AppState) -> Option<(HitTarget, (u16, u16))>
             pick(
                 &|t| matches!(t, HitTarget::CommitTableRow { visible_row, .. } if *visible_row == sel),
             )
+            .or_else(|| pick(&|t| matches!(t, HitTarget::Pane(PaneId::LogCommitTable))))
         }
         PaneId::LogBranchesTree => {
             let sel = state.log.branches.selected;
@@ -1136,6 +1129,7 @@ pub fn keyboard_menu_target(state: &AppState) -> Option<(HitTarget, (u16, u16))>
         PaneId::CommitChangesTree => {
             let sel = state.stage_workbench.selected_idx() as u32;
             pick(&|t| matches!(t, HitTarget::ChangesTreeNode { node_id, .. } if node_id.0 == sel))
+                .or_else(|| pick(&|t| matches!(t, HitTarget::Pane(PaneId::CommitChangesTree))))
         }
         PaneId::CommitDiffPreview => {
             let sel = state.stage_workbench.diff_cursor_row();

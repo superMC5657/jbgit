@@ -100,11 +100,17 @@ pub(crate) fn route_commit_diff_fallback_key(key: &KeyEvent, state: &AppState) -
 }
 
 pub(crate) fn route_commit_changes_tree_key(key: &KeyEvent, state: &AppState) -> Vec<Action> {
+    let shift = key.modifiers.contains(KeyModifiers::SHIFT);
     match key.code {
+        KeyCode::Down if shift => vec![Action::StageExtendMulti(1)],
+        KeyCode::Up if shift => vec![Action::StageExtendMulti(-1)],
         KeyCode::PageDown => vec![Action::ScrollCommitStage(10)],
         KeyCode::PageUp => vec![Action::ScrollCommitStage(-10)],
         KeyCode::Right => vec![Action::StageExpand(true)],
         KeyCode::Left => vec![Action::StageExpand(false)],
+        KeyCode::Esc if !state.stage_workbench.multi_selected().is_empty() => {
+            vec![Action::StageClearMultiSelection]
+        }
         KeyCode::Enter => {
             let sel = state.stage_workbench.selected_idx();
             let row = state.stage_workbench.selected_row();
@@ -248,26 +254,173 @@ pub(crate) fn route_stage_left_click(
     }
 }
 
-pub(crate) fn stage_tree_context_menu_items(state: &AppState, idx: usize) -> Vec<ContextMenuItem> {
-    let mut items = crate::menus::stage_tree_menu_items(state, idx);
+fn append_stage_common_tail(state: &AppState, items: &mut Vec<ContextMenuItem>) {
     let refresh_sc = catalog::shortcut_for_action(
         state,
         &[crate::config::KeymapScope::Global],
         &KeyAction::Refresh,
     );
-    items.push(ContextMenuItem::separator());
+    items.push(ContextMenuItem::submenu(
+        state.i18n.t("menu.stage.commit_options"),
+        Some('z'),
+        commit_options_menu_items(state),
+    ));
     items.push(ContextMenuItem::submenu(
         state.i18n.t("menu.stage.view_options"),
         Some('o'),
         stage_options_menu_items(state),
     ));
+    if let Some(kind) = state.ongoing_kind() {
+        let ongoing_label = format!("{}…", state.i18n.ongoing_title(kind));
+        items.push(ContextMenuItem::submenu(
+            ongoing_label,
+            None,
+            crate::menus::ongoing_menu_items(state, kind),
+        ));
+    }
     items.push(ContextMenuItem::run(
         state.i18n.t("menu.stage.refresh_status"),
         Some('r'),
         refresh_sc.as_deref(),
         vec![Action::RefreshAll],
     ));
+    items.push(ContextMenuItem::submenu(
+        state.i18n.t("menu.stage.git_probes"),
+        Some('p'),
+        crate::input::menus::probe_submenu_items(&state.i18n),
+    ));
+}
+
+pub(crate) fn stage_tree_context_menu_items(state: &AppState, idx: usize) -> Vec<ContextMenuItem> {
+    let mut items = crate::menus::stage_tree_menu_items(state, idx);
+    let multi_sc = catalog::shortcut_for_action(
+        state,
+        &[crate::config::KeymapScope::Commit],
+        &KeyAction::ToggleStageRowSelection,
+    );
+    items.push(ContextMenuItem::separator());
+    if !state.stage_workbench.rows().is_empty() {
+        items.push(ContextMenuItem::run(
+            state.i18n.t("menu.stage.toggle_multi"),
+            None,
+            multi_sc.as_deref(),
+            vec![Action::StageToggleMulti(idx)],
+        ));
+        if !state.stage_workbench.multi_selected().is_empty() {
+            items.push(ContextMenuItem::run(
+                state.i18n.t("menu.stage.clear_multi"),
+                None,
+                None,
+                vec![Action::StageClearMultiSelection],
+            ));
+        }
+    }
+    append_stage_common_tail(state, &mut items);
     items
+}
+
+pub(crate) fn stage_empty_tree_context_menu_items(state: &AppState) -> Vec<ContextMenuItem> {
+    let mut items = crate::menus::apply_patch_items(state);
+    items.push(ContextMenuItem::separator());
+    append_stage_common_tail(state, &mut items);
+    items
+}
+
+pub(crate) fn commit_options_menu_items(state: &AppState) -> Vec<ContextMenuItem> {
+    let check = |on: bool| if on { "✓" } else { " " };
+    let i18n = &state.i18n;
+    let sw = &state.stage_workbench;
+    let sc = |a: &KeyAction| {
+        catalog::shortcut_for_action(state, &[crate::config::KeymapScope::Commit], a)
+    };
+    let has_hooks = sw.precheck().has_commit_hooks;
+    let gpg_label = match sw.gpg_sign() {
+        Some(true) => i18n.t("view.commit.gpg_sign_on"),
+        Some(false) => i18n.t("view.commit.gpg_sign_off"),
+        None => {
+            if sw.precheck().gpg_sign {
+                i18n.t("view.commit.gpg_sign_auto_on")
+            } else {
+                i18n.t("view.commit.gpg_sign_auto_off")
+            }
+        }
+    };
+    let has_head = state
+        .repo_snapshot
+        .as_ref()
+        .is_some_and(|s| s.head_oid.is_some());
+    vec![
+        ContextMenuItem::run(
+            format!(
+                "{} {}",
+                check(sw.amend()),
+                i18n.t("view.commit.amend_checkbox")
+            ),
+            Some('a'),
+            sc(&KeyAction::ToggleAmend).as_deref(),
+            vec![Action::CommitToggleAmend],
+        ),
+        ContextMenuItem::run(
+            format!("{} {}", check(sw.signoff()), i18n.t("view.commit.sign_off")),
+            Some('s'),
+            sc(&KeyAction::ToggleSignoff).as_deref(),
+            vec![Action::CommitToggleSignoff],
+        ),
+        ContextMenuItem::run(
+            format!(
+                "{} {}",
+                check(sw.allow_empty()),
+                i18n.t("view.commit.allow_empty")
+            ),
+            Some('e'),
+            sc(&KeyAction::ToggleAllowEmpty).as_deref(),
+            vec![Action::CommitToggleAllowEmpty],
+        ),
+        ContextMenuItem::run(
+            format!(
+                "{} {}",
+                check(has_hooks && sw.run_hooks()),
+                i18n.t("view.commit.hooks")
+            ),
+            Some('h'),
+            sc(&KeyAction::ToggleHooks).as_deref(),
+            vec![Action::CommitToggleRunHooks],
+        )
+        .enabled_if(has_hooks, i18n.t("toast.no_commit_hooks")),
+        ContextMenuItem::run(
+            format!("  {gpg_label}"),
+            Some('g'),
+            sc(&KeyAction::CycleGpgSign).as_deref(),
+            vec![Action::CommitCycleGpgSign],
+        ),
+        ContextMenuItem::run(
+            format!(
+                "{} {}",
+                check(sw.show_author_input()),
+                i18n.t("view.commit.author")
+            ),
+            Some('u'),
+            sc(&KeyAction::ToggleAuthor).as_deref(),
+            vec![Action::CommitToggleAuthorInput],
+        ),
+        ContextMenuItem::run(
+            i18n.t("help.action.commit_history"),
+            Some('m'),
+            sc(&KeyAction::CommitHistory).as_deref(),
+            vec![Action::OpenPopup {
+                kind: PopupKind::CommitHistory,
+                initial_query: String::new(),
+            }],
+        ),
+        ContextMenuItem::separator(),
+        ContextMenuItem::run(
+            i18n.t("view.commit.undo_commit_btn"),
+            Some('z'),
+            sc(&KeyAction::UndoLastCommit).as_deref(),
+            vec![Action::UndoLastCommit],
+        )
+        .enabled_if(has_head, i18n.t("menu.log.uncommit_only_head")),
+    ]
 }
 
 pub(crate) fn stage_options_menu_items(state: &AppState) -> Vec<ContextMenuItem> {
@@ -287,6 +440,16 @@ pub(crate) fn stage_options_menu_items(state: &AppState) -> Vec<ContextMenuItem>
         state,
         &[crate::config::KeymapScope::Commit],
         &KeyAction::ChangesCollapseAll,
+    );
+    let diff_sc = catalog::shortcut_for_action(
+        state,
+        &[crate::config::KeymapScope::Commit],
+        &KeyAction::ToggleCommitDiff,
+    );
+    let stash_sc = catalog::shortcut_for_action(
+        state,
+        &[crate::config::KeymapScope::Commit],
+        &KeyAction::StashAllChanges,
     );
     vec![
         ContextMenuItem::run(
@@ -326,6 +489,23 @@ pub(crate) fn stage_options_menu_items(state: &AppState) -> Vec<ContextMenuItem>
             Some('a'),
             None,
             vec![Action::StageAllTracked],
+        ),
+        ContextMenuItem::separator(),
+        ContextMenuItem::run(
+            format!(
+                "{} {}",
+                check(!state.stage_workbench.diff_collapsed()),
+                i18n.t("menu.stage.toggle_diff")
+            ),
+            Some('d'),
+            diff_sc.as_deref(),
+            vec![Action::StageToggleDiffCollapsed],
+        ),
+        ContextMenuItem::run(
+            i18n.t("menu.stage.stash_all"),
+            Some('s'),
+            stash_sc.as_deref(),
+            vec![Action::StashAll],
         ),
     ]
 }
