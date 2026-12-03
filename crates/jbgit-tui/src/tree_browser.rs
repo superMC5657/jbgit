@@ -570,7 +570,13 @@ pub fn tree_command(state: &AppState, cmd: TreeCommand) -> Vec<Action> {
             vec![Action::OpenDialog(Box::new(Dialog::Input(
                 InputDialog::new(
                     i18n.t("view.tree.export_title"),
-                    i18n.t_fmt("view.tree.export_prompt", &[("path", &e.path)]),
+                    crate::keymap::HintArgs::new(
+                        &state.config.keymap,
+                        &crate::dialogs::DIALOG_SCOPES,
+                    )
+                    .value("path", e.path.clone())
+                    .key("complete", crate::keymap::KeyAction::TextComplete)
+                    .format(i18n, "view.tree.export_prompt"),
                     default_dest,
                     InputValidation::NonEmpty,
                     InputIntent::ExportTreeBlob {
@@ -889,28 +895,34 @@ pub fn render_tree_browser(
     render_preview_pane(frame, preview_area, s, ctx, z);
 
     let hint = if s.search_open {
-        ctx.t("view.tree.search_hint").to_string()
+        ctx.t_hints(
+            "view.tree.search_hint",
+            &ctx.hints(&[
+                crate::config::KeymapScope::TextInput,
+                crate::config::KeymapScope::Modal,
+            ])
+            .key("confirm", crate::keymap::KeyAction::TextConfirm)
+            .key("close", crate::keymap::KeyAction::TextCancel),
+        )
     } else {
-        ctx.t_key_hints(
+        ctx.t_hints(
             "view.tree.hint",
-            &[
+            &ctx.hints(&[
                 crate::config::KeymapScope::TreeBrowser,
                 crate::config::KeymapScope::Modal,
-            ],
-            &[
-                ("search", crate::keymap::KeyAction::TreeSearch),
-                ("select", crate::keymap::KeyAction::ModalToggle),
-                ("open", crate::keymap::KeyAction::NavRight),
-                ("confirm", crate::keymap::KeyAction::Confirm),
-                ("compare", crate::keymap::KeyAction::CompareFileWithLocal),
-                ("get", crate::keymap::KeyAction::TreeGetVersion),
-                ("copy_content", crate::keymap::KeyAction::TreeCopyContent),
-                ("export", crate::keymap::KeyAction::TreeExport),
-                ("annotate", crate::keymap::KeyAction::Annotate),
-                ("history", crate::keymap::KeyAction::FileHistory),
-                ("path", crate::keymap::KeyAction::CopyFilePath),
-                ("close", crate::keymap::KeyAction::Cancel),
-            ],
+            ])
+            .key("search", crate::keymap::KeyAction::TreeSearch)
+            .key("select", crate::keymap::KeyAction::ModalToggle)
+            .key("open", crate::keymap::KeyAction::NavRight)
+            .key("confirm", crate::keymap::KeyAction::Confirm)
+            .key("compare", crate::keymap::KeyAction::CompareFileWithLocal)
+            .key("get", crate::keymap::KeyAction::TreeGetVersion)
+            .key("copy_content", crate::keymap::KeyAction::TreeCopyContent)
+            .key("export", crate::keymap::KeyAction::TreeExport)
+            .key("annotate", crate::keymap::KeyAction::Annotate)
+            .key("history", crate::keymap::KeyAction::FileHistory)
+            .key("path", crate::keymap::KeyAction::CopyFilePath)
+            .key("close", crate::keymap::KeyAction::Cancel),
         )
     };
     frame.render_widget(

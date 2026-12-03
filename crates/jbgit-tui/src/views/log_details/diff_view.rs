@@ -593,12 +593,27 @@ pub(crate) fn render_diff_search_bar(
         Span::styled(count, Style::default().fg(count_color)),
     ];
     let left_w: usize = left.iter().map(|s| s.content.width()).sum();
-    let hint_key = if search.editing {
-        "view.log_details.search_hint_editing"
+    let hint = if search.editing {
+        ctx.t_hints(
+            "view.log_details.search_hint_editing",
+            &ctx.hints(&[crate::config::KeymapScope::TextInput])
+                .key("confirm", crate::keymap::KeyAction::TextConfirm)
+                .key("close", crate::keymap::KeyAction::TextCancel),
+        )
     } else {
-        "view.log_details.search_hint_nav"
+        ctx.t_hints(
+            "view.log_details.search_hint_nav",
+            &ctx.hints(&[
+                crate::config::KeymapScope::Diff,
+                crate::config::KeymapScope::Global,
+            ])
+            .key("next", crate::keymap::KeyAction::DiffSearchNext)
+            .key("prev", crate::keymap::KeyAction::DiffSearchPrev)
+            .key("search", crate::keymap::KeyAction::DiffSearch)
+            .key("close", crate::keymap::KeyAction::Cancel),
+        )
     };
-    let hint_text = format!("{} ", ctx.t(hint_key));
+    let hint_text = format!("{hint} ");
     let right = if left_w + 2 + hint_text.width() <= area.width as usize {
         vec![Span::styled(
             hint_text,

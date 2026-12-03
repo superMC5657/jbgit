@@ -452,19 +452,17 @@ pub fn render_branch_cleanup(
         x += bw + 1;
     }
 
-    let hint = ctx.t_key_hints(
+    let hint = ctx.t_hints(
         "dialog.cleanup_branches.hint",
-        &[
+        &ctx.hints(&[
             crate::config::KeymapScope::BranchCleanup,
             crate::config::KeymapScope::Modal,
-        ],
-        &[
-            ("toggle", crate::keymap::KeyAction::ModalToggle),
-            ("all", crate::keymap::KeyAction::SelectAll),
-            ("base", crate::keymap::KeyAction::BranchCleanupCycleBase),
-            ("delete", crate::keymap::KeyAction::BranchCleanupDelete),
-            ("close", crate::keymap::KeyAction::Cancel),
-        ],
+        ])
+        .key("toggle", crate::keymap::KeyAction::ModalToggle)
+        .key("all", crate::keymap::KeyAction::SelectAll)
+        .key("base", crate::keymap::KeyAction::BranchCleanupCycleBase)
+        .key("delete", crate::keymap::KeyAction::BranchCleanupDelete)
+        .key("close", crate::keymap::KeyAction::Cancel),
     );
     frame.render_widget(
         Paragraph::new(Line::from(Span::styled(

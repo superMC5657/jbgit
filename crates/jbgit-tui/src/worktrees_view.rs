@@ -601,67 +601,18 @@ pub fn render_worktrees_modal(
         }
     }
 
-    let km = &state.config.keymap;
-    let hint = state.i18n.t_fmt(
-        "view.worktrees.hint",
-        &[
-            (
-                "open",
-                &km.hint_key(
-                    &[
-                        crate::config::KeymapScope::Modal,
-                        crate::config::KeymapScope::Worktrees,
-                    ],
-                    &crate::keymap::KeyAction::Confirm,
-                ),
-            ),
-            (
-                "new",
-                &km.hint_key(
-                    &[crate::config::KeymapScope::Worktrees],
-                    &crate::keymap::KeyAction::WorktreeNew,
-                ),
-            ),
-            (
-                "lock",
-                &km.hint_key(
-                    &[crate::config::KeymapScope::Worktrees],
-                    &crate::keymap::KeyAction::WorktreeToggleLock,
-                ),
-            ),
-            (
-                "remove",
-                &km.hint_key(
-                    &[crate::config::KeymapScope::Worktrees],
-                    &crate::keymap::KeyAction::WorktreeRemove,
-                ),
-            ),
-            (
-                "prune",
-                &km.hint_key(
-                    &[crate::config::KeymapScope::Worktrees],
-                    &crate::keymap::KeyAction::WorktreePrune,
-                ),
-            ),
-            (
-                "copy",
-                &km.hint_key(
-                    &[crate::config::KeymapScope::Worktrees],
-                    &crate::keymap::KeyAction::CopyFilePath,
-                ),
-            ),
-            (
-                "close",
-                &km.hint_key(
-                    &[
-                        crate::config::KeymapScope::Modal,
-                        crate::config::KeymapScope::Worktrees,
-                    ],
-                    &crate::keymap::KeyAction::Cancel,
-                ),
-            ),
-        ],
-    );
+    use crate::config::KeymapScope;
+    use crate::keymap::{HintArgs, KeyAction};
+    let modal_first = [KeymapScope::Modal, KeymapScope::Worktrees];
+    let hint = HintArgs::new(&state.config.keymap, &[KeymapScope::Worktrees])
+        .key_in("open", &modal_first, KeyAction::Confirm)
+        .key("new", KeyAction::WorktreeNew)
+        .key("lock", KeyAction::WorktreeToggleLock)
+        .key("remove", KeyAction::WorktreeRemove)
+        .key("prune", KeyAction::WorktreePrune)
+        .key("copy", KeyAction::CopyFilePath)
+        .key_in("close", &modal_first, KeyAction::Cancel)
+        .format(&state.i18n, "view.worktrees.hint");
     frame.render_widget(
         Paragraph::new(Span::styled(
             truncate_to_width(&format!(" {hint}"), width),

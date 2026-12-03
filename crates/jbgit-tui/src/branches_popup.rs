@@ -336,12 +336,16 @@ pub fn activate_row(state: &AppState, query: &str, idx: usize) -> Vec<Action> {
     }
 }
 
-/// Context menu action for the Branches popup settings gear (`⚙` / `Alt+S`).
+/// Context menu action for the Branches popup settings gear (`⚙` / `branches_popup_settings`).
 pub(crate) fn settings_menu_action(state: &AppState) -> Action {
     let rect = popup_layout(state.terminal_area, 1, 0).rect;
     let check = |on: bool| if on { "✓" } else { " " };
     let o = &state.log.branches.settings.options;
     let i18n = &state.i18n;
+    let fetch_sc = state.config.keymap.primary_key_for(
+        &[crate::config::KeymapScope::BranchesPopup],
+        &KeyAction::BranchesPopupFetch,
+    );
     Action::OpenContextMenu {
         anchor: (rect.right().saturating_sub(20), rect.y + 1),
         items: vec![
@@ -369,7 +373,7 @@ pub(crate) fn settings_menu_action(state: &AppState) -> Action {
             crate::app::ContextMenuItem::run(
                 i18n.t("view.branches_popup.fetch_all_remotes"),
                 Some('f'),
-                Some("Alt+F"),
+                fetch_sc.as_deref(),
                 vec![Action::RunGitOp(jbgit_core::GitOp::Fetch)],
             ),
         ],

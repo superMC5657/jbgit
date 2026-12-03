@@ -505,6 +505,13 @@ fn render_identity(
     let title = ctx.t("dialog.identity.title").to_string();
     let inner = frame_block(frame, screen, ctx, rect, &title, false, z);
     let w = inner.width as usize;
+    let identity_hint = ctx.t_hints(
+        "dialog.identity.hint",
+        &ctx.hints(&crate::dialogs::DIALOG_SCOPES)
+            .key("next", KeyAction::FocusNext)
+            .key("toggle", KeyAction::ModalToggle)
+            .key("confirm", KeyAction::Confirm),
+    );
     let err = ctx.i18n.and_then(|i| d.error(i));
 
     let name_cur = if d.focused == IdentityField::Name {
@@ -592,14 +599,14 @@ fn render_identity(
             Some(_) => Line::from(Span::styled(
                 format!(
                     " {}",
-                    truncate_to_width(ctx.t("dialog.identity.hint"), w.saturating_sub(2))
+                    truncate_to_width(&identity_hint, w.saturating_sub(2))
                 ),
                 Style::default().fg(ctx.theme.fg_muted),
             )),
             None => Line::from(Span::styled(
                 format!(
                     " ✓ {}",
-                    truncate_to_width(ctx.t("dialog.identity.hint"), w.saturating_sub(4))
+                    truncate_to_width(&identity_hint, w.saturating_sub(4))
                 ),
                 Style::default().fg(ctx.theme.status_added),
             )),
@@ -736,7 +743,10 @@ fn render_credential(
             format!(
                 " {}",
                 truncate_to_width(
-                    ctx.t("dialog.credential.hint_host_key"),
+                    &ctx.t_hints(
+                        "dialog.credential.hint_host_key",
+                        &credential_hint_args(ctx)
+                    ),
                     w.saturating_sub(2)
                 )
             ),
@@ -794,7 +804,10 @@ fn render_credential(
         Line::from(Span::styled(
             format!(
                 " {}",
-                truncate_to_width(ctx.t(hint_key), w.saturating_sub(2))
+                truncate_to_width(
+                    &ctx.t_hints(hint_key, &credential_hint_args(ctx)),
+                    w.saturating_sub(2)
+                )
             ),
             Style::default().fg(ctx.theme.fg_muted),
         )),
@@ -1002,7 +1015,24 @@ fn render_merge(
     );
     frame.render_widget(
         Paragraph::new(Span::styled(
-            truncate_to_width(ctx.t("dialog.merge.hint"), w),
+            truncate_to_width(
+                &ctx.t_hints(
+                    "dialog.merge.hint",
+                    &ctx.hints(&crate::dialogs::DIALOG_SCOPES)
+                        .keys(
+                            "change",
+                            &[
+                                KeyAction::ModalToggle,
+                                KeyAction::NavLeft,
+                                KeyAction::NavRight,
+                            ],
+                        )
+                        .key("newline", KeyAction::TextNewline)
+                        .key("confirm", KeyAction::Confirm)
+                        .key("close", KeyAction::Cancel),
+                ),
+                w,
+            ),
             Style::default().fg(ctx.theme.fg_muted),
         )),
         Rect::new(inner.x, inner.bottom().saturating_sub(2), inner.width, 1),
@@ -1202,7 +1232,18 @@ fn render_pull(
     );
     frame.render_widget(
         Paragraph::new(Span::styled(
-            truncate_to_width(ctx.t("dialog.pull.hint"), w),
+            truncate_to_width(
+                &ctx.t_hints(
+                    "dialog.pull.hint",
+                    &ctx.hints(&crate::dialogs::DIALOG_SCOPES)
+                        .key("next", KeyAction::FocusNext)
+                        .key("toggle", KeyAction::ModalToggle)
+                        .key("fetch", KeyAction::DialogFetch)
+                        .key("confirm", KeyAction::Confirm)
+                        .key("close", KeyAction::Cancel),
+                ),
+                w,
+            ),
             Style::default().fg(ctx.theme.fg_muted),
         )),
         Rect::new(inner.x, inner.bottom().saturating_sub(2), inner.width, 1),
@@ -1435,7 +1476,17 @@ fn render_rebase_options(
     );
     frame.render_widget(
         Paragraph::new(Span::styled(
-            truncate_to_width(ctx.t("dialog.rebase_opts.hint"), w),
+            truncate_to_width(
+                &ctx.t_hints(
+                    "dialog.rebase_opts.hint",
+                    &ctx.hints(&crate::dialogs::DIALOG_SCOPES)
+                        .key("next", KeyAction::FocusNext)
+                        .key("toggle", KeyAction::ModalToggle)
+                        .key("confirm", KeyAction::Confirm)
+                        .key("close", KeyAction::Cancel),
+                ),
+                w,
+            ),
             Style::default().fg(ctx.theme.fg_muted),
         )),
         Rect::new(inner.x, inner.bottom().saturating_sub(2), inner.width, 1),
@@ -1494,8 +1545,16 @@ fn render_input(
     d: &InputDialog,
     z: u8,
 ) {
-    let tab_hint = ctx.t("dialog.checkbox.tab_hint").to_string();
-    let ctrl_s_hint = ctx.t("dialog.checkbox.ctrl_s_hint").to_string();
+    let tab_hint = ctx.t_hints(
+        "dialog.checkbox.tab_hint",
+        &ctx.hints(&crate::dialogs::DIALOG_SCOPES)
+            .key("key", KeyAction::FocusNext),
+    );
+    let ctrl_s_hint = ctx.t_hints(
+        "dialog.checkbox.ctrl_s_hint",
+        &ctx.hints(&crate::dialogs::DIALOG_SCOPES)
+            .key("key", KeyAction::DialogToggleSecondary),
+    );
     let title_w = d.title.width() + 4;
     let prompt_w = d.prompt.width() + 2;
     let checkbox_w = d
@@ -1844,7 +1903,20 @@ fn render_message(
     );
     frame.render_widget(
         Paragraph::new(Span::styled(
-            ctx.t("dialog.message.hint").to_string(),
+            ctx.t_hints(
+                "dialog.message.hint",
+                &ctx.hints(&crate::dialogs::DIALOG_SCOPES)
+                    .keys(
+                        "submit",
+                        &[
+                            KeyAction::TextSubmit,
+                            KeyAction::TextNewline,
+                            KeyAction::DialogToggleSecondary,
+                        ],
+                    )
+                    .key("newline", KeyAction::TextConfirm)
+                    .key("close", KeyAction::TextCancel),
+            ),
             Style::default().fg(ctx.theme.fg_muted),
         )),
         Rect::new(inner.x, inner.bottom().saturating_sub(2), inner.width, 1),
@@ -1995,27 +2067,40 @@ fn render_rebase(
     let (hint, color) = match &err {
         Some(e) => (format!(" ✕ {e}"), ctx.theme.status_conflicted),
         None if d.show_diff => (
-            ctx.t("dialog.rebase.diff_hint").to_string(),
+            ctx.t_hints(
+                "dialog.rebase.diff_hint",
+                &ctx.hints(&[KeymapScope::RebaseTodo, KeymapScope::Modal])
+                    .keys(
+                        "scroll",
+                        &[
+                            KeyAction::CursorUp,
+                            KeyAction::CursorDown,
+                            KeyAction::PageUp,
+                            KeyAction::PageDown,
+                        ],
+                    )
+                    .keys("files", &[KeyAction::PrevFile, KeyAction::NextFile])
+                    .key("diff", KeyAction::RebaseToggleDiff)
+                    .key("close", KeyAction::Cancel),
+            ),
             ctx.theme.fg_muted,
         ),
         None => (
-            ctx.t_key_hints(
+            ctx.t_hints(
                 "dialog.rebase.hint",
-                &[KeymapScope::RebaseTodo, KeymapScope::Modal],
-                &[
-                    ("pick", KeyAction::RebasePick),
-                    ("reword", KeyAction::RebaseReword),
-                    ("edit", KeyAction::RebaseEdit),
-                    ("squash", KeyAction::RebaseSquash),
-                    ("fixup", KeyAction::RebaseFixup),
-                    ("drop", KeyAction::RebaseDrop),
-                    ("diff", KeyAction::RebaseToggleDiff),
-                    ("prev_file", KeyAction::PrevFile),
-                    ("next_file", KeyAction::NextFile),
-                    ("cycle", KeyAction::RebaseCycleAction),
-                    ("up", KeyAction::RebaseMoveUp),
-                    ("down", KeyAction::RebaseMoveDown),
-                ],
+                &ctx.hints(&[KeymapScope::RebaseTodo, KeymapScope::Modal])
+                    .key("pick", KeyAction::RebasePick)
+                    .key("reword", KeyAction::RebaseReword)
+                    .key("edit", KeyAction::RebaseEdit)
+                    .key("squash", KeyAction::RebaseSquash)
+                    .key("fixup", KeyAction::RebaseFixup)
+                    .key("drop", KeyAction::RebaseDrop)
+                    .key("diff", KeyAction::RebaseToggleDiff)
+                    .key("prev_file", KeyAction::PrevFile)
+                    .key("next_file", KeyAction::NextFile)
+                    .key("cycle", KeyAction::RebaseCycleAction)
+                    .key("up", KeyAction::RebaseMoveUp)
+                    .key("down", KeyAction::RebaseMoveDown),
             ),
             ctx.theme.fg_muted,
         ),
@@ -2397,7 +2482,17 @@ fn render_create_patch(
     let (hint, hint_fg) = match &err {
         Some(e) => (format!(" ✕ {e}"), ctx.theme.status_conflicted),
         None => (
-            format!(" {}", ctx.t("dialog.create_patch.hint")),
+            format!(
+                " {}",
+                ctx.t_hints(
+                    "dialog.create_patch.hint",
+                    &ctx.hints(&crate::dialogs::DIALOG_SCOPES)
+                        .key("toggle", KeyAction::ModalToggle)
+                        .key("complete", KeyAction::TextComplete)
+                        .key("confirm", KeyAction::Confirm)
+                        .key("close", KeyAction::Cancel),
+                )
+            ),
             ctx.theme.fg_muted,
         ),
     };
@@ -2445,4 +2540,12 @@ fn render_create_patch(
 fn dialog_option_label(ctx: &RenderContext<'_>, key: &str, action: &KeyAction) -> String {
     let shortcut = ctx.keymap().hint_key(&[KeymapScope::Dialog], action);
     ctx.t_fmt(key, &[("key", &shortcut)])
+}
+
+/// Placeholders shared by the credential prompt hints.
+fn credential_hint_args<'a>(ctx: &'a RenderContext<'_>) -> crate::keymap::HintArgs<'a> {
+    ctx.hints(&[KeymapScope::TextInput, KeymapScope::Modal])
+        .key("reveal", KeyAction::TextComplete)
+        .key("confirm", KeyAction::TextConfirm)
+        .key("close", KeyAction::TextCancel)
 }

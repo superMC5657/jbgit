@@ -72,7 +72,19 @@ pub fn render_palette_preview(frame: &mut Frame<'_>, area: Rect, ctx: &RenderCon
                 Style::default().fg(theme.fg_primary),
             ),
             Span::styled(
-                tr(ctx, "palette.hint", "   F12 toggle glyphs · Esc close"),
+                if ctx.i18n.is_some() {
+                    ctx.t_hints(
+                        "palette.hint",
+                        &ctx.hints(&[
+                            crate::config::KeymapScope::Menu,
+                            crate::config::KeymapScope::Modal,
+                        ])
+                        .key("glyphs", crate::keymap::KeyAction::ToggleGlyphMode)
+                        .key("close", crate::keymap::KeyAction::Cancel),
+                    )
+                } else {
+                    "   F12 toggle glyphs · Esc close".to_string()
+                },
                 muted,
             ),
         ]),

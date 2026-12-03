@@ -231,61 +231,39 @@ pub fn render_file_history_modal(
         }
     }
 
-    let km = &state.config.keymap;
-    let fh_scopes = [
-        crate::config::KeymapScope::FileHistory,
-        crate::config::KeymapScope::Modal,
-    ];
-    let nav_keys = km.hint_keys_joined(
-        &[crate::config::KeymapScope::Modal],
-        &[
-            crate::keymap::KeyAction::CursorUp,
-            crate::keymap::KeyAction::CursorDown,
-        ],
-        "/",
-    );
-    let search_key = km.hint_key(&fh_scopes, &crate::keymap::KeyAction::LogSpeedSearch);
-    let mark_key = km.hint_key(&fh_scopes, &crate::keymap::KeyAction::FhToggleMarkAnchor);
-    let scope_key = km.hint_key(&fh_scopes, &crate::keymap::KeyAction::FhCycleBranchScope);
-    let repo_ver_key = km.hint_key(&fh_scopes, &crate::keymap::KeyAction::FhViewRepoVersion);
-    let affected_key = km.hint_key(&fh_scopes, &crate::keymap::KeyAction::FhToggleAffected);
-    let details_key = km.hint_key(&fh_scopes, &crate::keymap::KeyAction::FhToggleDetails);
-    let menu_key = km.hint_key(
-        &[crate::config::KeymapScope::Global],
-        &crate::keymap::KeyAction::ContextMenu,
-    );
-    let close_key = km.hint_key(&fh_scopes, &crate::keymap::KeyAction::Cancel);
+    use crate::config::KeymapScope;
+    use crate::keymap::{HintArgs, KeyAction};
+    let fh_scopes = [KeymapScope::FileHistory, KeymapScope::Modal];
+    let hints = HintArgs::new(&state.config.keymap, &fh_scopes)
+        .key("close", KeyAction::Cancel)
+        .key("repo_ver", KeyAction::FhViewRepoVersion);
     let hint = if fh.show_repo_version {
-        ctx.t("view.file_history.footer_repo_version").to_string()
-    } else if fh.is_selection_history() {
-        state.i18n.t_fmt(
-            "view.file_history.selection_footer_hint",
-            &[
-                ("nav", &nav_keys),
-                ("search", &search_key),
-                ("mark", &mark_key),
-                ("repo_ver", &repo_ver_key),
-                ("affected", &affected_key),
-                ("details", &details_key),
-                ("menu", &menu_key),
-                ("close", &close_key),
-            ],
-        )
+        hints
+            .keys(
+                "scroll",
+                &[
+                    KeyAction::CursorDown,
+                    KeyAction::CursorUp,
+                    KeyAction::PageUp,
+                    KeyAction::PageDown,
+                ],
+            )
+            .format(&state.i18n, "view.file_history.footer_repo_version")
     } else {
-        state.i18n.t_fmt(
-            "view.file_history.footer_hint",
-            &[
-                ("nav", &nav_keys),
-                ("search", &search_key),
-                ("mark", &mark_key),
-                ("scope", &scope_key),
-                ("repo_ver", &repo_ver_key),
-                ("affected", &affected_key),
-                ("details", &details_key),
-                ("menu", &menu_key),
-                ("close", &close_key),
-            ],
-        )
+        let hints = hints
+            .keys("nav", &[KeyAction::CursorUp, KeyAction::CursorDown])
+            .key("search", KeyAction::LogSpeedSearch)
+            .key("mark", KeyAction::FhToggleMarkAnchor)
+            .key("affected", KeyAction::FhToggleAffected)
+            .key("details", KeyAction::FhToggleDetails)
+            .key_in("menu", &[KeymapScope::Global], KeyAction::ContextMenu);
+        if fh.is_selection_history() {
+            hints.format(&state.i18n, "view.file_history.selection_footer_hint")
+        } else {
+            hints
+                .key("scope", KeyAction::FhCycleBranchScope)
+                .format(&state.i18n, "view.file_history.footer_hint")
+        }
     };
     frame.render_widget(
         Paragraph::new(Span::styled(

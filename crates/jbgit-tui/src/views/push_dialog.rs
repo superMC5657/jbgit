@@ -793,7 +793,32 @@ fn render_bottom_bar(
             )
         } else {
             (
-                format!(" {}", ctx.t("dialog.push_full.hint")),
+                format!(
+                    " {}",
+                    ctx.t_hints(
+                        "dialog.push_full.hint",
+                        &ctx.hints(&[
+                            crate::config::KeymapScope::PushDialog,
+                            crate::config::KeymapScope::Modal
+                        ])
+                        .key("edit", crate::keymap::KeyAction::PushEditTarget)
+                        .key("remote", crate::keymap::KeyAction::PushCycleRemote)
+                        .key("tags", crate::keymap::KeyAction::PushCycleTags)
+                        .key("force", crate::keymap::KeyAction::PushCycleForce)
+                        .key("upstream", crate::keymap::KeyAction::PushToggleUpstream)
+                        .key("no_verify", crate::keymap::KeyAction::PushToggleNoVerify)
+                        .key("diff", crate::keymap::KeyAction::PushToggleDiff)
+                        .keys(
+                            "commit",
+                            &[
+                                crate::keymap::KeyAction::PrevCommit,
+                                crate::keymap::KeyAction::NextCommit
+                            ]
+                        )
+                        .key("push", crate::keymap::KeyAction::PushConfirm)
+                        .key("close", crate::keymap::KeyAction::Cancel),
+                    )
+                ),
                 ctx.theme.fg_muted,
             )
         };

@@ -33,6 +33,8 @@ pub struct LogDispatchCtx<'a> {
     pub branch_colors: &'a BranchColorManager,
     pub diff_caches: &'a DiffCacheStore,
     pub i18n: &'a I18n,
+    /// Display key that restores the pre-drill-down Log filter (shown in toasts).
+    pub restore_filter_key: &'a str,
     pub now: Instant,
     pub width: u16,
     pub async_graph_enabled: bool,
@@ -445,6 +447,7 @@ impl LogWorkbench {
         ));
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn compare_with_current(
         &mut self,
         branch: &str,
@@ -452,6 +455,7 @@ impl LogWorkbench {
         branch_colors: &BranchColorManager,
         async_enabled: bool,
         i18n: &I18n,
+        clear_key: &str,
         status_notice: &mut Option<String>,
     ) -> bool {
         let Some(snap_ref) = snap else {
@@ -468,10 +472,12 @@ impl LogWorkbench {
             branch_colors,
             async_enabled,
             i18n,
+            clear_key,
             status_notice,
         )
     }
 
+    /// `clear_key` is the Branches-pane key that clears the comparison, shown in the summary toast.
     #[allow(clippy::too_many_arguments)]
     pub fn compare_branches(
         &mut self,
@@ -481,6 +487,7 @@ impl LogWorkbench {
         branch_colors: &BranchColorManager,
         async_enabled: bool,
         i18n: &I18n,
+        clear_key: &str,
         status_notice: &mut Option<String>,
     ) -> bool {
         let Some(snap_ref) = snap else {
@@ -522,6 +529,7 @@ impl LogWorkbench {
                 ("current", left),
                 ("only_a", &oa),
                 ("only_b", &ob),
+                ("clear", clear_key),
             ],
         ));
         true
@@ -1194,8 +1202,10 @@ impl LogWorkbench {
                     ctx.status_notice,
                 );
                 if let Some(p) = self.filter.spec.paths.paths.first() {
-                    *ctx.status_notice =
-                        Some(ctx.i18n.t_fmt("toast.dir_history_entered", &[("path", p)]));
+                    *ctx.status_notice = Some(ctx.i18n.t_fmt(
+                        "toast.dir_history_entered",
+                        &[("path", p), ("restore", ctx.restore_filter_key)],
+                    ));
                 }
             }
             Action::RestorePreDirHistoryFilter => {

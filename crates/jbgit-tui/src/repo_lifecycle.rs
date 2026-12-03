@@ -815,7 +815,19 @@ pub fn render_welcome_modal(
         );
     }
 
-    let hint = ctx.t("view.welcome.hint").to_string();
+    let hint = ctx.t_hints(
+        "view.welcome.hint",
+        &ctx.hints(&[
+            crate::config::KeymapScope::Menu,
+            crate::config::KeymapScope::Modal,
+        ])
+        .key("confirm", crate::keymap::KeyAction::Confirm)
+        .key("init", crate::keymap::KeyAction::WelcomeInit)
+        .key("clone", crate::keymap::KeyAction::WelcomeClone)
+        .key("open", crate::keymap::KeyAction::WelcomeOpen)
+        .key("close", crate::keymap::KeyAction::Cancel)
+        .key("quit", crate::keymap::KeyAction::ModalClose),
+    );
     frame.render_widget(
         Paragraph::new(Span::styled(
             truncate_to_width(&format!(" {hint}"), width),
@@ -1131,7 +1143,18 @@ pub fn render_clone_repo_modal(
         }
     }
 
-    let hint = ctx.t("dialog.clone.hint").to_string();
+    let hint = ctx.t_hints(
+        "dialog.clone.hint",
+        &ctx.hints(&[
+            crate::config::KeymapScope::TextInput,
+            crate::config::KeymapScope::Modal,
+        ])
+        .key("next", crate::keymap::KeyAction::FocusNext)
+        .key("toggle", crate::keymap::KeyAction::ModalToggle)
+        .key("clear", crate::keymap::KeyAction::TextClearLine)
+        .key("confirm", crate::keymap::KeyAction::Confirm)
+        .key("close", crate::keymap::KeyAction::Cancel),
+    );
     frame.render_widget(
         Paragraph::new(Span::styled(
             truncate_to_width(&format!(" {hint}"), width),

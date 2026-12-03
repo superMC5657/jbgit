@@ -184,78 +184,26 @@ pub fn render_reflog_modal(
         }
     }
 
-    let km = &state.config.keymap;
-    let reflog_scopes = [
-        crate::config::KeymapScope::Reflog,
-        crate::config::KeymapScope::Modal,
-    ];
-    let nav_keys = km.hint_keys_joined(
-        &[crate::config::KeymapScope::Modal],
-        &[
-            crate::keymap::KeyAction::CursorUp,
-            crate::keymap::KeyAction::CursorDown,
-        ],
-        "/",
-    );
-    let commit_keys = km.hint_keys_joined(
-        &[crate::config::KeymapScope::Reflog],
-        &[
-            crate::keymap::KeyAction::PrevCommit,
-            crate::keymap::KeyAction::NextCommit,
-        ],
-        "/",
-    );
-    let hint = state.i18n.t_fmt(
-        "view.reflog.footer_hint",
-        &[
-            ("nav", &nav_keys),
-            (
-                "tab",
-                &km.hint_key(&reflog_scopes, &crate::keymap::KeyAction::FocusNext),
-            ),
-            ("commit", &commit_keys),
-            (
-                "checkout",
-                &km.hint_key(&reflog_scopes, &crate::keymap::KeyAction::Checkout),
-            ),
-            (
-                "new_branch",
-                &km.hint_key(&reflog_scopes, &crate::keymap::KeyAction::NewBranch),
-            ),
-            (
-                "cherry_pick",
-                &km.hint_key(&reflog_scopes, &crate::keymap::KeyAction::ReflogCherryPick),
-            ),
-            (
-                "reset",
-                &km.hint_key(&reflog_scopes, &crate::keymap::KeyAction::ReflogReset),
-            ),
-            (
-                "copy",
-                &km.hint_key(&reflog_scopes, &crate::keymap::KeyAction::CopyHash),
-            ),
-            (
-                "locate",
-                &km.hint_key(&reflog_scopes, &crate::keymap::KeyAction::ReflogJumpInLog),
-            ),
-            (
-                "more",
-                &km.hint_key(&reflog_scopes, &crate::keymap::KeyAction::ReflogLoadMore),
-            ),
-            (
-                "split",
-                &km.hint_key(&reflog_scopes, &crate::keymap::KeyAction::ToggleSideBySide),
-            ),
-            (
-                "context",
-                &km.hint_key(&reflog_scopes, &crate::keymap::KeyAction::CycleDiffContext),
-            ),
-            (
-                "close",
-                &km.hint_key(&reflog_scopes, &crate::keymap::KeyAction::Cancel),
-            ),
-        ],
-    );
+    use crate::config::KeymapScope;
+    use crate::keymap::{HintArgs, KeyAction};
+    let hint = HintArgs::new(
+        &state.config.keymap,
+        &[KeymapScope::Reflog, KeymapScope::Modal],
+    )
+    .keys("nav", &[KeyAction::CursorUp, KeyAction::CursorDown])
+    .key("tab", KeyAction::FocusNext)
+    .keys("commit", &[KeyAction::PrevCommit, KeyAction::NextCommit])
+    .key("checkout", KeyAction::Checkout)
+    .key("new_branch", KeyAction::NewBranch)
+    .key("cherry_pick", KeyAction::ReflogCherryPick)
+    .key("reset", KeyAction::ReflogReset)
+    .key("copy", KeyAction::CopyHash)
+    .key("locate", KeyAction::ReflogJumpInLog)
+    .key("more", KeyAction::ReflogLoadMore)
+    .key("split", KeyAction::ToggleSideBySide)
+    .key("context", KeyAction::CycleDiffContext)
+    .key("close", KeyAction::Cancel)
+    .format(&state.i18n, "view.reflog.footer_hint");
     frame.render_widget(
         Paragraph::new(Span::styled(
             truncate_to_width(&hint, footer_rect.width as usize),

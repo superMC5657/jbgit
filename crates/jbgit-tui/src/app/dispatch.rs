@@ -264,11 +264,13 @@ impl AppState {
                     let snap = self.repo_snapshot.clone();
                     let now = self.now();
                     let width = self.terminal_area.width;
+                    let restore_filter_key = self.log_restore_filter_key();
                     let mut lctx = LogDispatchCtx {
                         snap: snap.as_ref(),
                         branch_colors: &self.branch_colors,
                         diff_caches: &self.diff_caches,
                         i18n: &self.i18n,
+                        restore_filter_key: &restore_filter_key,
                         now,
                         width,
                         async_graph_enabled: self.async_graph_enabled,
@@ -1008,11 +1010,13 @@ impl AppState {
             action @ Action::FilterLogByRange { .. } => {
                 self.set_focus(WorkspaceTab::Log, PaneId::LogCommitTable);
                 let now = self.now();
+                let restore_filter_key = self.log_restore_filter_key();
                 let mut lctx = LogDispatchCtx {
                     snap: snap.as_ref(),
                     branch_colors: &self.branch_colors,
                     diff_caches: &self.diff_caches,
                     i18n: &self.i18n,
+                    restore_filter_key: &restore_filter_key,
                     now,
                     width,
                     async_graph_enabled: self.async_graph_enabled,
@@ -1025,11 +1029,13 @@ impl AppState {
             Action::FilterLogByPath(path) => {
                 self.set_focus(WorkspaceTab::Log, PaneId::LogCommitTable);
                 let now = self.now();
+                let restore_filter_key = self.log_restore_filter_key();
                 let mut lctx = LogDispatchCtx {
                     snap: snap.as_ref(),
                     branch_colors: &self.branch_colors,
                     diff_caches: &self.diff_caches,
                     i18n: &self.i18n,
+                    restore_filter_key: &restore_filter_key,
                     now,
                     width,
                     async_graph_enabled: self.async_graph_enabled,
@@ -1042,11 +1048,13 @@ impl AppState {
             Action::ShowDirectoryHistory(path) => {
                 self.set_focus(WorkspaceTab::Log, PaneId::LogCommitTable);
                 let now = self.now();
+                let restore_filter_key = self.log_restore_filter_key();
                 let mut lctx = LogDispatchCtx {
                     snap: snap.as_ref(),
                     branch_colors: &self.branch_colors,
                     diff_caches: &self.diff_caches,
                     i18n: &self.i18n,
+                    restore_filter_key: &restore_filter_key,
                     now,
                     width,
                     async_graph_enabled: self.async_graph_enabled,
@@ -1060,11 +1068,13 @@ impl AppState {
             }
             Action::RestorePreDirHistoryFilter => {
                 let now = self.now();
+                let restore_filter_key = self.log_restore_filter_key();
                 let mut lctx = LogDispatchCtx {
                     snap: snap.as_ref(),
                     branch_colors: &self.branch_colors,
                     diff_caches: &self.diff_caches,
                     i18n: &self.i18n,
+                    restore_filter_key: &restore_filter_key,
                     now,
                     width,
                     async_graph_enabled: self.async_graph_enabled,
@@ -1083,11 +1093,13 @@ impl AppState {
                         .stash
                         .dispatch(&other, &self.diff_caches, snap.as_deref())
                     || {
+                        let restore_filter_key = self.log_restore_filter_key();
                         let mut lctx = LogDispatchCtx {
                             snap: snap.as_ref(),
                             branch_colors: &self.branch_colors,
                             diff_caches: &self.diff_caches,
                             i18n: &self.i18n,
+                            restore_filter_key: &restore_filter_key,
                             now,
                             width,
                             async_graph_enabled: self.async_graph_enabled,

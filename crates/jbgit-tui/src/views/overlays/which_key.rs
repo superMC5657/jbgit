@@ -40,7 +40,14 @@ pub fn render_which_key_popup(
         .max()
         .unwrap_or(8)
         .clamp(8, 36);
-    let cancel_hint = format!(" {}", ctx.t("help.which_key_cancel"));
+    let cancel_hint = format!(
+        " {}",
+        ctx.t_hints(
+            "help.which_key_cancel",
+            &ctx.hints(&[crate::config::KeymapScope::Global])
+                .key("close", crate::keymap::KeyAction::Cancel),
+        )
+    );
 
     let content_w = (2 + max_key_w + 5 + max_desc_w + 1)
         .max(title_str.width() + 2)

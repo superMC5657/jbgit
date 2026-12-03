@@ -681,7 +681,12 @@ pub fn render_apply_patch_modal(
             let prompt = ctx.t("dialog.apply_patch.dir_prompt");
             let text = format!(
                 " {prompt}: {draft}▏  ({})",
-                ctx.t("dialog.apply_patch.dir_edit_hint")
+                ctx.t_hints(
+                    "dialog.apply_patch.dir_edit_hint",
+                    &ctx.hints(&[crate::config::KeymapScope::TextInput])
+                        .key("confirm", crate::keymap::KeyAction::TextConfirm)
+                        .key("close", crate::keymap::KeyAction::TextCancel),
+                )
             );
             line(
                 frame,
@@ -869,24 +874,22 @@ pub fn render_apply_patch_modal(
         .register(ar, z + 2, HitTarget::ApplyPatchButton { apply: true });
     ctx.hit_registry
         .register(cr, z + 2, HitTarget::ApplyPatchButton { apply: false });
-    let hint = ctx.t_key_hints(
+    let hint = ctx.t_hints(
         "dialog.apply_patch.hint",
-        &[
+        &ctx.hints(&[
             crate::config::KeymapScope::ApplyPatch,
             crate::config::KeymapScope::Modal,
-        ],
-        &[
-            ("toggle", crate::keymap::KeyAction::ModalToggle),
-            ("all", crate::keymap::KeyAction::SelectAll),
-            ("preview", crate::keymap::KeyAction::PatchTogglePreview),
-            ("confirm", crate::keymap::KeyAction::Confirm),
-            ("reverse", crate::keymap::KeyAction::PatchToggleReverse),
-            ("strip_inc", crate::keymap::KeyAction::PatchStripInc),
-            ("strip_dec", crate::keymap::KeyAction::PatchStripDec),
-            ("dir", crate::keymap::KeyAction::PatchEditDir),
-            ("apply", crate::keymap::KeyAction::PatchApply),
-            ("close", crate::keymap::KeyAction::Cancel),
-        ],
+        ])
+        .key("toggle", crate::keymap::KeyAction::ModalToggle)
+        .key("all", crate::keymap::KeyAction::SelectAll)
+        .key("preview", crate::keymap::KeyAction::PatchTogglePreview)
+        .key("confirm", crate::keymap::KeyAction::Confirm)
+        .key("reverse", crate::keymap::KeyAction::PatchToggleReverse)
+        .key("strip_inc", crate::keymap::KeyAction::PatchStripInc)
+        .key("strip_dec", crate::keymap::KeyAction::PatchStripDec)
+        .key("dir", crate::keymap::KeyAction::PatchEditDir)
+        .key("apply", crate::keymap::KeyAction::PatchApply)
+        .key("close", crate::keymap::KeyAction::Cancel),
     );
     frame.render_widget(
         Paragraph::new(Span::styled(
