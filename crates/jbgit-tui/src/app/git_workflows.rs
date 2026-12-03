@@ -561,18 +561,10 @@ impl AppState {
                             crate::keymap::KeyAction::TextSubmit
                             | crate::keymap::KeyAction::TextNewline,
                         ) => {
-                            let edited = cm.inline_editor.take().expect("checked is_some");
-                            if let Some(doc) = &mut cm.doc {
-                                doc.set_choice(
-                                    edited.block_idx,
-                                    ConflictChoice::Custom(edited.lines),
-                                );
-                                if edited.block_idx + 1 < doc.conflict_count {
-                                    cm.selected_block = edited.block_idx + 1;
-                                    cm.ensure_selected_block_visible();
-                                }
+                            if commit_conflict_inline_edit(cm) {
+                                notice =
+                                    Some(self.i18n.t("toast.conflict_inline_applied").to_string());
                             }
-                            notice = Some(self.i18n.t("toast.conflict_inline_applied").to_string());
                         }
                         Some(crate::keymap::KeyAction::TextCancel) => {
                             cm.inline_editor = None;
@@ -604,6 +596,19 @@ impl AppState {
                 }
                 if let Some(msg) = notice {
                     self.status_notice = Some(msg);
+                }
+            }
+            Action::ConflictInlineEditCommit => {
+                if let Some(cm) = self.modal_stack.conflict_merge_mut()
+                    && commit_conflict_inline_edit(cm)
+                {
+                    self.status_notice =
+                        Some(self.i18n.t("toast.conflict_inline_applied").to_string());
+                }
+            }
+            Action::ConflictInlineEditCancel => {
+                if let Some(cm) = self.modal_stack.conflict_merge_mut() {
+                    cm.inline_editor = None;
                 }
             }
             Action::ConflictScroll(delta) => {
@@ -3588,4 +3593,21 @@ impl AppState {
             )),
         });
     }
+}
+
+/// Applies the open inline editor's lines to its conflict block as a custom
+/// resolution and advances to the next block. Returns `false` when no inline
+/// editor is open.
+fn commit_conflict_inline_edit(cm: &mut ConflictMergeState) -> bool {
+    let Some(edited) = cm.inline_editor.take() else {
+        return false;
+    };
+    if let Some(doc) = &mut cm.doc {
+        doc.set_choice(edited.block_idx, ConflictChoice::Custom(edited.lines));
+        if edited.block_idx + 1 < doc.conflict_count {
+            cm.selected_block = edited.block_idx + 1;
+            cm.ensure_selected_block_visible();
+        }
+    }
+    true
 }

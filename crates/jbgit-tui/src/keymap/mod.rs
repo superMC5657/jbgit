@@ -290,7 +290,7 @@ pub enum KeyAction {
     ConflictExternalMergetool,
     ConflictRevertResolved,
     // ── Branches Popup / Cleanup / Worktrees / Remotes / RepoSwitcher / PushDialog ──
-    BranchesPopupFilter,
+    BranchesPopupFetch,
     BranchesPopupSettings,
     BranchCleanupCycleBase,
     BranchCleanupDelete,
@@ -599,7 +599,7 @@ impl KeyAction {
             "conflict_mergetool" => Self::ConflictMergetool,
             "conflict_external_mergetool" => Self::ConflictExternalMergetool,
             "conflict_revert_resolved" => Self::ConflictRevertResolved,
-            "branches_popup_filter" => Self::BranchesPopupFilter,
+            "branches_popup_fetch" => Self::BranchesPopupFetch,
             "branches_popup_settings" => Self::BranchesPopupSettings,
             "branch_cleanup_cycle_base" => Self::BranchCleanupCycleBase,
             "branch_cleanup_delete" => Self::BranchCleanupDelete,
@@ -907,7 +907,7 @@ impl KeyAction {
             Self::ConflictMergetool => "conflict_mergetool",
             Self::ConflictExternalMergetool => "conflict_external_mergetool",
             Self::ConflictRevertResolved => "conflict_revert_resolved",
-            Self::BranchesPopupFilter => "branches_popup_filter",
+            Self::BranchesPopupFetch => "branches_popup_fetch",
             Self::BranchesPopupSettings => "branches_popup_settings",
             Self::BranchCleanupCycleBase => "branch_cleanup_cycle_base",
             Self::BranchCleanupDelete => "branch_cleanup_delete",
@@ -1369,7 +1369,7 @@ impl KeyAction {
             Self::ConflictMergetool,
             Self::ConflictExternalMergetool,
             Self::ConflictRevertResolved,
-            Self::BranchesPopupFilter,
+            Self::BranchesPopupFetch,
             Self::BranchesPopupSettings,
             Self::BranchCleanupCycleBase,
             Self::BranchCleanupDelete,
@@ -1676,7 +1676,7 @@ impl KeyAction {
                 | Self::ConflictMergetool
                 | Self::ConflictExternalMergetool
                 | Self::ConflictRevertResolved
-                | Self::BranchesPopupFilter
+                | Self::BranchesPopupFetch
                 | Self::BranchesPopupSettings
                 | Self::BranchCleanupCycleBase
                 | Self::BranchCleanupDelete
@@ -1984,7 +1984,7 @@ impl KeyAction {
             | Self::ConflictMergetool
             | Self::ConflictExternalMergetool
             | Self::ConflictRevertResolved
-            | Self::BranchesPopupFilter
+            | Self::BranchesPopupFetch
             | Self::BranchesPopupSettings
             | Self::BranchCleanupCycleBase
             | Self::BranchCleanupDelete
@@ -2261,25 +2261,39 @@ where
     F: FnMut(&KeyBindingConfig) -> bool,
 {
     let mut prefix_found = false;
+    // An explicit `run = "noop"` on exactly `events` unbinds that sequence in this
+    // scope: lower-priority bindings (later in this scope, or in later scopes) must
+    // not fire. Longer chords that merely start with `events` stay reachable.
+    let mut unbound: Option<&'a KeyBindingConfig> = None;
 
     for binding in bindings {
+        let Some(seq) = binding.parsed_seq() else {
+            continue;
+        };
+        if binding.run == KeyAction::Noop {
+            if unbound.is_none() && seq.matches_exact(events) {
+                unbound = Some(binding);
+            }
+            continue;
+        }
         if !allow(binding) {
             continue;
         }
-        if let Some(seq) = binding.parsed_seq() {
-            if seq.matches_exact(events) {
+        if seq.matches_exact(events) {
+            if unbound.is_none() {
                 return MatchResult::Exact(binding);
             }
-            if seq.matches_prefix(events) {
-                prefix_found = true;
-            }
+            continue;
+        }
+        if seq.matches_prefix(events) {
+            prefix_found = true;
         }
     }
 
-    if prefix_found {
-        MatchResult::Prefix
-    } else {
-        MatchResult::None
+    match (prefix_found, unbound) {
+        (true, _) => MatchResult::Prefix,
+        (false, Some(noop)) => MatchResult::Exact(noop),
+        (false, None) => MatchResult::None,
     }
 }
 

@@ -645,18 +645,10 @@ pub fn route_overlay_and_stash_click(
             if inline_open {
                 return Some(match btn {
                     ConflictMergeButtonKind::SaveAndStage => vec![
-                        Action::ConflictInlineEditKey(crossterm::event::KeyEvent::new(
-                            crossterm::event::KeyCode::F(2),
-                            crossterm::event::KeyModifiers::NONE,
-                        )),
+                        Action::ConflictInlineEditCommit,
                         Action::ConflictSaveAndStage,
                     ],
-                    ConflictMergeButtonKind::Cancel => vec![Action::ConflictInlineEditKey(
-                        crossterm::event::KeyEvent::new(
-                            crossterm::event::KeyCode::Esc,
-                            crossterm::event::KeyModifiers::NONE,
-                        ),
-                    )],
+                    ConflictMergeButtonKind::Cancel => vec![Action::ConflictInlineEditCancel],
                     _ => Vec::new(),
                 });
             }

@@ -173,6 +173,41 @@ impl<'a> RenderContext<'a> {
         }
     }
 
+    /// Active keymap used to render shortcut hints; falls back to the built-in
+    /// `default` preset when the context carries no config (widget unit tests).
+    pub fn keymap(&self) -> &crate::config::KeymapConfig {
+        static FALLBACK: std::sync::OnceLock<crate::config::KeymapConfig> =
+            std::sync::OnceLock::new();
+        match self.config {
+            Some(cfg) => &cfg.keymap,
+            None => FALLBACK.get_or_init(|| {
+                crate::config::KeymapConfig::for_preset(crate::config::KeymapPreset::Default)
+            }),
+        }
+    }
+
+    /// Formats the locale template `key`, replacing each `{placeholder}` with up to two
+    /// display keys bound to its action across `scopes` (joined by `/`, `—` if unbound),
+    /// so footer hints always follow the active keymap.
+    pub fn t_key_hints(
+        &self,
+        key: &str,
+        scopes: &[crate::config::KeymapScope],
+        hints: &[(&str, crate::keymap::KeyAction)],
+    ) -> String {
+        let km = self.keymap();
+        let values: Vec<String> = hints
+            .iter()
+            .map(|(_, action)| km.hint_keys_for(scopes, action, 2, "/"))
+            .collect();
+        let args: Vec<(&str, &str)> = hints
+            .iter()
+            .zip(&values)
+            .map(|((name, _), value)| (*name, value.as_str()))
+            .collect();
+        self.t_fmt(key, &args)
+    }
+
     pub fn pane_title(&self, pane: PaneId) -> &str {
         self.i18n.map_or(pane.label(), |i| i.pane_title(pane))
     }

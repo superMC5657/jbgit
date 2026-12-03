@@ -22,7 +22,14 @@ warn_crlf = true
 
 [keymap]
 # 快捷键预设风格: "default" (三层零冲突单键), "jetbrains" (IDEA 习惯), "vim" (Vim / Lazygit 风格)
-# 完整与增量键位表位于同目录 keymaps/<preset>.toml，可直接编辑覆盖，也可新建 keymaps/<自定义名称>.toml
+#   default 三层：[global] 大写单键 = 仓库级动作 (B/F/L/P/U/R/O/W/C)；主工作区面板仅小写单键（导航配对 G/N 除外）、
+#   零多键和弦；低频操作收口至 . 上下文菜单、p 展示菜单与 ? 命令面板。jetbrains / vim 在其上叠加并补回旧版修饰键
+#   （vim 另恢复 g g / g r / z c 等前缀和弦）。
+# 完整与增量键位表位于同目录 keymaps/<preset>.toml，可直接编辑覆盖，也可新建 keymaps/<自定义名称>.toml；
+#   共 27 个作用域：8 个主工作区 [global] [log] [log_changes] [commit] [branch] [diff] [stash] [console]
+#   + 19 个弹窗/输入/工具视图 [notification] [text_input] [filter_bar] [modal] [file_history] [annotate] [reflog]
+#   [tree_browser] [apply_patch] [conflict] [branches_popup] [branch_cleanup] [worktrees] [remotes] [repo_switcher]
+#   [push_dialog] [dialog] [rebase_todo] [menu]；run = "noop" 可解绑按键（被解绑的工作区命令自动出现在 ? 面板）
 preset = "default"
 
 # 底部快捷键提示栏最大行数（1 = 单行并折叠溢出为 +N；>1 = 自动多行；0 = 隐藏常驻提示）

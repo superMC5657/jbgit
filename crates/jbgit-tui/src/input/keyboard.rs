@@ -19,16 +19,18 @@ pub(crate) fn splitter_action_from_key(
     key: &KeyEvent,
     km: &crate::config::KeymapConfig,
 ) -> Option<Action> {
-    let matched = km.match_key_in_scopes(&[KeymapScope::Global], key, |a| {
-        matches!(
-            a,
-            KeyAction::ResizePaneLeft
-                | KeyAction::ResizePaneRight
-                | KeyAction::ResizePaneUp
-                | KeyAction::ResizePaneDown
-                | KeyAction::ResetPaneLayout
-        )
-    })?;
+    splitter_action_in_scopes(key, km, &[KeymapScope::Global])
+}
+
+/// Resolves `key` across `scopes` (highest priority first) and maps it to a
+/// splitter action only when the winning binding is a resize/reset action, so a
+/// modal scope's own binding (or `noop`) for the same key shadows `[global]`.
+pub(crate) fn splitter_action_in_scopes(
+    key: &KeyEvent,
+    km: &crate::config::KeymapConfig,
+    scopes: &[KeymapScope],
+) -> Option<Action> {
+    let matched = km.match_key_in_scopes(scopes, key, |_| true)?;
     Some(match matched {
         KeyAction::ResizePaneLeft => Action::AdjustSplitter {
             axis: jbgit_core::SplitAxis::Horizontal,
@@ -881,7 +883,9 @@ fn route_file_history_key(key: &KeyEvent, state: &AppState) -> Vec<Action> {
         };
     }
 
-    if let Some(action) = splitter_action_from_key(key, km) {
+    if let Some(action) =
+        splitter_action_in_scopes(key, km, &[KeymapScope::FileHistory, KeymapScope::Global])
+    {
         return vec![action];
     }
 
@@ -1323,7 +1327,6 @@ fn route_push_dialog_key(key: &KeyEvent, state: &AppState) -> Vec<Action> {
     let km = &state.config.keymap;
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     let alt = key.modifiers.contains(KeyModifiers::ALT);
-    let is_plain_char = !ctrl && !alt && matches!(key.code, KeyCode::Char(_));
 
     if pd.editing_target {
         let matched = km.match_key_in_scopes(&[KeymapScope::TextInput], key, |a| {
@@ -1358,12 +1361,16 @@ fn route_push_dialog_key(key: &KeyEvent, state: &AppState) -> Vec<Action> {
     }
 
     if pd.picking_remote {
-        let matched = km.match_key_in_scopes(&[KeymapScope::Modal], key, |a| match a {
-            KeyAction::CursorUp | KeyAction::CursorDown => {
-                !is_plain_char || matches!(key.code, KeyCode::Char('j' | 'k'))
-            }
-            KeyAction::Cancel | KeyAction::Confirm => true,
-            _ => false,
+        // The remote picker has no text field, so every `[modal]` cursor binding
+        // (including user-remapped plain letters) applies as configured.
+        let matched = km.match_key_in_scopes(&[KeymapScope::Modal], key, |a| {
+            matches!(
+                a,
+                KeyAction::CursorUp
+                    | KeyAction::CursorDown
+                    | KeyAction::Cancel
+                    | KeyAction::Confirm
+            )
         });
         return match matched {
             Some(KeyAction::Cancel | KeyAction::Confirm) => vec![Action::PushToggleRemotePicker],
@@ -1498,7 +1505,9 @@ fn route_reflog_key(key: &KeyEvent, state: &AppState) -> Vec<Action> {
     if rf.diff.search.editing {
         return route_diff_search_editing_key(key, DiffScope::Reflog, km);
     }
-    if let Some(action) = splitter_action_from_key(key, km) {
+    if let Some(action) =
+        splitter_action_in_scopes(key, km, &[KeymapScope::Reflog, KeymapScope::Global])
+    {
         return vec![action];
     }
 
