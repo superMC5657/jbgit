@@ -869,7 +869,25 @@ pub fn render_apply_patch_modal(
         .register(ar, z + 2, HitTarget::ApplyPatchButton { apply: true });
     ctx.hit_registry
         .register(cr, z + 2, HitTarget::ApplyPatchButton { apply: false });
-    let hint = ctx.t("dialog.apply_patch.hint").to_string();
+    let hint = ctx.t_key_hints(
+        "dialog.apply_patch.hint",
+        &[
+            crate::config::KeymapScope::ApplyPatch,
+            crate::config::KeymapScope::Modal,
+        ],
+        &[
+            ("toggle", crate::keymap::KeyAction::ModalToggle),
+            ("all", crate::keymap::KeyAction::SelectAll),
+            ("preview", crate::keymap::KeyAction::PatchTogglePreview),
+            ("confirm", crate::keymap::KeyAction::Confirm),
+            ("reverse", crate::keymap::KeyAction::PatchToggleReverse),
+            ("strip_inc", crate::keymap::KeyAction::PatchStripInc),
+            ("strip_dec", crate::keymap::KeyAction::PatchStripDec),
+            ("dir", crate::keymap::KeyAction::PatchEditDir),
+            ("apply", crate::keymap::KeyAction::PatchApply),
+            ("close", crate::keymap::KeyAction::Cancel),
+        ],
+    );
     frame.render_widget(
         Paragraph::new(Span::styled(
             truncate_to_width(&format!(" {hint}"), ax.saturating_sub(inner.x) as usize),

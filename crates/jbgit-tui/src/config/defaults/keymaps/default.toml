@@ -3,7 +3,10 @@
 # 2. 大写单键 = 全局仓库级动作（B/F/L/P/U/R/O/W/C），全界面零遮蔽
 # 3. 小写单键 = 当前面板局部动作（零多键和弦、无局部大写单键，导航配对 G/N 除外）
 #    低频操作统一收口至 . 上下文菜单、p 视图展示菜单与 ? 命令面板
-#    禁止与系统/终端冲突的高危修饰组合（Ctrl+Shift / Alt+Shift / Ctrl+Alt / Ctrl+Enter / Alt+Enter / Ctrl+M / Ctrl+I / Ctrl+`）
+#    上述 1–3 层约束作用于 8 个主工作区作用域（[global] [log] [log_changes] [branch] [commit] [diff] [stash] [console]）：
+#    禁止与系统/终端冲突的高危修饰组合（Ctrl+Shift / Alt+Shift / Ctrl+Alt / Ctrl+Enter / Alt+Enter / Ctrl+M / Ctrl+I / Ctrl+` / Alt+字母·数字）
+#    19 个弹窗 / 输入 / 工具视图作用域只在自身打开时生效，可使用大写单键（如 [conflict] B/Y/T/M/E、[rebase_todo] K/J/V、
+#    [tree_browser] Y/H、[apply_patch] A/D、[push_dialog] S）与编辑器式修饰键（如 [text_input] Ctrl+Enter / Alt+Enter / Ctrl+Shift+Z）
 #    （底层引擎仍支持用户在自定义 keymaps/*.toml 中绑定多键序列与 Which-Key）
 # 所有其他预设（jetbrains / vim / 自定义预设）均以此文件作为基础底表。
 # 放置在配置目录的 keymaps/default.toml 中可覆写或替换内置默认映射。
@@ -478,7 +481,7 @@ key_bindings = [
 
 [branches_popup]
 key_bindings = [
-    { on = [ "<A-f>" ], run = "branches_popup_filter", desc = "只看收藏分支 / 切换过滤" },
+    { on = [ "<A-f>" ], run = "branches_popup_fetch", desc = "关闭浮窗并抓取远端 (Fetch)" },
     { on = [ "<A-s>" ], run = "branches_popup_settings", desc = "打开分支浮窗显示设置菜单" },
 ]
 

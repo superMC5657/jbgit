@@ -649,7 +649,8 @@ fn issue03_new_log_shortcuts_resolve_without_shadowing_across_all_presets() {
         );
 
         // 2. `ToggleOnlyAffectedChanges` & `ToggleBranchCompareTreeDiff` remain reachable via `?` command palette
-        //    and unbound in default 3-tier keymaps (pressing `z` leaves zero pending chord).
+        //    and unbound in the zero-chord default/jetbrains keymaps (pressing `z` leaves zero pending chord);
+        //    the vim preset restores its legacy `z` fold chords, so `z` opens a pending chord there.
         let key_z = KeyEvent::new(KeyCode::Char('z'), KeyModifiers::NONE);
         for pane in [
             PaneId::LogCommitTable,
@@ -657,10 +658,18 @@ fn issue03_new_log_shortcuts_resolve_without_shadowing_across_all_presets() {
             PaneId::LogDetailsDiff,
         ] {
             ts.dispatch(Action::FocusPane(pane));
-            assert!(matches!(
-                check_scopes(&[key_z], ts.state()),
-                crate::keymap::MatchResult::None
-            ));
+            let m_z = check_scopes(&[key_z], ts.state());
+            if preset == KeymapPreset::Vim {
+                assert!(
+                    matches!(m_z, crate::keymap::MatchResult::Prefix),
+                    "vim preset must keep `z` as a chord prefix on {pane:?}"
+                );
+            } else {
+                assert!(
+                    matches!(m_z, crate::keymap::MatchResult::None),
+                    "`z` must stay unbound on {preset:?} / {pane:?}"
+                );
+            }
         }
         let help_rows = crate::keymap::build_help_rows(ts.state(), "affected");
         assert!(help_rows.iter().any(|r| matches!(

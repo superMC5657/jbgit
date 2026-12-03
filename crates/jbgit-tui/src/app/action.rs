@@ -441,6 +441,10 @@ pub enum Action {
     ConflictHorizontalScroll(isize),
     ConflictStartInlineEdit,
     ConflictInlineEditKey(KeyEvent),
+    /// Apply the open inline editor's lines to its conflict block (Save&Stage button).
+    ConflictInlineEditCommit,
+    /// Close the open inline editor without applying it (Cancel button).
+    ConflictInlineEditCancel,
     ConflictScroll(isize),
     ConflictSaveAndStage,
     ConflictQueueMove(isize),

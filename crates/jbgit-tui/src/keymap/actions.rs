@@ -138,6 +138,12 @@ where
     candidate.push(*key);
 
     let finish_exact = |run: &KeyAction| -> Option<Vec<Action>> {
+        // An explicit `noop` unbinding stopped the scope walk: report "no keymap
+        // action" so the caller's permitted non-shortcut fallback (e.g. text
+        // insertion) applies instead of a lower-priority scope binding.
+        if *run == KeyAction::Noop {
+            return None;
+        }
         let mut actions = execute_action(run, state)?;
         if had_pending {
             actions.insert(0, Action::ClearPendingKeySequence);

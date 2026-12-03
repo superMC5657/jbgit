@@ -425,7 +425,7 @@ pub fn route_branches_popup_key(key: &KeyEvent, state: &AppState) -> Vec<Action>
             | KeyAction::CursorDown
             | KeyAction::PageUp
             | KeyAction::PageDown
-            | KeyAction::BranchesPopupFilter
+            | KeyAction::BranchesPopupFetch
             | KeyAction::BranchesPopupSettings
             | KeyAction::TextBackspace
             | KeyAction::TextClearLine => !is_plain_char,
@@ -471,7 +471,7 @@ pub fn route_branches_popup_key(key: &KeyEvent, state: &AppState) -> Vec<Action>
             }
             _ => Vec::new(),
         },
-        Some(KeyAction::BranchesPopupFilter) => {
+        Some(KeyAction::BranchesPopupFetch) => {
             vec![Action::PopModal, Action::RunGitOp(jbgit_core::GitOp::Fetch)]
         }
         Some(KeyAction::BranchesPopupSettings) => vec![settings_menu_action(state)],

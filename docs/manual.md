@@ -36,6 +36,8 @@
 
 jbgit 默认采用**三层零冲突单键体系（`preset = "default"`）**：**骨架通用键**（`q`/`?`/`/`/`.`/`1`–`4`/`Tab`/`Enter`/`Esc`/`j`/`k`/`g`/`G`）全界面恒定；**大写单键**保留给**全局仓库级动作**（`B/F/L/P/U/R/O/W/C`），不与任何面板冲突；**小写单键**专注当前面板局部操作（默认预设零多键和弦、无局部大写单键，低频高级操作收口至 `.` 上下文菜单、`p` 展示菜单与 `?` 命令面板），并通过以下机制降低记忆门槛：
 
+> 上述三层约束（零和弦、无局部大写单键、不使用 `Ctrl+Shift` / `Alt+字母` / `Ctrl+Enter` 等终端高危组合）作用于 8 个**主工作区作用域**。弹窗、输入框与工具视图作用域只在自身打开时生效，不会遮蔽全局键，因此允许少量大写单键与编辑器式修饰键，例如冲突合并器 `B`/`Y`/`T`/`M`/`E`、交互式变基 `K`/`J`/`V`、版本树浏览 `Y`/`H`、应用 Patch `A`/`D`/`<Ctrl-Enter>`、推送对话框 `S`/`<Alt-Enter>`、文本输入 `<Ctrl-Enter>`/`<Alt-Enter>`/`<Ctrl-Shift-z>`。
+
 - **动态快捷键胶囊栏**：屏幕底部根据当前聚焦面板实时展示最常用快捷键（默认单行 4–8 项精简罗盘）。
 - **自定义连续按键与 Which-Key 前缀提示卡**：底层仍支持在自定义 `keymaps/*.toml` 中绑定多键序列，按下序列前缀后会自动弹出可用后续按键提示。
 - **可搜索命令与快捷键面板 (`?`)**：在任意界面按 `?` 打开，支持模糊检索，按 `Enter` 可直接执行高亮命令。
@@ -226,7 +228,7 @@ jbgit 默认采用**三层零冲突单键体系（`preset = "default"`）**：**
 | `<Enter>` / `y` / `.` | 跳转到主 Log 对应提交 / 复制该行提交哈希 / 打开 Annotate 上下文菜单（含独立列显隐开关：哈希/作者/日期） |
 | `<Esc>` | 依次关闭 Diff 搜索、行跳转输入、提交详情面板、可视选区或 Annotate 浮窗 |
 
-**多文件冲突队列与三栏 3-Way 合并浮窗**（按 `C` / `<Alt-c>` 或点击 Ongoing 横幅 `[Resolve Conflicts]` 进入；存在 ≥ 2 个冲突文件时自动打开冲突队列，单文件时直接进入三栏合并器，也可从右键菜单随时打开队列）：
+**多文件冲突队列与三栏 3-Way 合并浮窗**（按 `C`（`jetbrains` / `vim` 预设另兼容 `<Alt-c>`）或点击 Ongoing 横幅 `[Resolve Conflicts]` 进入；存在 ≥ 2 个冲突文件时自动打开冲突队列，单文件时直接进入三栏合并器，也可从右键菜单随时打开队列）：
 
 *多文件冲突队列 (`ConflictQueue`)*：
 
@@ -550,9 +552,9 @@ mode = "nerd_font"
 通过 `jbgit.toml` 中的 `[keymap]` 与 `keymaps/<preset>.toml` 支持全局按键预设切换及 **27 个作用域**的增量定制——不仅覆盖主工作区 8 个面板作用域（`[global]`、`[log]`、`[log_changes]`、`[branch]`、`[commit]`、`[diff]`、`[stash]`、`[console]`），还完整覆盖 19 个交互、文本输入、弹窗与辅助工具视图作用域（`[notification]`、`[text_input]`、`[filter_bar]`、`[modal]`、`[file_history]`、`[annotate]`、`[reflog]`、`[tree_browser]`、`[apply_patch]`、`[conflict]`、`[branches_popup]`、`[branch_cleanup]`、`[worktrees]`、`[remotes]`、`[repo_switcher]`、`[push_dialog]`、`[dialog]`、`[rebase_todo]`、`[menu]`）。包括确认/取消/退出、面板分屏缩放、文本行内编辑原语与全屏弹窗快捷键在内，均可通过 TOML 改键或 `run = "noop"` 解绑而无需修改 Rust 代码；底栏提示、通知栏提示及 `?` 命令面板均会自动同步展示实际键位（主工作区中未被任意按键绑定的动作还会自动归入 `?` 中的 `Tools & Diagnostics` 分区）。
 
 - **预设风格 (`preset`)**：
-  - `"default"`：三层零冲突单键推荐预设（完整底表位于 `keymaps/default.toml`）：大写单键专注全局仓库操作（`B/F/L/P/U/R/O/W/C`），小写单键专注局部面板操作（零多键和弦、无局部大写单键，导航配对 `G`/`N` 除外），禁止与系统/终端冲突的高危修饰组合，低频功能由 `.` 菜单、`p` 展示菜单与 `?` 命令面板收口（用户仍可在自定义 TOML 中使用多键序列与 Which-Key）。
-  - `"jetbrains"`：贴近 IntelliJ IDEA 习惯（完整定义位于 `keymaps/jetbrains.toml`，自动开启 `tree_speed_search = true`，并补充 `<C-k>` 打开 Commit、`<C-S-k>` Push、`<C-t>` Pull、`` <C-`> ``/`<C-~>` 分支浮窗、`<A-m>` Amend、`<C-Enter>` 提交等映射）。注意 `<C-t>` 保持绑定 Pull 以不改变已有习惯；Update Project 在三套预设中统一为 `U`，如需 IDEA 的 `Ctrl+T = Update Project`，可在 `[global]` 中 `prepend_keymap = [{ on = "<C-t>", run = "update_project" }]`。
-  - `"vim"`：Vim / Lazygit 风格（完整定义位于 `keymaps/vim.toml`，Log 中 `<C-d>`/`<C-u>` 半页翻滚、`d` 对比提交/开关差异，Diff 中 `s`/`u` 暂存/取消暂存、`S` 切换并排对比）。
+  - `"default"`：三层零冲突单键推荐预设（完整底表位于 `keymaps/default.toml`）：大写单键专注全局仓库操作（`B/F/L/P/U/R/O/W/C`），小写单键专注局部面板操作（零多键和弦、无局部大写单键，导航配对 `G`/`N` 除外），8 个主工作区作用域禁止与系统/终端冲突的高危修饰组合（弹窗与输入作用域的例外见「一、交互设计概览」），低频功能由 `.` 菜单、`p` 展示菜单与 `?` 命令面板收口（用户仍可在自定义 TOML 中使用多键序列与 Which-Key）。
+  - `"jetbrains"`：贴近 IntelliJ IDEA 习惯（完整定义位于 `keymaps/jetbrains.toml`，自动开启 `tree_speed_search = true`，并补充 `<C-k>` 打开 Commit、`<C-S-k>` Push、`<C-t>` Pull、`` <C-`> ``/`<C-~>` 分支浮窗、`<A-m>` Amend、`<C-Enter>` 提交等映射；并通过 `append_keymap` 补回三层重设计前 default 底表中的 IDE 风格修饰键，如 `<A-1>`–`<A-4>` 切换标签、`<A-b>`/`<A-u>`/`<A-o>`/`<A-w>`/`<A-c>`/`<A-l>`/`<A-e>`/`<A-r>` 全局动作、`<C-A-k>` 提交并推送、`<C-A-z>` 放弃更改、`<A-S-g>`/`<A-S-b>`/`<A-S-s>`/`<A-S-r>` Bisect；本预设保持零多键和弦）。注意 `<C-t>` 保持绑定 Pull 以不改变已有习惯；Update Project 在三套预设中统一为 `U`，如需 IDEA 的 `Ctrl+T = Update Project`，可在 `[global]` 中 `prepend_keymap = [{ on = "<C-t>", run = "update_project" }]`。
+  - `"vim"`：Vim / Lazygit 风格（完整定义位于 `keymaps/vim.toml`，Log 中 `<C-d>`/`<C-u>` 半页翻滚、`d` 对比提交/开关差异，Diff 中 `s`/`u` 暂存/取消暂存、`S` 切换并排对比；同时补回 jetbrains 预设中的修饰键，并恢复 `g g` 回到顶部、`g r` 跳转修订、`g l` Reflog、`g t` 按版本浏览、`g b`/`g p`/`g e`/`g m` 全局动作、`g a` 应用 Patch 以及 `z c`/`z o`/`z M`/`z R`/`z b`/`z m`/`z a`/`z t` 折叠与视图开关等前缀和弦——单键 `g` 在 Log/Commit/Diff/Stash/Console 中以 `run = "noop"` 让出给 `g` 前缀，按下前缀后弹出 Which-Key 提示）。
   - **直接修改或自定义预设**：可编辑配置目录下的 `keymaps/default.toml`、`keymaps/jetbrains.toml`、`keymaps/vim.toml` 覆写内置预设（非 default 预设在磁盘存在对应 TOML 时以磁盘文件为准），也可新建 `keymaps/<自定义名称>.toml` 并在 `jbgit.toml` 的 `[keymap]` 中设置 `preset = "<自定义名称>"`（会在 `keymaps/default.toml` 之上叠加）。
 - **分支树直接打字搜索 (`tree_speed_search`)**：
   - `false`（默认）：在分支树面板按 `/` 或 `<Ctrl-f>` 进入搜索，单键 `j`/`k`/`c`/`q`/`r` 等保留导航与快捷操作。
@@ -568,7 +570,7 @@ mode = "nerd_font"
   - `prepend_keymap`（推荐）：只覆盖同按键或追加优先绑定，保留同一动作的其他默认别名。
   - `append_keymap`：追加在默认列表末尾。
   - `key_bindings`：替换同按键或同 `run` 动作的现有绑定。
-  - `run = "noop"`：解绑指定按键。
+  - `run = "noop"`：解绑指定按键，并立即停止查找（不会回落到低优先级作用域中同一按键的绑定）；以该按键开头的多键和弦仍可触发（例如 `vim` 预设以 `g → noop` 让出单键 `g`，保留 `g g` / `g r`）。
   - `on` 支持单键字符串（如 `on = "r"`）或按键数组（如 `on = ["g", "g"]`）；修饰键支持 `<C-...>` / `<A-...>` / `<S-...>`（可组合如 `<C-S-k>`、`<C-A-k>`）。
 
 示例：
@@ -619,7 +621,7 @@ prepend_keymap = [
 | `tree_browser` | `tree_search`, `nav_right`, `compare_file_with_local`, `tree_get_version`, `annotate`, `copy_file_path`, `tree_copy_content`, `tree_export`, `file_history` |
 | `apply_patch` | `patch_apply`, `patch_toggle_preview`, `patch_toggle_reverse`, `patch_strip_inc`, `patch_strip_dec`, `patch_edit_dir`, `patch_cycle_mode`, `patch_mode_working_tree`, `patch_mode_index`, `patch_mode_three_way` |
 | `conflict` | `conflict_save_stage`, `nav_left`, `nav_right`, `conflict_next_block`, `conflict_prev_block`, `conflict_auto_resolve`, `conflict_toggle_base`, `conflict_choose_ours`, `conflict_choose_theirs`, `conflict_choose_both`, `conflict_choose_neither`, `conflict_inline_edit`, `conflict_accept_all_ours`, `conflict_accept_all_theirs`, `conflict_mergetool`, `conflict_external_mergetool`, `edit_file`, `conflict_revert_resolved` |
-| `branches_popup` | `branches_popup_filter`, `branches_popup_settings` |
+| `branches_popup` | `branches_popup_fetch`, `branches_popup_settings` |
 | `branch_cleanup` | `branch_cleanup_cycle_base`, `branch_cleanup_delete` |
 | `worktrees` | `confirm`, `worktree_new`, `worktree_toggle_lock`, `worktree_remove`, `worktree_prune`, `copy_file_path` |
 | `remotes` | `remote_add`, `remote_rename`, `remote_edit_url`, `remote_edit_push_url`, `remote_remove`, `git_fetch` |

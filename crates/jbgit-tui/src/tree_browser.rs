@@ -891,7 +891,27 @@ pub fn render_tree_browser(
     let hint = if s.search_open {
         ctx.t("view.tree.search_hint").to_string()
     } else {
-        ctx.t("view.tree.hint").to_string()
+        ctx.t_key_hints(
+            "view.tree.hint",
+            &[
+                crate::config::KeymapScope::TreeBrowser,
+                crate::config::KeymapScope::Modal,
+            ],
+            &[
+                ("search", crate::keymap::KeyAction::TreeSearch),
+                ("select", crate::keymap::KeyAction::ModalToggle),
+                ("open", crate::keymap::KeyAction::NavRight),
+                ("confirm", crate::keymap::KeyAction::Confirm),
+                ("compare", crate::keymap::KeyAction::CompareFileWithLocal),
+                ("get", crate::keymap::KeyAction::TreeGetVersion),
+                ("copy_content", crate::keymap::KeyAction::TreeCopyContent),
+                ("export", crate::keymap::KeyAction::TreeExport),
+                ("annotate", crate::keymap::KeyAction::Annotate),
+                ("history", crate::keymap::KeyAction::FileHistory),
+                ("path", crate::keymap::KeyAction::CopyFilePath),
+                ("close", crate::keymap::KeyAction::Cancel),
+            ],
+        )
     };
     frame.render_widget(
         Paragraph::new(Span::styled(

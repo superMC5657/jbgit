@@ -9,6 +9,30 @@ prepend_keymap = [
     { on = [ "<C-u>" ], run = "page_up_half" },
     { on = [ "d" ], run = "compare_or_diff" },
 ]
+append_keymap = [
+    { on = [ "g" ], run = "noop", desc = "让出单键 g，恢复 g 前缀和弦" },
+    { on = [ "g", "g" ], run = "goto_top", desc = "跳转至列表顶部" },
+    { on = [ "g", "r" ], run = "goto_revision", desc = "按哈希 / 分支 / 标签跳转" },
+    { on = [ "<A-m>" ], run = "choose_parent", desc = "选择 / 切换合并父提交" },
+    { on = [ "<C-Enter>" ], run = "zoom_diff", desc = "切换全屏差异预览" },
+    { on = [ "<A-g>" ], run = "annotate", desc = "使用 Git Blame 逐行追溯 (Annotate)" },
+    { on = [ "<A-b>" ], run = "toggle_branches_pane", desc = "折叠 / 展开左侧分支栏" },
+    { on = [ "g", "l" ], run = "open_reflog", desc = "打开 Git Reflog 历史恢复视图" },
+    { on = [ "g", "t" ], run = "browse_revision", desc = "按版本浏览仓库文件树 (Browse Repository at Revision)" },
+    { on = [ "<A-t>" ], run = "browse_revision", desc = "按版本浏览仓库文件树 (Browse Repository at Revision)" },
+    { on = [ "z", "c" ], run = "collapse_linear_branch", desc = "折叠选中线性分支" },
+    { on = [ "z", "o" ], run = "expand_linear_branch", desc = "展开选中线性分支" },
+    { on = [ "z", "M" ], run = "collapse_all_linear_branches", desc = "折叠全部线性分支" },
+    { on = [ "<C-S-->" ], run = "collapse_all_linear_branches", desc = "折叠全部线性分支" },
+    { on = [ "<C-S-_>" ], run = "collapse_all_linear_branches", desc = "折叠全部线性分支" },
+    { on = [ "z", "R" ], run = "expand_all_linear_branches", desc = "展开全部线性分支" },
+    { on = [ "<C-S-=>" ], run = "expand_all_linear_branches", desc = "展开全部线性分支" },
+    { on = [ "<C-S-+>" ], run = "expand_all_linear_branches", desc = "展开全部线性分支" },
+    { on = [ "z", "b" ], run = "toggle_linear_bek", desc = "切换 LinearBek 线性合并折叠视图" },
+    { on = [ "z", "m" ], run = "toggle_no_merges", desc = "切换 No-Merges (--no-merges) 筛选" },
+    { on = [ "z", "a" ], run = "toggle_only_affected_changes", desc = "切换「仅显示受影响变更」（路径筛选生效时）" },
+    { on = [ "z", "t" ], run = "toggle_branch_compare_tree_diff", desc = "分支对比时切换完整目录树差异" },
+]
 
 [diff]
 prepend_keymap = [
@@ -16,4 +40,84 @@ prepend_keymap = [
     { on = [ "u" ], run = "unstage_selection", show_hint = true },
     { on = [ "S" ], run = "toggle_side_by_side", show_hint = true },
     { on = [ "<Space>" ], run = "toggle_stage", show_hint = false },
+]
+
+# ── 兼容层：保留 default 底表三层重设计（零和弦）之前的旧键位 ──
+# default 预设已移除 g/z 前缀和弦与 Alt / Ctrl+Alt 组合；本预设通过 append_keymap
+# 补回这些旧键位，保证既有用户肌肉记忆不回归。单键 g 以 run = "noop" 让出，使 g g / g r 等和弦可达。
+append_keymap = [
+    { on = [ "g" ], run = "noop", desc = "让出单键 g，恢复 g 前缀和弦" },
+    { on = [ "g", "g" ], run = "goto_top", desc = "跳转至顶部" },
+    { on = [ "<A-m>" ], run = "choose_parent", desc = "选择 / 切换合并父提交" },
+    { on = [ "<A-g>" ], run = "annotate", desc = "使用 Git Blame 逐行追溯 (Annotate)" },
+    { on = [ "<C-Enter>" ], run = "zoom_diff", desc = "切换全屏差异预览" },
+]
+
+[global]
+append_keymap = [
+    { on = [ "<A-1>" ], run = "tab_commit", desc = "切换至 [1] 提交工作台" },
+    { on = [ "<A-2>" ], run = "tab_log", desc = "切换至 [2] 历史日志" },
+    { on = [ "<A-3>" ], run = "tab_stash", desc = "切换至 [3] 贮藏箱" },
+    { on = [ "<A-4>" ], run = "tab_console", desc = "切换至 [4] 控制台" },
+    { on = [ "<C-`>" ], run = "toggle_branches_popup", desc = "呼出全局分支速查浮窗" },
+    { on = [ "<C-~>" ], run = "toggle_branches_popup", desc = "呼出全局分支速查浮窗" },
+    { on = [ "<A-b>" ], run = "toggle_branches_popup", desc = "呼出全局分支速查浮窗" },
+    { on = [ "g", "b" ], run = "toggle_branches_popup", desc = "呼出全局分支速查浮窗" },
+    { on = [ "<A-u>" ], run = "update_project", desc = "更新项目 (Update Project)" },
+    { on = [ "<A-o>" ], run = "switch_repository", desc = "切换仓库 (最近仓库 / Worktree / 子模块)" },
+    { on = [ "<A-w>" ], run = "worktrees", desc = "管理 Worktree (Working Trees…)" },
+    { on = [ "<A-c>" ], run = "resolve_conflicts", desc = "解决合并冲突 (Resolve Conflicts…)" },
+    { on = [ "g", "p" ], run = "git_pull_dialog", desc = "拉取选项对话框 (Pull…)" },
+    { on = [ "<A-l>" ], run = "git_pull_dialog", desc = "拉取选项对话框 (Pull…)" },
+    { on = [ "g", "e" ], run = "git_rebase_dialog", desc = "变基选项对话框 (Rebase…)" },
+    { on = [ "<A-e>" ], run = "git_rebase_dialog", desc = "变基选项对话框 (Rebase…)" },
+    { on = [ "g", "m" ], run = "configure_remotes", desc = "管理远端 (Configure Remotes…)" },
+    { on = [ "<A-r>" ], run = "configure_remotes", desc = "管理远端 (Configure Remotes…)" },
+    { on = [ "<C-A-n>" ], run = "new_branch", desc = "在当前位置 / HEAD 新建分支" },
+    { on = [ "<A-S-g>" ], run = "bisect_good", desc = "标记当前提交为 Good (Bisect)" },
+    { on = [ "<A-S-b>" ], run = "bisect_bad", desc = "标记当前提交为 Bad (Bisect)" },
+    { on = [ "<A-S-s>" ], run = "bisect_skip", desc = "跳过当前提交 (Bisect Skip)" },
+    { on = [ "<A-S-r>" ], run = "bisect_reset", desc = "结束并重置二分查找 (Bisect Reset)" },
+]
+
+[log_changes]
+append_keymap = [
+    { on = [ "E" ], run = "changes_collapse_all", desc = "折叠全部目录" },
+]
+
+[branch]
+append_keymap = [
+    { on = [ "J" ], run = "navigate_branch", desc = "定位到日志中的分支顶端" },
+    { on = [ "g", "l" ], run = "open_reflog", desc = "查看选中分支的 Git Reflog" },
+]
+
+[commit]
+append_keymap = [
+    { on = [ "g" ], run = "noop", desc = "让出单键 g，恢复 g 前缀和弦" },
+    { on = [ "g", "g" ], run = "goto_top", desc = "跳转至顶部" },
+    { on = [ "<A-g>" ], run = "annotate", desc = "使用 Git Blame 逐行追溯 (Annotate)" },
+    { on = [ "<A-s>" ], run = "toggle_signoff", desc = "切换 Signed-off-by 签名" },
+    { on = [ "<C-m>" ], run = "commit_history", desc = "选择历史提交说明" },
+    { on = [ "<C-A-k>" ], run = "commit_and_push", desc = "提交并推送…" },
+    { on = [ "<C-A-z>" ], run = "discard_changes", desc = "放弃选中文件的本地更改" },
+    { on = [ "<C-Enter>" ], run = "commit", desc = "执行提交" },
+    { on = [ "<A-Enter>" ], run = "commit", desc = "执行提交" },
+    { on = [ "<A-a>" ], run = "toggle_amend", desc = "切换追加至上一提交 (Amend)" },
+    { on = [ "<A-m>" ], run = "toggle_amend", desc = "切换追加至上一提交 (Amend)" },
+    { on = [ "g", "a" ], run = "apply_patch", desc = "应用 Patch 文件 (Apply Patch…)" },
+    { on = [ "<A-p>" ], run = "apply_patch", desc = "应用 Patch 文件 (Apply Patch…)" },
+    { on = [ "<A-S-p>" ], run = "apply_patch_clipboard", desc = "从剪贴板应用 Patch" },
+]
+
+[stash]
+append_keymap = [
+    { on = [ "g" ], run = "noop", desc = "让出单键 g，恢复 g 前缀和弦" },
+    { on = [ "g", "g" ], run = "goto_top", desc = "跳转至顶部" },
+    { on = [ "E" ], run = "changes_collapse_all", desc = "折叠全部目录" },
+]
+
+[console]
+append_keymap = [
+    { on = [ "g" ], run = "noop", desc = "让出单键 g，恢复 g 前缀和弦" },
+    { on = [ "g", "g" ], run = "goto_top", desc = "跳转至顶部" },
 ]

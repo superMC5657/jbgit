@@ -754,7 +754,20 @@ pub fn render_repo_switcher_modal(
         }
     }
 
-    let hint = ctx.t("view.repo_switcher.hint").to_string();
+    let hint = ctx.t_key_hints(
+        "view.repo_switcher.hint",
+        &[
+            crate::config::KeymapScope::RepoSwitcher,
+            crate::config::KeymapScope::Modal,
+        ],
+        &[
+            ("switch", crate::keymap::KeyAction::Confirm),
+            ("open", crate::keymap::KeyAction::RepoOpenPath),
+            ("clone", crate::keymap::KeyAction::CloneRepository),
+            ("forget", crate::keymap::KeyAction::RepoForgetRecent),
+            ("close", crate::keymap::KeyAction::Cancel),
+        ],
+    );
     frame.render_widget(
         Paragraph::new(Span::styled(
             truncate_to_width(&format!(" {hint}"), width),

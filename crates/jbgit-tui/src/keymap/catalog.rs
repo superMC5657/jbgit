@@ -69,13 +69,19 @@ const COMMIT_EDITOR_ACTIONS: [KeyAction; 12] = [
     KeyAction::StashAllChanges,
 ];
 
-const ALWAYS_IN_ADVANCED_TOOLS: [KeyAction; 6] = [
+const ALWAYS_IN_ADVANCED_TOOLS: [KeyAction; 10] = [
     KeyAction::ResetPaneLayout,
     KeyAction::Palette,
     KeyAction::ToggleGlyphMode,
     KeyAction::CycleGraphRenderer,
     KeyAction::GitStatusProbe,
     KeyAction::StashClear,
+    // Bisect stays discoverable under `?` even in presets (e.g. jetbrains / vim)
+    // that restore modifier shortcuts for it.
+    KeyAction::BisectGood,
+    KeyAction::BisectBad,
+    KeyAction::BisectSkip,
+    KeyAction::BisectReset,
 ];
 
 pub const fn commit_editor_actions() -> &'static [KeyAction] {

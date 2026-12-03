@@ -10,6 +10,7 @@ use ratatui::widgets::{Block, BorderType, Borders, Paragraph, Wrap};
 use unicode_width::UnicodeWidthStr;
 
 use crate::app::{AppState, RenderContext, ScrollPane};
+use crate::config::KeymapScope;
 use crate::dialogs::{
     ChoiceDialog, CreatePatchDialog, CreatePatchRow, CredentialDialog, Dialog, IdentityDialog,
     IdentityField, InputDialog, MergeDialog, MergeDialogRow, MessageDialog, NewBranchDialog,
@@ -17,6 +18,7 @@ use crate::dialogs::{
     StashPushDialog, StashPushField,
 };
 use crate::hit_test::{DialogButtonKind, HitTarget};
+use crate::keymap::KeyAction;
 use crate::views::overlays::{draw_shadow, mnemonic_spans};
 use crate::views::{truncate_to_width, wrap_text};
 
@@ -241,22 +243,38 @@ fn render_new_branch(
         (
             NewBranchField::Checkout,
             d.checkout,
-            ctx.t("dialog.new_branch.checkout_checkbox").to_string(),
+            dialog_option_label(
+                ctx,
+                "dialog.new_branch.checkout_checkbox",
+                &KeyAction::DialogOptCheckout,
+            ),
         ),
         (
             NewBranchField::Overwrite,
             d.overwrite,
-            ctx.t("dialog.new_branch.overwrite_checkbox").to_string(),
+            dialog_option_label(
+                ctx,
+                "dialog.new_branch.overwrite_checkbox",
+                &KeyAction::DialogOptOverwrite,
+            ),
         ),
         (
             NewBranchField::Track,
             d.track,
-            ctx.t("dialog.new_branch.track_checkbox").to_string(),
+            dialog_option_label(
+                ctx,
+                "dialog.new_branch.track_checkbox",
+                &KeyAction::DialogOptTrack,
+            ),
         ),
         (
             NewBranchField::AutoSanitize,
             d.auto_sanitize,
-            ctx.t("dialog.new_branch.sanitize_checkbox").to_string(),
+            dialog_option_label(
+                ctx,
+                "dialog.new_branch.sanitize_checkbox",
+                &KeyAction::DialogToggleSecondary,
+            ),
         ),
     ];
     for (idx, (field, on, label)) in rows.into_iter().enumerate() {
@@ -377,19 +395,35 @@ fn render_stash_push(
         (
             StashPushField::IncludeUntracked,
             d.include_untracked,
-            ctx.t("dialog.stash.include_untracked").to_string(),
+            dialog_option_label(
+                ctx,
+                "dialog.stash.include_untracked",
+                &KeyAction::DialogOptUntracked,
+            ),
         ),
         (
             StashPushField::KeepIndex,
             d.keep_index,
-            ctx.t("dialog.stash.keep_index").to_string(),
+            dialog_option_label(
+                ctx,
+                "dialog.stash.keep_index",
+                &KeyAction::DialogOptKeepIndex,
+            ),
         ),
     ];
     if !d.selected_paths.is_empty() {
         let count_s = d.selected_paths.len().to_string();
         let lbl = ctx.i18n.map_or_else(
             || format!("Only selected files ({count_s})"),
-            |i| i.t_fmt("dialog.stash.only_selected", &[("count", &count_s)]),
+            |i| {
+                let key = ctx
+                    .keymap()
+                    .hint_key(&[KeymapScope::Dialog], &KeyAction::DialogToggleSecondary);
+                i.t_fmt(
+                    "dialog.stash.only_selected",
+                    &[("count", &count_s), ("key", &key)],
+                )
+            },
         );
         checkboxes.push((StashPushField::OnlySelected, d.only_selected, lbl));
     }
@@ -1964,7 +1998,27 @@ fn render_rebase(
             ctx.t("dialog.rebase.diff_hint").to_string(),
             ctx.theme.fg_muted,
         ),
-        None => (ctx.t("dialog.rebase.hint").to_string(), ctx.theme.fg_muted),
+        None => (
+            ctx.t_key_hints(
+                "dialog.rebase.hint",
+                &[KeymapScope::RebaseTodo, KeymapScope::Modal],
+                &[
+                    ("pick", KeyAction::RebasePick),
+                    ("reword", KeyAction::RebaseReword),
+                    ("edit", KeyAction::RebaseEdit),
+                    ("squash", KeyAction::RebaseSquash),
+                    ("fixup", KeyAction::RebaseFixup),
+                    ("drop", KeyAction::RebaseDrop),
+                    ("diff", KeyAction::RebaseToggleDiff),
+                    ("prev_file", KeyAction::PrevFile),
+                    ("next_file", KeyAction::NextFile),
+                    ("cycle", KeyAction::RebaseCycleAction),
+                    ("up", KeyAction::RebaseMoveUp),
+                    ("down", KeyAction::RebaseMoveDown),
+                ],
+            ),
+            ctx.theme.fg_muted,
+        ),
     };
     frame.render_widget(
         Paragraph::new(Span::styled(
@@ -2384,4 +2438,11 @@ fn render_create_patch(
         ],
         z,
     );
+}
+
+/// Dialog checkbox label whose `{key}` placeholder shows the active `[dialog]`
+/// binding for the option's toggle action.
+fn dialog_option_label(ctx: &RenderContext<'_>, key: &str, action: &KeyAction) -> String {
+    let shortcut = ctx.keymap().hint_key(&[KeymapScope::Dialog], action);
+    ctx.t_fmt(key, &[("key", &shortcut)])
 }

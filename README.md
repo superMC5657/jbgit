@@ -75,6 +75,14 @@
   `JBGIT_CONFIG_DIR` 环境变量 > 仓库级 `.jbgit/` > 全局用户配置 > 内置默认值。
 - **全量多语言支持**：原生内置简体中文 (`zh-CN`) 与英文 (`en-US`)，支持根据系统环境自动切换。
 
+### 6. ⌨️ 三层零和弦默认键位与 27 作用域 TOML 键位系统
+- **`default` 预设三层体系**：
+  - **第 1 层 `[global]`**：大写单键 = 全局仓库级动作（`B` 分支浮窗、`F` Fetch、`L` Pull、`P` Push、`U` Update、`R` 刷新、`O` 切换仓库、`W` Worktree、`C` 解决冲突）。
+  - **第 2 层主工作区面板**（`[log]`、`[log_changes]`、`[branch]`、`[commit]`、`[diff]`、`[stash]`、`[console]`）：仅小写单键（导航配对 `G` / `N` 除外），零多键和弦，不使用 `Ctrl+Shift`、`Alt+字母/数字/Enter` 等易被终端或系统拦截的组合。
+  - **第 3 层低频操作**：统一收口至 `.` 上下文菜单、`p` 视图展示菜单与 `?` 命令面板（`Tools & Diagnostics`）。
+- **27 个可改键作用域**：8 个主工作区作用域（`global`、`log`、`log_changes`、`commit`、`branch`、`diff`、`stash`、`console`）+ 19 个弹窗 / 输入 / 工具视图作用域（`notification`、`text_input`、`filter_bar`、`modal`、`file_history`、`annotate`、`reflog`、`tree_browser`、`apply_patch`、`conflict`、`branches_popup`、`branch_cleanup`、`worktrees`、`remotes`、`repo_switcher`、`push_dialog`、`dialog`、`rebase_todo`、`menu`）。任何快捷键只需编辑 TOML，底栏与弹窗提示自动同步；`run = "noop"` 可解绑按键并阻断向低优先级作用域回落，被解绑的工作区命令自动出现在 `?` 命令面板。
+- **`jetbrains` / `vim` 预设**：在 `default` 之上叠加，并补回旧版 Alt / Ctrl+Alt 修饰键（`vim` 另恢复 `g g`、`g r`、`z c` / `z o` 等前缀和弦与 Which-Key 提示）。完整键位与 `run` 动作名见 [操作与配置手册](docs/manual.md)。
+
 ---
 
 ## 🏗️ 架构拓扑 (Architecture)

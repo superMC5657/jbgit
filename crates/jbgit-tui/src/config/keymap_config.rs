@@ -497,6 +497,14 @@ fn apply_overlay_entries(
 
     let mut resolved = Vec::with_capacity(entries.len());
     for ov in entries {
+        if ov.run == KeyAction::Noop {
+            // Keep explicit unbinds in the merged scope so lookup stops here instead
+            // of falling through to a lower-priority scope binding the same key.
+            let mut entry = ov.clone();
+            entry.show_hint = None;
+            resolved.push(entry);
+            continue;
+        }
         if !is_active_run(&ov.run) {
             continue;
         }
@@ -894,6 +902,27 @@ impl KeymapConfig {
     pub fn hint_key(&self, scopes: &[KeymapScope], action: &KeyAction) -> String {
         self.primary_key_for(scopes, action)
             .unwrap_or_else(|| "—".to_string())
+    }
+
+    /// Joins up to `max` distinct display keys bound to `action` across `scopes`
+    /// with `sep`, falling back to `"—"` when unbound.
+    pub fn hint_keys_for(
+        &self,
+        scopes: &[KeymapScope],
+        action: &KeyAction,
+        max: usize,
+        sep: &str,
+    ) -> String {
+        let keys: Vec<String> = self
+            .all_keys_for(scopes, action)
+            .into_iter()
+            .take(max)
+            .collect();
+        if keys.is_empty() {
+            "—".to_string()
+        } else {
+            keys.join(sep)
+        }
     }
 
     /// Joins distinct primary display keys for `actions` with `sep`, falling back to `"—"`.

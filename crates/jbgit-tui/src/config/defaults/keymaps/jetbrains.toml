@@ -12,10 +12,40 @@ prepend_keymap = [
     { on = [ "<C-~>" ], run = "toggle_branches_popup" },
     { on = [ "<C-k>" ], run = "tab_commit" },
 ]
+append_keymap = [
+    { on = [ "<A-1>" ], run = "tab_commit", desc = "切换至 [1] 提交工作台" },
+    { on = [ "<A-2>" ], run = "tab_log", desc = "切换至 [2] 历史日志" },
+    { on = [ "<A-3>" ], run = "tab_stash", desc = "切换至 [3] 贮藏箱" },
+    { on = [ "<A-4>" ], run = "tab_console", desc = "切换至 [4] 控制台" },
+    { on = [ "<A-b>" ], run = "toggle_branches_popup", desc = "呼出全局分支速查浮窗" },
+    { on = [ "<A-u>" ], run = "update_project", desc = "更新项目 (Update Project)" },
+    { on = [ "<A-o>" ], run = "switch_repository", desc = "切换仓库 (最近仓库 / Worktree / 子模块)" },
+    { on = [ "<A-w>" ], run = "worktrees", desc = "管理 Worktree (Working Trees…)" },
+    { on = [ "<A-c>" ], run = "resolve_conflicts", desc = "解决合并冲突 (Resolve Conflicts…)" },
+    { on = [ "<A-l>" ], run = "git_pull_dialog", desc = "拉取选项对话框 (Pull…)" },
+    { on = [ "<A-e>" ], run = "git_rebase_dialog", desc = "变基选项对话框 (Rebase…)" },
+    { on = [ "<A-r>" ], run = "configure_remotes", desc = "管理远端 (Configure Remotes…)" },
+    { on = [ "<C-A-n>" ], run = "new_branch", desc = "在当前位置 / HEAD 新建分支" },
+    { on = [ "<A-S-g>" ], run = "bisect_good", desc = "标记当前提交为 Good (Bisect)" },
+    { on = [ "<A-S-b>" ], run = "bisect_bad", desc = "标记当前提交为 Bad (Bisect)" },
+    { on = [ "<A-S-s>" ], run = "bisect_skip", desc = "跳过当前提交 (Bisect Skip)" },
+    { on = [ "<A-S-r>" ], run = "bisect_reset", desc = "结束并重置二分查找 (Bisect Reset)" },
+]
 
 [log]
 prepend_keymap = [
     { on = [ "<C-l>" ], run = "focus_filter" },
+]
+append_keymap = [
+    { on = [ "<A-m>" ], run = "choose_parent", desc = "选择 / 切换合并父提交" },
+    { on = [ "<C-Enter>" ], run = "zoom_diff", desc = "切换全屏差异预览" },
+    { on = [ "<A-g>" ], run = "annotate", desc = "使用 Git Blame 逐行追溯 (Annotate)" },
+    { on = [ "<A-b>" ], run = "toggle_branches_pane", desc = "折叠 / 展开左侧分支栏" },
+    { on = [ "<A-t>" ], run = "browse_revision", desc = "按版本浏览仓库文件树 (Browse Repository at Revision)" },
+    { on = [ "<C-S-->" ], run = "collapse_all_linear_branches", desc = "折叠全部线性分支" },
+    { on = [ "<C-S-_>" ], run = "collapse_all_linear_branches", desc = "折叠全部线性分支" },
+    { on = [ "<C-S-=>" ], run = "expand_all_linear_branches", desc = "展开全部线性分支" },
+    { on = [ "<C-S-+>" ], run = "expand_all_linear_branches", desc = "展开全部线性分支" },
 ]
 
 [commit]
@@ -23,8 +53,24 @@ prepend_keymap = [
     { on = [ "<A-m>" ], run = "toggle_amend" },
     { on = [ "<C-Enter>" ], run = "commit" },
 ]
+append_keymap = [
+    { on = [ "<A-g>" ], run = "annotate", desc = "使用 Git Blame 逐行追溯 (Annotate)" },
+    { on = [ "<A-s>" ], run = "toggle_signoff", desc = "切换 Signed-off-by 签名" },
+    { on = [ "<C-m>" ], run = "commit_history", desc = "选择历史提交说明" },
+    { on = [ "<C-A-k>" ], run = "commit_and_push", desc = "提交并推送…" },
+    { on = [ "<C-A-z>" ], run = "discard_changes", desc = "放弃选中文件的本地更改" },
+    { on = [ "<A-Enter>" ], run = "commit", desc = "执行提交" },
+    { on = [ "<A-a>" ], run = "toggle_amend", desc = "切换追加至上一提交 (Amend)" },
+    { on = [ "<A-p>" ], run = "apply_patch", desc = "应用 Patch 文件 (Apply Patch…)" },
+    { on = [ "<A-S-p>" ], run = "apply_patch_clipboard", desc = "从剪贴板应用 Patch" },
+]
 
 [diff]
 prepend_keymap = [
     { on = [ "<F4>" ], run = "zoom_diff" },
+]
+append_keymap = [
+    { on = [ "<A-m>" ], run = "choose_parent", desc = "选择 / 切换合并父提交" },
+    { on = [ "<A-g>" ], run = "annotate", desc = "使用 Git Blame 逐行追溯 (Annotate)" },
+    { on = [ "<C-Enter>" ], run = "zoom_diff", desc = "切换全屏差异预览" },
 ]

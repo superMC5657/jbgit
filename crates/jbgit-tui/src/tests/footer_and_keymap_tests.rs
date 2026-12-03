@@ -2876,23 +2876,239 @@ prepend_keymap = [
         "unbound ToggleAmend must automatically appear in advanced_tool_actions"
     );
 
+    // `git_fetch` is also bound in the `[remotes]` modal section, so only an entry tagged
+    // with the `Tools & Diagnostics` scope proves the promotion.
     let mut ts = TestSession::with_snapshot(snapshot());
+    let advanced_tag = ts.state().i18n.t("help.scope.advanced").to_string();
+    let in_advanced = |rows: &[HelpRow], action: &KeyAction| {
+        rows.iter().any(|r| {
+            matches!(
+                r,
+                HelpRow::Entry { run: Some(run), scope_tag, .. }
+                    if run == action && *scope_tag == advanced_tag
+            )
+        })
+    };
+    let base_rows = build_help_rows(ts.state(), "");
+    assert!(!in_advanced(&base_rows, &KeyAction::GitFetch));
+    assert!(!in_advanced(&base_rows, &KeyAction::ToggleAmend));
+
     ts.state_mut().config.keymap = cfg;
     let rows = build_help_rows(ts.state(), "");
-    assert!(rows.iter().any(|r| matches!(
-        r,
-        HelpRow::Entry {
-            run: Some(KeyAction::GitFetch),
-            ..
+    assert!(
+        in_advanced(&rows, &KeyAction::GitFetch),
+        "unbound GitFetch must surface under `?` -> Tools & Diagnostics"
+    );
+    assert!(
+        in_advanced(&rows, &KeyAction::ToggleAmend),
+        "unbound ToggleAmend must surface under `?` -> Tools & Diagnostics"
+    );
+}
+
+#[test]
+fn noop_overlay_stops_lookup_instead_of_falling_through_to_lower_scopes() {
+    use crate::config::KeymapScope;
+    use crate::keymap::MatchResult;
+    use crate::keymap::actions::{check_scopes, route_dynamic_key};
+
+    let refresh = KeyEvent::new(KeyCode::Char('R'), KeyModifiers::SHIFT);
+    let mut ts = TestSession::with_snapshot(snapshot());
+    ts.dispatch(Action::SwitchTab(WorkspaceTab::Log));
+    ts.dispatch(Action::FocusPane(PaneId::LogCommitTable));
+    assert!(
+        matches!(check_scopes(&[refresh], ts.state()), MatchResult::Exact(b) if b.run == KeyAction::Refresh),
+        "baseline: `R` resolves to [global] refresh inside the Log tab"
+    );
+
+    // Workspace path: `[log] R -> noop` must not fall through to `[global] R -> refresh`.
+    let ov: KeymapConfigOverlay = toml::from_str(
+        r#"
+[log]
+prepend_keymap = [ { on = "R", run = "noop" } ]
+
+[worktrees]
+prepend_keymap = [ { on = "<Esc>", run = "noop" } ]
+"#,
+    )
+    .expect("valid overlay");
+    ts.state_mut().config.keymap.merge_overlay(&ov);
+    assert!(matches!(
+        check_scopes(&[refresh], ts.state()),
+        MatchResult::Exact(b) if b.run == KeyAction::Noop
+    ));
+    assert!(route_dynamic_key(&refresh, ts.state()).is_none());
+    // Other tabs keep the `[global]` binding.
+    ts.dispatch(Action::SwitchTab(WorkspaceTab::Commit));
+    assert!(matches!(
+        check_scopes(&[refresh], ts.state()),
+        MatchResult::Exact(b) if b.run == KeyAction::Refresh
+    ));
+
+    // Modal path: `[worktrees] <Esc> -> noop` must not fall through to `[modal]` cancel.
+    let esc = KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
+    let km = &ts.state().config.keymap;
+    assert_eq!(
+        km.match_key_in_scopes(&[KeymapScope::Worktrees, KeymapScope::Modal], &esc, |_| {
+            true
+        }),
+        None
+    );
+    assert!(!km.matches_action_in_scopes(
+        &[KeymapScope::Worktrees, KeymapScope::Modal],
+        &esc,
+        &KeyAction::Cancel
+    ));
+}
+
+#[test]
+fn noop_single_key_still_allows_chords_that_start_with_it() {
+    use crate::keymap::MatchResult;
+    use crate::keymap::actions::check_scopes;
+
+    let mut cfg = KeymapConfig::for_preset(KeymapPreset::Default);
+    let ov: KeymapConfigOverlay = toml::from_str(
+        r#"
+[log]
+prepend_keymap = [
+    { on = "g", run = "noop" },
+    { on = ["g", "g"], run = "goto_top" },
+]
+"#,
+    )
+    .expect("valid overlay");
+    cfg.merge_overlay(&ov);
+    let mut ts = TestSession::with_snapshot(snapshot());
+    ts.state_mut().config.keymap = cfg;
+    ts.dispatch(Action::SwitchTab(WorkspaceTab::Log));
+    ts.dispatch(Action::FocusPane(PaneId::LogCommitTable));
+
+    let g = KeyEvent::new(KeyCode::Char('g'), KeyModifiers::NONE);
+    assert!(matches!(
+        check_scopes(&[g], ts.state()),
+        MatchResult::Prefix
+    ));
+    assert!(matches!(
+        check_scopes(&[g, g], ts.state()),
+        MatchResult::Exact(b) if b.run == KeyAction::GotoTop
+    ));
+}
+
+#[test]
+fn jetbrains_and_vim_presets_keep_legacy_default_shortcuts() {
+    use crate::keymap::MatchResult;
+    use crate::keymap::actions::check_scopes;
+
+    let key = |code: KeyCode, mods: KeyModifiers| KeyEvent::new(code, mods);
+    let ctrl_alt = KeyModifiers::CONTROL | KeyModifiers::ALT;
+
+    for preset in [KeymapPreset::Jetbrains, KeymapPreset::Vim] {
+        let mut ts = TestSession::with_snapshot(snapshot());
+        ts.state_mut().config.keymap = KeymapConfig::for_preset(preset.clone());
+
+        ts.dispatch(Action::SwitchTab(WorkspaceTab::Commit));
+        for (ev, expected) in [
+            (key(KeyCode::Char('k'), ctrl_alt), KeyAction::CommitAndPush),
+            (key(KeyCode::Char('z'), ctrl_alt), KeyAction::DiscardChanges),
+            (
+                key(KeyCode::Char('2'), KeyModifiers::ALT),
+                KeyAction::TabLog,
+            ),
+        ] {
+            let found = ts
+                .state()
+                .config
+                .keymap
+                .bindings_for(crate::config::KeymapScope::Commit)
+                .iter()
+                .chain(
+                    ts.state()
+                        .config
+                        .keymap
+                        .bindings_for(crate::config::KeymapScope::Global),
+                )
+                .any(|b| {
+                    b.run == expected && b.parsed_seq().is_some_and(|s| s.matches_exact(&[ev]))
+                });
+            assert!(found, "{preset:?} must keep {ev:?} -> {expected:?}");
         }
-    )));
-    assert!(rows.iter().any(|r| matches!(
-        r,
-        HelpRow::Entry {
-            run: Some(KeyAction::ToggleAmend),
-            ..
+
+        ts.dispatch(Action::SwitchTab(WorkspaceTab::Log));
+        ts.dispatch(Action::FocusPane(PaneId::LogCommitTable));
+        let z = key(KeyCode::Char('z'), KeyModifiers::NONE);
+        let c = key(KeyCode::Char('c'), KeyModifiers::NONE);
+        let g = key(KeyCode::Char('g'), KeyModifiers::NONE);
+        let r = key(KeyCode::Char('r'), KeyModifiers::NONE);
+        if preset == KeymapPreset::Vim {
+            // `z c` / `g r` are chords again, so the second key can never fall back to
+            // the default single-key `c` (checkout) / `r` (reword) bindings.
+            assert!(matches!(
+                check_scopes(&[z], ts.state()),
+                MatchResult::Prefix
+            ));
+            assert!(matches!(
+                check_scopes(&[z, c], ts.state()),
+                MatchResult::Exact(b) if b.run == KeyAction::CollapseLinearBranch
+            ));
+            assert!(matches!(
+                check_scopes(&[g], ts.state()),
+                MatchResult::Prefix
+            ));
+            assert!(matches!(
+                check_scopes(&[g, r], ts.state()),
+                MatchResult::Exact(b) if b.run == KeyAction::GotoRevision
+            ));
+            assert!(matches!(
+                check_scopes(&[g, g], ts.state()),
+                MatchResult::Exact(b) if b.run == KeyAction::GotoTop
+            ));
+        } else {
+            assert!(matches!(check_scopes(&[z], ts.state()), MatchResult::None));
         }
-    )));
+    }
+}
+
+#[test]
+fn modal_footer_hints_follow_remapped_keys() {
+    use crate::app::RenderContext;
+    use crate::config::{AppConfig, KeymapScope};
+    use crate::theme::{GlyphMode, ThemePalette};
+
+    let mut cfg = AppConfig::load_defaults();
+    let ov: KeymapConfigOverlay = toml::from_str(
+        r#"
+[tree_browser]
+prepend_keymap = [ { on = "v", run = "tree_get_version" } ]
+
+[dialog]
+prepend_keymap = [ { on = "<F7>", run = "dialog_opt_checkout" } ]
+"#,
+    )
+    .expect("valid overlay");
+    cfg.keymap.merge_overlay(&ov);
+    let i18n = crate::i18n::I18n::load("en-US", None);
+    let theme = ThemePalette::darcula(true);
+    let colors = theme.branch_color_manager();
+    let mut hits = crate::hit_test::HitTestRegistry::default();
+    let mut ctx = RenderContext::minimal(&theme, GlyphMode::Unicode, &colors, &mut hits);
+    ctx.i18n = Some(&i18n);
+    ctx.config = Some(&cfg);
+
+    let tree_hint = ctx.t_key_hints(
+        "view.tree.hint",
+        &[KeymapScope::TreeBrowser, KeymapScope::Modal],
+        &[("get", KeyAction::TreeGetVersion)],
+    );
+    assert!(tree_hint.contains("v/g get version"), "{tree_hint}");
+
+    let checkout = ctx.t_fmt(
+        "dialog.new_branch.checkout_checkbox",
+        &[(
+            "key",
+            &ctx.keymap()
+                .hint_key(&[KeymapScope::Dialog], &KeyAction::DialogOptCheckout),
+        )],
+    );
+    assert_eq!(checkout, "Checkout branch (F7)");
 }
 
 #[test]
