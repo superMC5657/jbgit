@@ -130,7 +130,13 @@ where
     let active_pending: &[KeyEvent] = if expired { &[] } else { &state.pending_keys };
     let had_pending = !state.pending_keys.is_empty();
 
-    if !active_pending.is_empty() && key.code == KeyCode::Esc {
+    if !active_pending.is_empty()
+        && state.config.keymap.matches_action_in_scopes(
+            &[KeymapScope::Global],
+            key,
+            &KeyAction::Cancel,
+        )
+    {
         return Some(vec![Action::ClearPendingKeySequence]);
     }
 

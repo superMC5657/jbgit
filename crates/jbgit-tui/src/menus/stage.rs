@@ -288,7 +288,12 @@ pub fn stage_tree_menu_items(state: &AppState, idx: usize) -> Vec<ContextMenuIte
         run(
             i18n.t("menu.stage.show_diff"),
             Some('f'),
-            Some("Enter"),
+            catalog::shortcut_for_action(
+                state,
+                &[KeymapScope::Commit, KeymapScope::Global],
+                &KeyAction::Confirm,
+            )
+            .as_deref(),
             vec![Action::FocusPane(PaneId::CommitDiffPreview)],
         )
         .enabled_if(file_path.is_some(), i18n.t("menu.stage.select_file")),

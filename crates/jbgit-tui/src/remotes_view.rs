@@ -352,64 +352,21 @@ pub fn render_remotes_modal(
         }
     }
 
-    let km = &state.config.keymap;
-    let hint = state.i18n.t_fmt(
-        "view.remotes.hint",
-        &[
-            (
-                "add",
-                &km.hint_key(
-                    &[crate::config::KeymapScope::Remotes],
-                    &crate::keymap::KeyAction::RemoteAdd,
-                ),
-            ),
-            (
-                "rename",
-                &km.hint_key(
-                    &[crate::config::KeymapScope::Remotes],
-                    &crate::keymap::KeyAction::RemoteRename,
-                ),
-            ),
-            (
-                "edit_url",
-                &km.hint_key(
-                    &[crate::config::KeymapScope::Remotes],
-                    &crate::keymap::KeyAction::RemoteEditUrl,
-                ),
-            ),
-            (
-                "push_url",
-                &km.hint_key(
-                    &[crate::config::KeymapScope::Remotes],
-                    &crate::keymap::KeyAction::RemoteEditPushUrl,
-                ),
-            ),
-            (
-                "remove",
-                &km.hint_key(
-                    &[crate::config::KeymapScope::Remotes],
-                    &crate::keymap::KeyAction::RemoteRemove,
-                ),
-            ),
-            (
-                "fetch",
-                &km.hint_key(
-                    &[crate::config::KeymapScope::Remotes],
-                    &crate::keymap::KeyAction::GitFetch,
-                ),
-            ),
-            (
-                "close",
-                &km.hint_key(
-                    &[
-                        crate::config::KeymapScope::Modal,
-                        crate::config::KeymapScope::Remotes,
-                    ],
-                    &crate::keymap::KeyAction::Cancel,
-                ),
-            ),
-        ],
-    );
+    use crate::config::KeymapScope;
+    use crate::keymap::{HintArgs, KeyAction};
+    let hint = HintArgs::new(&state.config.keymap, &[KeymapScope::Remotes])
+        .key("add", KeyAction::RemoteAdd)
+        .key("rename", KeyAction::RemoteRename)
+        .key("edit_url", KeyAction::RemoteEditUrl)
+        .key("push_url", KeyAction::RemoteEditPushUrl)
+        .key("remove", KeyAction::RemoteRemove)
+        .key("fetch", KeyAction::GitFetch)
+        .key_in(
+            "close",
+            &[KeymapScope::Modal, KeymapScope::Remotes],
+            KeyAction::Cancel,
+        )
+        .format(&state.i18n, "view.remotes.hint");
     frame.render_widget(
         Paragraph::new(Span::styled(
             truncate_to_width(&format!(" {hint}"), w),

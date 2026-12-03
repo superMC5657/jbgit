@@ -1632,7 +1632,25 @@ fn render_commits_table(
                 ),
             ),
             Span::styled(
-                format!("  {}", state.i18n.t("view.log.speed_search_hint")),
+                format!(
+                    "  {}",
+                    crate::keymap::HintArgs::new(
+                        &state.config.keymap,
+                        &[
+                            crate::config::KeymapScope::FilterBar,
+                            crate::config::KeymapScope::Global
+                        ],
+                    )
+                    .key("next", crate::keymap::KeyAction::SpeedSearchNext)
+                    .key("prev", crate::keymap::KeyAction::SpeedSearchPrev)
+                    .key_in(
+                        "confirm",
+                        &[crate::config::KeymapScope::TextInput],
+                        crate::keymap::KeyAction::TextConfirm
+                    )
+                    .key("close", crate::keymap::KeyAction::Cancel)
+                    .format(&state.i18n, "view.log.speed_search_hint")
+                ),
                 Style::default().fg(ctx.theme.fg_muted),
             ),
         ]);

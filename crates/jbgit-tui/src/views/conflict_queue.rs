@@ -276,7 +276,31 @@ pub fn render_conflict_queue_modal(
     let hint_y = inner.bottom().saturating_sub(footer_reserved);
     frame.render_widget(
         Paragraph::new(Span::styled(
-            truncate_to_width(i18n.t("conflict_queue.hint"), inner.width as usize),
+            truncate_to_width(
+                &crate::keymap::HintArgs::new(
+                    &state.config.keymap,
+                    &[
+                        crate::config::KeymapScope::Conflict,
+                        crate::config::KeymapScope::Modal,
+                    ],
+                )
+                .key("select", crate::keymap::KeyAction::ModalToggle)
+                .key("all", crate::keymap::KeyAction::ConflictAutoResolve)
+                .keys(
+                    "merge",
+                    &[
+                        crate::keymap::KeyAction::ConflictSaveStage,
+                        crate::keymap::KeyAction::ConflictMergetool,
+                    ],
+                )
+                .key("ours", crate::keymap::KeyAction::ConflictChooseOurs)
+                .key("theirs", crate::keymap::KeyAction::ConflictChooseTheirs)
+                .key("revert", crate::keymap::KeyAction::ConflictRevertResolved)
+                .key("tool", crate::keymap::KeyAction::ConflictExternalMergetool)
+                .key("close", crate::keymap::KeyAction::Cancel)
+                .format(i18n, "conflict_queue.hint"),
+                inner.width as usize,
+            ),
             Style::default().fg(ctx.theme.fg_muted),
         ))
         .style(Style::default().bg(ctx.theme.bg_panel)),

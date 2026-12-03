@@ -41,10 +41,19 @@ pub(super) fn render_floating_popup(
     };
     let title = match kind {
         PopupKind::ShortcutsHelp => {
-            let t = ctx.t("help.shortcuts_title");
-            if t == "help.shortcuts_title" {
+            if ctx.i18n.is_none() {
                 " Keyboard & Mouse Shortcuts (Esc to close) ".to_string()
             } else {
+                let t = ctx.t_hints(
+                    "help.shortcuts_title",
+                    &ctx.hints(&[
+                        crate::config::KeymapScope::Menu,
+                        crate::config::KeymapScope::TextInput,
+                        crate::config::KeymapScope::Modal,
+                    ])
+                    .key("confirm", crate::keymap::KeyAction::Confirm)
+                    .key("close", crate::keymap::KeyAction::Cancel),
+                );
                 format!(" {t} ")
             }
         }
@@ -57,9 +66,13 @@ pub(super) fn render_floating_popup(
             ctx.t_fmt("popup.filter_by", &[("field", field_name)])
         }
         PopupKind::GoToRevision => ctx.t("popup.goto_title").to_string(),
-        PopupKind::ChooseParent => ctx.t("popup.choose_parent_title").to_string(),
-        PopupKind::ChooseChild => ctx.t("popup.choose_child_title").to_string(),
-        PopupKind::CommitHistory => ctx.t("popup.commit_history_title").to_string(),
+        PopupKind::ChooseParent => {
+            ctx.t_hints("popup.choose_parent_title", &popup_input_hints(ctx))
+        }
+        PopupKind::ChooseChild => ctx.t_hints("popup.choose_child_title", &popup_input_hints(ctx)),
+        PopupKind::CommitHistory => {
+            ctx.t_hints("popup.commit_history_title", &popup_input_hints(ctx))
+        }
     };
 
     let inner = render_centered_popup_box(frame, screen, ctx, max_w, max_h, title, z);
@@ -488,7 +501,13 @@ fn render_filter_editor_popup(
             Style::default().fg(ctx.theme.fg_muted),
         )),
         Line::from(Span::styled(
-            ctx.t("filter.editor_hint").to_string(),
+            ctx.t_hints(
+                "filter.editor_hint",
+                &ctx.hints(&[crate::config::KeymapScope::TextInput])
+                    .key("confirm", crate::keymap::KeyAction::TextConfirm)
+                    .key("complete", crate::keymap::KeyAction::TextComplete)
+                    .key("close", crate::keymap::KeyAction::TextCancel),
+            ),
             Style::default().fg(ctx.theme.fg_muted),
         )),
     ];
@@ -591,7 +610,10 @@ fn render_goto_revision_popup(
         ]),
         preview,
         Line::from(Span::styled(
-            ctx.t("popup.goto_hint").to_string(),
+            ctx.t_hints(
+                "popup.goto_hint",
+                &popup_input_hints(ctx).key("browse", crate::keymap::KeyAction::ModalActionAlt),
+            ),
             Style::default().fg(ctx.theme.fg_muted),
         )),
     ];
@@ -778,7 +800,31 @@ pub(super) fn render_commit_message_modal(
     frame.render_widget(
         Paragraph::new(Span::styled(
             truncate_to_width(
-                ctx.t("popup.commit_message_footer"),
+                &ctx.t_hints(
+                    "popup.commit_message_footer",
+                    &ctx.hints(&[crate::config::KeymapScope::Modal])
+                        .keys(
+                            "scroll",
+                            &[
+                                crate::keymap::KeyAction::CursorUp,
+                                crate::keymap::KeyAction::CursorDown,
+                            ],
+                        )
+                        .keys(
+                            "page",
+                            &[
+                                crate::keymap::KeyAction::PageUp,
+                                crate::keymap::KeyAction::PageDown,
+                            ],
+                        )
+                        .keys(
+                            "close",
+                            &[
+                                crate::keymap::KeyAction::Cancel,
+                                crate::keymap::KeyAction::ModalClose,
+                            ],
+                        ),
+                ),
                 footer_rect.width as usize,
             ),
             Style::default().fg(ctx.theme.fg_muted),
@@ -977,8 +1023,22 @@ fn render_hook_error_popup(
         .collect();
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
-        ctx.t("popup.hook_error_preserved").to_string(),
+        ctx.t_hints(
+            "popup.hook_error_preserved",
+            &ctx.hints(&[crate::config::KeymapScope::Modal])
+                .key("close", crate::keymap::KeyAction::Cancel),
+        ),
         Style::default().fg(ctx.theme.fg_muted),
     )));
     frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
+}
+
+/// Confirm / cancel placeholders shared by the single-line input popups.
+fn popup_input_hints<'a>(ctx: &'a RenderContext<'_>) -> crate::keymap::HintArgs<'a> {
+    ctx.hints(&[
+        crate::config::KeymapScope::TextInput,
+        crate::config::KeymapScope::Modal,
+    ])
+    .key("confirm", crate::keymap::KeyAction::TextConfirm)
+    .key("close", crate::keymap::KeyAction::TextCancel)
 }

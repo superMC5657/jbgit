@@ -96,7 +96,17 @@ impl AppState {
                 .push(ModalLayer::Dialog(Box::new(Dialog::Credential(
                     CredentialDialog::new(id, prompt, masked, host_key_confirm),
                 ))));
-            self.status_notice = Some(self.i18n.t("toast.credentials_requested").into());
+            self.status_notice = Some(
+                crate::keymap::HintArgs::new(
+                    &self.config.keymap,
+                    &[
+                        crate::config::KeymapScope::TextInput,
+                        crate::config::KeymapScope::Modal,
+                    ],
+                )
+                .key("close", crate::keymap::KeyAction::TextCancel)
+                .format(&self.i18n, "toast.credentials_requested"),
+            );
             self.needs_redraw = true;
         } else if pruned {
             self.needs_redraw = true;

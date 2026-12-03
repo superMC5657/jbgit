@@ -649,7 +649,14 @@ pub fn render_repo_switcher_modal(
         ctx.record_scroll_bound(ScrollPane::RepoSwitcher, list_h, 0);
         frame.render_widget(
             Paragraph::new(Span::styled(
-                format!(" {}", ctx.t("view.repo_switcher.empty")),
+                format!(
+                    " {}",
+                    ctx.t_hints(
+                        "view.repo_switcher.empty",
+                        &ctx.hints(&[crate::config::KeymapScope::RepoSwitcher])
+                            .key("open", crate::keymap::KeyAction::RepoOpenPath),
+                    )
+                ),
                 Style::default().fg(ctx.theme.fg_muted),
             )),
             Rect::new(inner.x, list_top, inner.width, 1),
@@ -754,19 +761,17 @@ pub fn render_repo_switcher_modal(
         }
     }
 
-    let hint = ctx.t_key_hints(
+    let hint = ctx.t_hints(
         "view.repo_switcher.hint",
-        &[
+        &ctx.hints(&[
             crate::config::KeymapScope::RepoSwitcher,
             crate::config::KeymapScope::Modal,
-        ],
-        &[
-            ("switch", crate::keymap::KeyAction::Confirm),
-            ("open", crate::keymap::KeyAction::RepoOpenPath),
-            ("clone", crate::keymap::KeyAction::CloneRepository),
-            ("forget", crate::keymap::KeyAction::RepoForgetRecent),
-            ("close", crate::keymap::KeyAction::Cancel),
-        ],
+        ])
+        .key("switch", crate::keymap::KeyAction::Confirm)
+        .key("open", crate::keymap::KeyAction::RepoOpenPath)
+        .key("clone", crate::keymap::KeyAction::CloneRepository)
+        .key("forget", crate::keymap::KeyAction::RepoForgetRecent)
+        .key("close", crate::keymap::KeyAction::Cancel),
     );
     frame.render_widget(
         Paragraph::new(Span::styled(

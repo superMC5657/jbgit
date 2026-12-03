@@ -830,15 +830,12 @@ impl KeymapConfig {
         None
     }
 
-    fn scan_scopes_for_key<'a, F>(
+    fn scan_scopes_for_key<'a, R>(
         &'a self,
         scopes: &[KeymapScope],
         key: &crossterm::event::KeyEvent,
-        mut allow: F,
-    ) -> Option<Option<&'a KeyAction>>
-    where
-        F: FnMut(&KeyAction) -> bool,
-    {
+        handle: &mut impl FnMut(&'a KeyAction) -> Option<R>,
+    ) -> Option<Option<R>> {
         for &scope in scopes {
             for b in self.bindings_for(scope) {
                 let Some(seq) = b.parsed_seq() else {
@@ -848,8 +845,8 @@ impl KeymapConfig {
                     if !b.run.is_active() {
                         return Some(None);
                     }
-                    if allow(&b.run) {
-                        return Some(Some(&b.run));
+                    if let Some(out) = handle(&b.run) {
+                        return Some(Some(out));
                     }
                 }
             }
@@ -857,12 +854,39 @@ impl KeymapConfig {
         None
     }
 
-    /// Matches a single-stroke `KeyEvent` across `scopes` in priority order.
+    /// Resolves a single-stroke `KeyEvent` across `scopes` in priority order and
+    /// returns the first `Some` that `handle` produces for a matching binding.
     ///
+    /// `handle` is both the filter and the dispatcher: returning `None` skips that
+    /// binding and lookup continues, so it must not mutate state on that path.
     /// A binding to `KeyAction::Noop` (unbinding) stops lookup immediately and
     /// returns `None` rather than falling through to a lower-priority scope.
-    /// When a modified `Esc` (e.g. `Ctrl+Esc` / `Alt+Esc`) has no explicit match,
+    /// When a modified `Esc` (e.g. `Ctrl+Esc` / `Alt+Esc`) is not handled,
     /// retries with bare `Esc` so `Esc` cancellation remains reliable across terminals.
+    pub fn dispatch_key<'a, R>(
+        &'a self,
+        scopes: &[KeymapScope],
+        key: &crossterm::event::KeyEvent,
+        mut handle: impl FnMut(&'a KeyAction) -> Option<R>,
+    ) -> Option<R> {
+        if let Some(res) = self.scan_scopes_for_key(scopes, key, &mut handle) {
+            return res;
+        }
+        if key.code == crossterm::event::KeyCode::Esc && !key.modifiers.is_empty() {
+            let bare_esc = crossterm::event::KeyEvent::new(
+                crossterm::event::KeyCode::Esc,
+                crossterm::event::KeyModifiers::NONE,
+            );
+            if let Some(res) = self.scan_scopes_for_key(scopes, &bare_esc, &mut handle) {
+                return res;
+            }
+        }
+        None
+    }
+
+    /// Matches a single-stroke `KeyEvent` across `scopes` in priority order,
+    /// accepting the first binding whose action passes `allow`
+    /// (see [`Self::dispatch_key`] for `noop` and bare-`Esc` semantics).
     pub fn match_key_in_scopes<'a, F>(
         &'a self,
         scopes: &[KeymapScope],
@@ -872,19 +896,7 @@ impl KeymapConfig {
     where
         F: FnMut(&KeyAction) -> bool,
     {
-        if let Some(res) = self.scan_scopes_for_key(scopes, key, &mut allow) {
-            return res;
-        }
-        if key.code == crossterm::event::KeyCode::Esc && !key.modifiers.is_empty() {
-            let bare_esc = crossterm::event::KeyEvent::new(
-                crossterm::event::KeyCode::Esc,
-                crossterm::event::KeyModifiers::NONE,
-            );
-            if let Some(res) = self.scan_scopes_for_key(scopes, &bare_esc, allow) {
-                return res;
-            }
-        }
-        None
+        self.dispatch_key(scopes, key, |a| allow(a).then_some(a))
     }
 
     /// Returns `true` when `key` matches `target` across `scopes` without being
@@ -902,27 +914,6 @@ impl KeymapConfig {
     pub fn hint_key(&self, scopes: &[KeymapScope], action: &KeyAction) -> String {
         self.primary_key_for(scopes, action)
             .unwrap_or_else(|| "—".to_string())
-    }
-
-    /// Joins up to `max` distinct display keys bound to `action` across `scopes`
-    /// with `sep`, falling back to `"—"` when unbound.
-    pub fn hint_keys_for(
-        &self,
-        scopes: &[KeymapScope],
-        action: &KeyAction,
-        max: usize,
-        sep: &str,
-    ) -> String {
-        let keys: Vec<String> = self
-            .all_keys_for(scopes, action)
-            .into_iter()
-            .take(max)
-            .collect();
-        if keys.is_empty() {
-            "—".to_string()
-        } else {
-            keys.join(sep)
-        }
     }
 
     /// Joins distinct primary display keys for `actions` with `sep`, falling back to `"—"`.

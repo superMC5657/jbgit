@@ -186,26 +186,18 @@ impl<'a> RenderContext<'a> {
         }
     }
 
-    /// Formats the locale template `key`, replacing each `{placeholder}` with up to two
-    /// display keys bound to its action across `scopes` (joined by `/`, `—` if unbound),
-    /// so footer hints always follow the active keymap.
-    pub fn t_key_hints(
-        &self,
-        key: &str,
-        scopes: &[crate::config::KeymapScope],
-        hints: &[(&str, crate::keymap::KeyAction)],
-    ) -> String {
-        let km = self.keymap();
-        let values: Vec<String> = hints
-            .iter()
-            .map(|(_, action)| km.hint_keys_for(scopes, action, 2, "/"))
-            .collect();
-        let args: Vec<(&str, &str)> = hints
-            .iter()
-            .zip(&values)
-            .map(|((name, _), value)| (*name, value.as_str()))
-            .collect();
-        self.t_fmt(key, &args)
+    /// Starts a [`crate::keymap::HintArgs`] builder over the active keymap whose key
+    /// placeholders resolve in `scopes`.
+    pub fn hints<'s>(
+        &'s self,
+        scopes: &'s [crate::config::KeymapScope],
+    ) -> crate::keymap::HintArgs<'s> {
+        crate::keymap::HintArgs::new(self.keymap(), scopes)
+    }
+
+    /// Formats the locale template `key` with keymap-derived hint placeholders.
+    pub fn t_hints(&self, key: &str, hints: &crate::keymap::HintArgs<'_>) -> String {
+        self.t_fmt(key, &hints.as_pairs())
     }
 
     pub fn pane_title(&self, pane: PaneId) -> &str {

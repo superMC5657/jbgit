@@ -1506,6 +1506,7 @@ impl AppState {
 
     fn compare_branches(&mut self, left: &str, right: &str) {
         self.set_focus(WorkspaceTab::Log, PaneId::LogCommitTable);
+        let clear_key = self.branch_compare_clear_key();
         let _ = self.log.compare_branches(
             left,
             right,
@@ -1513,8 +1514,31 @@ impl AppState {
             &self.branch_colors,
             self.async_graph_enabled,
             &self.i18n,
+            &clear_key,
             &mut self.status_notice,
         );
+    }
+
+    /// Display key that restores the Log filter after a directory-history drill-down.
+    pub(crate) fn log_restore_filter_key(&self) -> String {
+        self.config.keymap.hint_key(
+            &[
+                crate::config::KeymapScope::Log,
+                crate::config::KeymapScope::Global,
+            ],
+            &crate::keymap::KeyAction::Cancel,
+        )
+    }
+
+    /// Display key that clears a branch comparison from the Branches pane.
+    fn branch_compare_clear_key(&self) -> String {
+        self.config.keymap.hint_key(
+            &[
+                crate::config::KeymapScope::Branch,
+                crate::config::KeymapScope::Global,
+            ],
+            &crate::keymap::KeyAction::Cancel,
+        )
     }
 
     fn prompt_compare_with_branch(&mut self, left: &str) {
@@ -1624,12 +1648,14 @@ impl AppState {
 
     fn compare_with_current(&mut self, branch: &str) {
         self.set_focus(WorkspaceTab::Log, PaneId::LogCommitTable);
+        let clear_key = self.branch_compare_clear_key();
         let _ = self.log.compare_with_current(
             branch,
             self.repo_snapshot.as_ref(),
             &self.branch_colors,
             self.async_graph_enabled,
             &self.i18n,
+            &clear_key,
             &mut self.status_notice,
         );
     }

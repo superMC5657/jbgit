@@ -4,6 +4,7 @@
 pub mod actions;
 pub mod catalog;
 pub mod help;
+pub mod hint_args;
 pub(crate) mod resolve;
 
 use std::fmt;
@@ -22,946 +23,381 @@ pub use help::{
     HelpRow, build_help_rows, first_help_entry, localized_action_desc, pending_completions,
     pending_prefix_display, resolve_help_selection, step_help_selection,
 };
+pub use hint_args::HintArgs;
 
 pub const KEY_CHORD_WINDOW: Duration = Duration::from_millis(1200);
 
-/// Typed keymap action identifiers replacing raw string dispatch.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum KeyAction {
-    Noop,
-    Quit,
-    Help,
-    ContextMenu,
-    Refresh,
-    TabCommit,
-    TabLog,
-    TabBranches,
-    TabStash,
-    TabConsole,
-    FocusNext,
-    FocusPrev,
-    ToggleBranchesPopup,
-    ToggleBranchesPane,
-    GitFetch,
-    GitPull,
-    GitPullDialog,
-    GitRebaseDialog,
-    GitPush,
-    UpdateProject,
-    ConfigureRemotes,
-    SwitchRepository,
-    CloneRepository,
-    Worktrees,
-    ResolveConflicts,
-    UpdateSubmodules,
-    Unshallow,
-    LogLoadMore,
-    BisectGood,
-    BisectBad,
-    BisectSkip,
-    BisectReset,
-    CycleGpgSign,
-    Palette,
-    ToggleGlyphMode,
-    CycleGraphRenderer,
-    GitStatusProbe,
-    GotoRevision,
-    CursorDown,
-    CursorUp,
-    GotoTop,
-    GotoBottom,
-    PageDownHalf,
-    PageUpHalf,
-    CompareOrDiff,
-    CompareVersions,
-    SwapCompareDirection,
-    ToggleLogRowSelection,
-    ToggleOnlyAffectedChanges,
-    ToggleNoMerges,
-    ToggleLinearBek,
-    LogSpeedSearch,
-    MaximizeCommitMessage,
-    OpenReflog,
-    CopyHash,
-    CopyCommitMessage,
-    CopyRowSummary,
-    CopyFilePath,
-    CopyFilePatch,
-    CompareFileWithLocal,
-    Checkout,
-    NewBranch,
-    ChooseParent,
-    FocusFilter,
-    FileHistory,
-    Annotate,
-    Uncommit,
-    Reword,
-    DropCommit,
-    BranchSearch,
-    ToggleFavorite,
-    RenameBranch,
-    DeleteBranch,
-    NavigateBranch,
-    FocusCommitMsg,
-    ToggleStage,
-    StageSelection,
-    UnstageSelection,
-    Commit,
-    CommitAndPush,
-    ToggleAmend,
-    ToggleSignoff,
-    CommitHistory,
-    SelectAll,
-    DiscardChanges,
-    ToggleGroup,
-    EditFile,
-    ToggleVisual,
-    RollbackSelection,
-    UndoRollback,
-    SwitchDiffSide,
-    ThreeWayInspector,
-    PrevHunk,
-    NextHunk,
-    PrevFile,
-    NextFile,
-    PrevCommit,
-    NextCommit,
-    ToggleSideBySide,
-    CycleDiffContext,
-    CycleDiffWhitespace,
-    ToggleDiffSoftWrap,
-    DiffScrollLeft,
-    DiffScrollRight,
-    DiffSearch,
-    DiffSearchNext,
-    DiffSearchPrev,
-    CycleDiffDock,
-    ZoomDiff,
-    StashNew,
-    StashApply,
-    StashPop,
-    StashDrop,
-    StashBranch,
-    StashClear,
-    ApplyPatch,
-    ApplyPatchClipboard,
-    BrowseRevision,
-    CollapseLinearBranch,
-    ExpandLinearBranch,
-    CollapseAllLinearBranches,
-    ExpandAllLinearBranches,
-    NavLogBack,
-    NavLogForward,
-    ToggleBranchCompareTreeDiff,
-    ChangesExpandAll,
-    ChangesCollapseAll,
-    EditCommitMessageExternal,
-    FilterBranch,
-    FilterUser,
-    FilterDate,
-    FilterPaths,
-    ClearLogFilters,
-    OpenPresentationMenu,
-    ToggleHooks,
-    ToggleAllowEmpty,
-    ToggleAuthor,
-    UndoLastCommit,
-    ToggleStageRowSelection,
-    ToggleBranchRowSelection,
-    ResizePaneLeft,
-    ResizePaneRight,
-    ResizePaneUp,
-    ResizePaneDown,
-    ResetPaneLayout,
-    StashAllChanges,
-    ToggleCommitDiff,
-    OngoingContinue,
-    OngoingSkip,
-    OngoingAbort,
+/// Single source of truth for every named [`KeyAction`]: its variant, the TOML
+/// `run = "..."` name and, optionally, the i18n key of its footer pill label.
+/// Adding an action is a one-line change here; `parse`, `as_str`, `all_active`
+/// and `footer_pill_key` are generated from this table.
+macro_rules! define_key_actions {
+    ($( $variant:ident => $name:literal $(, pill = $pill:literal)? ;)+) => {
+        /// Typed keymap action identifiers replacing raw string dispatch.
+        #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+        pub enum KeyAction {
+            $($variant,)+
+            Unknown(String),
+        }
+
+        impl KeyAction {
+            pub fn parse(s: &str) -> Self {
+                match s.trim() {
+                    $($name => Self::$variant,)+
+                    other => Self::Unknown(other.to_string()),
+                }
+            }
+
+            pub fn as_str(&self) -> &str {
+                match self {
+                    $(Self::$variant => $name,)+
+                    Self::Unknown(s) => s.as_str(),
+                }
+            }
+
+            /// Every named action except `Noop`, in declaration order.
+            pub(crate) fn all_active() -> Vec<Self> {
+                [$(Self::$variant),+]
+                    .into_iter()
+                    .filter(|a| *a != Self::Noop)
+                    .collect()
+            }
+
+            /// Returns the default i18n key for this action's footer pill label, if any.
+            pub fn footer_pill_key(&self) -> Option<&'static str> {
+                match self {
+                    $(Self::$variant => define_key_actions!(@pill $($pill)?),)+
+                    Self::Unknown(_) => None,
+                }
+            }
+        }
+    };
+    (@pill $pill:literal) => {
+        Some($pill)
+    };
+    (@pill) => {
+        None
+    };
+}
+
+define_key_actions! {
+    Noop => "noop";
+    Quit => "quit", pill = "view.footer.pill.quit";
+    Help => "help", pill = "view.footer.pill.help";
+    ContextMenu => "context_menu", pill = "view.footer.pill.menu";
+    Refresh => "refresh", pill = "view.footer.pill.refresh";
+    TabCommit => "tab_commit", pill = "view.footer.pill.tab_commit";
+    TabLog => "tab_log", pill = "view.footer.pill.tab_log";
+    TabBranches => "tab_branches", pill = "view.footer.pill.tab_branches";
+    TabStash => "tab_stash", pill = "view.footer.pill.tab_stash";
+    TabConsole => "tab_console", pill = "view.footer.pill.tab_console";
+    FocusNext => "focus_next", pill = "view.footer.pill.focus_next";
+    FocusPrev => "focus_prev", pill = "view.footer.pill.focus_prev";
+    ToggleBranchesPopup => "toggle_branches_popup", pill = "view.footer.pill.branches";
+    ToggleBranchesPane => "toggle_branches_pane", pill = "view.footer.pill.branches_pane";
+    GitFetch => "git_fetch", pill = "view.footer.pill.fetch";
+    GitPull => "git_pull", pill = "view.footer.pill.pull";
+    GitPullDialog => "git_pull_dialog", pill = "view.footer.pill.pull_dialog";
+    GitRebaseDialog => "git_rebase_dialog", pill = "view.footer.pill.rebase_dialog";
+    GitPush => "git_push", pill = "view.footer.pill.push";
+    UpdateProject => "update_project", pill = "view.footer.pill.update_project";
+    ConfigureRemotes => "configure_remotes", pill = "view.footer.pill.configure_remotes";
+    SwitchRepository => "switch_repository", pill = "view.footer.pill.switch_repository";
+    CloneRepository => "clone_repository", pill = "view.footer.pill.clone_repository";
+    Worktrees => "worktrees", pill = "view.footer.pill.worktrees";
+    ResolveConflicts => "resolve_conflicts", pill = "view.footer.pill.resolve_conflicts";
+    UpdateSubmodules => "update_submodules", pill = "view.footer.pill.update_submodules";
+    Unshallow => "unshallow", pill = "view.footer.pill.unshallow";
+    LogLoadMore => "log_load_more", pill = "view.footer.pill.log_load_more";
+    BisectGood => "bisect_good", pill = "view.footer.pill.bisect_good";
+    BisectBad => "bisect_bad", pill = "view.footer.pill.bisect_bad";
+    BisectSkip => "bisect_skip", pill = "view.footer.pill.bisect_skip";
+    BisectReset => "bisect_reset", pill = "view.footer.pill.bisect_reset";
+    CycleGpgSign => "cycle_gpg_sign", pill = "view.footer.pill.cycle_gpg_sign";
+    Palette => "palette", pill = "view.footer.pill.palette";
+    ToggleGlyphMode => "toggle_glyph_mode", pill = "view.footer.pill.glyph_mode";
+    CycleGraphRenderer => "cycle_graph_renderer", pill = "view.footer.pill.graph_renderer";
+    GitStatusProbe => "git_status_probe", pill = "view.footer.pill.status_probe";
+    GotoRevision => "goto_revision", pill = "view.footer.pill.goto";
+    CursorDown => "cursor_down", pill = "view.footer.pill.cursor_down";
+    CursorUp => "cursor_up", pill = "view.footer.pill.cursor_up";
+    GotoTop => "goto_top", pill = "view.footer.pill.goto_top";
+    GotoBottom => "goto_bottom", pill = "view.footer.pill.goto_bottom";
+    PageDownHalf => "page_down_half", pill = "view.footer.pill.page_down_half";
+    PageUpHalf => "page_up_half", pill = "view.footer.pill.page_up_half";
+    CompareOrDiff => "compare_or_diff", pill = "view.footer.pill.diff";
+    CompareVersions => "compare_versions", pill = "view.footer.pill.diff";
+    SwapCompareDirection => "swap_compare_direction", pill = "view.footer.pill.swap_compare";
+    ToggleLogRowSelection => "toggle_log_row_selection", pill = "view.footer.pill.select_row";
+    ToggleOnlyAffectedChanges => "toggle_only_affected_changes", pill = "view.footer.pill.only_affected";
+    ToggleNoMerges => "toggle_no_merges", pill = "view.footer.pill.no_merges";
+    ToggleLinearBek => "toggle_linear_bek", pill = "view.footer.pill.linear_bek";
+    LogSpeedSearch => "log_speed_search", pill = "view.footer.pill.speed_search";
+    MaximizeCommitMessage => "maximize_commit_message", pill = "view.footer.pill.maximize_msg";
+    OpenReflog => "open_reflog", pill = "view.footer.pill.reflog";
+    CopyHash => "copy_hash", pill = "view.footer.pill.copy_hash";
+    CopyCommitMessage => "copy_commit_message", pill = "view.footer.pill.copy_message";
+    CopyRowSummary => "copy_row_summary", pill = "view.footer.pill.copy_summary";
+    CopyFilePath => "copy_file_path", pill = "view.footer.pill.copy_file_path";
+    CopyFilePatch => "copy_file_patch", pill = "view.footer.pill.copy_file_patch";
+    CompareFileWithLocal => "compare_file_with_local", pill = "view.footer.pill.compare_file_with_local";
+    Checkout => "checkout", pill = "view.footer.pill.checkout";
+    NewBranch => "new_branch", pill = "view.footer.pill.new_branch";
+    ChooseParent => "choose_parent", pill = "view.footer.pill.parent";
+    FocusFilter => "focus_filter", pill = "view.footer.pill.filter";
+    FileHistory => "file_history", pill = "view.footer.pill.file_history";
+    Annotate => "annotate", pill = "view.footer.pill.annotate";
+    Uncommit => "uncommit", pill = "view.footer.pill.uncommit";
+    Reword => "reword", pill = "view.footer.pill.reword";
+    DropCommit => "drop_commit", pill = "view.footer.pill.drop_commit";
+    BranchSearch => "branch_search", pill = "view.footer.pill.search";
+    ToggleFavorite => "toggle_favorite", pill = "view.footer.pill.favorite";
+    RenameBranch => "rename_branch", pill = "view.footer.pill.rename";
+    DeleteBranch => "delete_branch", pill = "view.footer.pill.delete";
+    NavigateBranch => "navigate_branch", pill = "view.footer.pill.navigate_branch";
+    FocusCommitMsg => "focus_commit_msg", pill = "view.footer.pill.msg";
+    ToggleStage => "toggle_stage", pill = "view.footer.pill.stage";
+    StageSelection => "stage_selection", pill = "view.footer.pill.stage";
+    UnstageSelection => "unstage_selection", pill = "view.footer.pill.unstage";
+    Commit => "commit", pill = "view.footer.pill.commit";
+    CommitAndPush => "commit_and_push", pill = "view.footer.pill.commit_push";
+    ToggleAmend => "toggle_amend", pill = "view.footer.pill.amend";
+    ToggleSignoff => "toggle_signoff", pill = "view.footer.pill.signoff";
+    CommitHistory => "commit_history", pill = "view.footer.pill.history";
+    SelectAll => "select_all", pill = "view.footer.pill.select_all";
+    DiscardChanges => "discard_changes", pill = "view.footer.pill.discard";
+    ToggleGroup => "toggle_group", pill = "view.footer.pill.group";
+    EditFile => "edit_file", pill = "view.footer.pill.edit";
+    ToggleVisual => "toggle_visual", pill = "view.footer.pill.visual";
+    RollbackSelection => "rollback_selection", pill = "view.footer.pill.rollback";
+    UndoRollback => "undo_rollback", pill = "view.footer.pill.undo_rollback";
+    SwitchDiffSide => "switch_diff_side", pill = "view.footer.pill.switch_side";
+    ThreeWayInspector => "three_way_inspector", pill = "view.footer.pill.three_way";
+    PrevHunk => "prev_hunk", pill = "view.footer.pill.prev_hunk";
+    NextHunk => "next_hunk", pill = "view.footer.pill.next_hunk";
+    PrevFile => "prev_file", pill = "view.footer.pill.prev_file";
+    NextFile => "next_file", pill = "view.footer.pill.next_file";
+    PrevCommit => "prev_commit", pill = "view.footer.pill.prev_commit";
+    NextCommit => "next_commit", pill = "view.footer.pill.next_commit";
+    ToggleSideBySide => "toggle_side_by_side", pill = "view.footer.pill.side_by_side";
+    CycleDiffContext => "cycle_diff_context", pill = "view.footer.pill.context";
+    CycleDiffWhitespace => "cycle_diff_whitespace", pill = "view.footer.pill.whitespace";
+    ToggleDiffSoftWrap => "toggle_diff_soft_wrap", pill = "view.footer.pill.soft_wrap";
+    DiffScrollLeft => "diff_scroll_left", pill = "view.footer.pill.scroll_left";
+    DiffScrollRight => "diff_scroll_right", pill = "view.footer.pill.scroll_right";
+    DiffSearch => "diff_search", pill = "view.footer.pill.search";
+    DiffSearchNext => "diff_search_next", pill = "view.footer.pill.search_next";
+    DiffSearchPrev => "diff_search_prev", pill = "view.footer.pill.search_prev";
+    CycleDiffDock => "cycle_diff_dock", pill = "view.footer.pill.dock";
+    ZoomDiff => "zoom_diff", pill = "view.footer.pill.zoom";
+    StashNew => "stash_new", pill = "view.footer.pill.stash_new";
+    StashApply => "stash_apply", pill = "view.footer.pill.stash_apply";
+    StashPop => "stash_pop", pill = "view.footer.pill.pop";
+    StashDrop => "stash_drop", pill = "view.footer.pill.drop";
+    StashBranch => "stash_branch", pill = "view.footer.pill.new_branch";
+    StashClear => "stash_clear", pill = "view.footer.pill.stash_clear";
+    ApplyPatch => "apply_patch", pill = "view.footer.pill.apply_patch";
+    ApplyPatchClipboard => "apply_patch_clipboard", pill = "view.footer.pill.apply_patch";
+    BrowseRevision => "browse_revision", pill = "view.footer.pill.browse_revision";
+    CollapseLinearBranch => "collapse_linear_branch", pill = "view.footer.pill.collapse";
+    ExpandLinearBranch => "expand_linear_branch", pill = "view.footer.pill.expand";
+    CollapseAllLinearBranches => "collapse_all_linear_branches", pill = "view.footer.pill.collapse_all";
+    ExpandAllLinearBranches => "expand_all_linear_branches", pill = "view.footer.pill.expand_all";
+    NavLogBack => "nav_log_back", pill = "view.footer.pill.nav_log_back";
+    NavLogForward => "nav_log_forward", pill = "view.footer.pill.nav_log_forward";
+    ToggleBranchCompareTreeDiff => "toggle_branch_compare_tree_diff", pill = "view.footer.pill.branch_compare_tree_diff";
+    ChangesExpandAll => "changes_expand_all", pill = "view.footer.pill.expand_all";
+    ChangesCollapseAll => "changes_collapse_all", pill = "view.footer.pill.collapse_all";
+    EditCommitMessageExternal => "edit_commit_message_external", pill = "view.footer.pill.edit";
+    FilterBranch => "filter_branch", pill = "view.footer.pill.filter_branch";
+    FilterUser => "filter_user", pill = "view.footer.pill.filter_user";
+    FilterDate => "filter_date", pill = "view.footer.pill.filter_date";
+    FilterPaths => "filter_paths", pill = "view.footer.pill.filter_paths";
+    ClearLogFilters => "clear_log_filters", pill = "view.footer.pill.clear_filters";
+    OpenPresentationMenu => "open_presentation_menu", pill = "view.footer.pill.presentation";
+    ToggleHooks => "toggle_hooks", pill = "view.footer.pill.hooks";
+    ToggleAllowEmpty => "toggle_allow_empty", pill = "view.footer.pill.allow_empty";
+    ToggleAuthor => "toggle_author", pill = "view.footer.pill.author";
+    UndoLastCommit => "undo_last_commit", pill = "view.footer.pill.undo_commit";
+    ToggleStageRowSelection => "toggle_stage_row_selection";
+    ToggleBranchRowSelection => "toggle_branch_row_selection";
+    ResizePaneLeft => "resize_pane_left", pill = "view.footer.pill.resize_left";
+    ResizePaneRight => "resize_pane_right", pill = "view.footer.pill.resize_right";
+    ResizePaneUp => "resize_pane_up", pill = "view.footer.pill.resize_up";
+    ResizePaneDown => "resize_pane_down", pill = "view.footer.pill.resize_down";
+    ResetPaneLayout => "reset_pane_layout", pill = "view.footer.pill.reset_layout";
+    StashAllChanges => "stash_all_changes", pill = "view.footer.pill.stash_new";
+    ToggleCommitDiff => "toggle_commit_diff", pill = "view.footer.pill.diff_toggle";
+    OngoingContinue => "ongoing_continue", pill = "view.footer.pill.ongoing_continue";
+    OngoingSkip => "ongoing_skip", pill = "view.footer.pill.ongoing_skip";
+    OngoingAbort => "ongoing_abort", pill = "view.footer.pill.ongoing_abort";
     // ── Workspace structural & global ──
-    ForceQuit,
-    NotificationActivate,
-    NotificationDismiss,
-    Confirm,
-    Cancel,
-    PageDown,
-    PageUp,
-    NavLeft,
-    NavRight,
-    ExtendSelectionDown,
-    ExtendSelectionUp,
-    CursorDownOnly,
-    CursorUpOnly,
-    DiffScrollLeftFast,
-    DiffScrollRightFast,
-    GotoSecondParent,
-    DiffPageDown,
+    ForceQuit => "force_quit";
+    NotificationActivate => "notification_activate";
+    NotificationDismiss => "notification_dismiss";
+    Confirm => "confirm";
+    Cancel => "cancel";
+    PageDown => "page_down";
+    PageUp => "page_up";
+    NavLeft => "nav_left";
+    NavRight => "nav_right";
+    ExtendSelectionDown => "extend_selection_down";
+    ExtendSelectionUp => "extend_selection_up";
+    CursorDownOnly => "cursor_down_only";
+    CursorUpOnly => "cursor_up_only";
+    DiffScrollLeftFast => "diff_scroll_left_fast";
+    DiffScrollRightFast => "diff_scroll_right_fast";
+    GotoSecondParent => "goto_second_parent";
+    DiffPageDown => "diff_page_down";
     // ── Shared text input primitives (`[text_input]`) ──
-    TextConfirm,
-    TextCancel,
-    TextSubmit,
-    TextNewline,
-    TextBackspace,
-    TextDelete,
-    TextDeleteWord,
-    TextClearLine,
-    TextSelectAll,
-    TextUndo,
-    TextRedo,
-    TextReformat,
-    TextComplete,
-    TextMoveLeft,
-    TextMoveRight,
-    TextMoveUp,
-    TextMoveDown,
-    TextMoveHome,
-    TextMoveEnd,
-    TextToggleMask,
+    TextConfirm => "text_confirm";
+    TextCancel => "text_cancel";
+    TextSubmit => "text_submit";
+    TextNewline => "text_newline";
+    TextBackspace => "text_backspace";
+    TextDelete => "text_delete";
+    TextDeleteWord => "text_delete_word";
+    TextClearLine => "text_clear_line";
+    TextSelectAll => "text_select_all";
+    TextUndo => "text_undo";
+    TextRedo => "text_redo";
+    TextReformat => "text_reformat";
+    TextComplete => "text_complete";
+    TextMoveLeft => "text_move_left";
+    TextMoveRight => "text_move_right";
+    TextMoveUp => "text_move_up";
+    TextMoveDown => "text_move_down";
+    TextMoveHome => "text_move_home";
+    TextMoveEnd => "text_move_end";
+    TextToggleMask => "text_toggle_mask";
     // ── Filter bar & speed search (`[filter_bar]`) ──
-    FilterToggleRegex,
-    FilterToggleCase,
-    FilterBarBlur,
-    FilterBarClear,
-    SpeedSearchNext,
-    SpeedSearchPrev,
+    FilterToggleRegex => "filter_toggle_regex";
+    FilterToggleCase => "filter_toggle_case";
+    FilterBarBlur => "filter_bar_blur";
+    FilterBarClear => "filter_bar_clear";
+    SpeedSearchNext => "speed_search_next";
+    SpeedSearchPrev => "speed_search_prev";
     // ── Shared modal base (`[modal]`) ──
-    ModalClose,
-    ModalToggle,
-    ModalActionAlt,
-    ScrollPreviewDown,
-    ScrollPreviewUp,
+    ModalClose => "modal_close";
+    ModalToggle => "modal_toggle";
+    ModalActionAlt => "modal_action_alt";
+    ScrollPreviewDown => "scroll_preview_down";
+    ScrollPreviewUp => "scroll_preview_up";
     // ── File History (`[file_history]`) ──
-    FhToggleMarkAnchor,
-    FhCycleBranchScope,
-    FhLoadMore,
-    FhToggleDetails,
-    FhToggleAffected,
-    FhViewRepoVersion,
-    FhGetVersion,
-    FhToggleFollow,
+    FhToggleMarkAnchor => "fh_toggle_mark_anchor";
+    FhCycleBranchScope => "fh_cycle_branch_scope";
+    FhLoadMore => "fh_load_more";
+    FhToggleDetails => "fh_toggle_details";
+    FhToggleAffected => "fh_toggle_affected";
+    FhViewRepoVersion => "fh_view_repo_version";
+    FhGetVersion => "fh_get_version";
+    FhToggleFollow => "fh_toggle_follow";
     // ── Annotate (`[annotate]`) ──
-    AnnotateGotoLine,
-    AnnotateNavBack,
-    AnnotateSelectionHistory,
-    AnnotatePreviousRev,
-    AnnotateThisRev,
-    AnnotateToggleDiff,
-    AnnotateToggleDetails,
-    AnnotateIgnoreWhitespace,
-    AnnotateDetectMoves,
-    AnnotateToggleDateMode,
-    AnnotateCycleColorMode,
+    AnnotateGotoLine => "annotate_goto_line";
+    AnnotateNavBack => "annotate_nav_back";
+    AnnotateSelectionHistory => "annotate_selection_history";
+    AnnotatePreviousRev => "annotate_previous_rev";
+    AnnotateThisRev => "annotate_this_rev";
+    AnnotateToggleDiff => "annotate_toggle_diff";
+    AnnotateToggleDetails => "annotate_toggle_details";
+    AnnotateIgnoreWhitespace => "annotate_ignore_whitespace";
+    AnnotateDetectMoves => "annotate_detect_moves";
+    AnnotateToggleDateMode => "annotate_toggle_date_mode";
+    AnnotateCycleColorMode => "annotate_cycle_color_mode";
     // ── Reflog (`[reflog]`) ──
-    ReflogCherryPick,
-    ReflogReset,
-    ReflogLoadMore,
-    ReflogJumpInLog,
+    ReflogCherryPick => "reflog_cherry_pick";
+    ReflogReset => "reflog_reset";
+    ReflogLoadMore => "reflog_load_more";
+    ReflogJumpInLog => "reflog_jump_in_log";
     // ── Tree Browser (`[tree_browser]`) ──
-    TreeSearch,
-    TreeGetVersion,
-    TreeCopyContent,
-    TreeExport,
+    TreeSearch => "tree_search";
+    TreeGetVersion => "tree_get_version";
+    TreeCopyContent => "tree_copy_content";
+    TreeExport => "tree_export";
     // ── Apply Patch (`[apply_patch]`) ──
-    PatchApply,
-    PatchTogglePreview,
-    PatchToggleReverse,
-    PatchStripInc,
-    PatchStripDec,
-    PatchEditDir,
-    PatchCycleMode,
-    PatchModeWorkingTree,
-    PatchModeIndex,
-    PatchModeThreeWay,
+    PatchApply => "patch_apply";
+    PatchTogglePreview => "patch_toggle_preview";
+    PatchToggleReverse => "patch_toggle_reverse";
+    PatchStripInc => "patch_strip_inc";
+    PatchStripDec => "patch_strip_dec";
+    PatchEditDir => "patch_edit_dir";
+    PatchCycleMode => "patch_cycle_mode";
+    PatchModeWorkingTree => "patch_mode_working_tree";
+    PatchModeIndex => "patch_mode_index";
+    PatchModeThreeWay => "patch_mode_three_way";
     // ── Conflict Merge & Queue (`[conflict]`) ──
-    ConflictSaveStage,
-    ConflictNextBlock,
-    ConflictPrevBlock,
-    ConflictAutoResolve,
-    ConflictToggleBase,
-    ConflictChooseOurs,
-    ConflictChooseTheirs,
-    ConflictChooseBoth,
-    ConflictChooseNeither,
-    ConflictChooseUnresolved,
-    ConflictInlineEdit,
-    ConflictAcceptAllOurs,
-    ConflictAcceptAllTheirs,
-    ConflictMergetool,
-    ConflictExternalMergetool,
-    ConflictRevertResolved,
+    ConflictSaveStage => "conflict_save_stage";
+    ConflictNextBlock => "conflict_next_block";
+    ConflictPrevBlock => "conflict_prev_block";
+    ConflictAutoResolve => "conflict_auto_resolve";
+    ConflictToggleBase => "conflict_toggle_base";
+    ConflictChooseOurs => "conflict_choose_ours";
+    ConflictChooseTheirs => "conflict_choose_theirs";
+    ConflictChooseBoth => "conflict_choose_both";
+    ConflictChooseNeither => "conflict_choose_neither";
+    ConflictChooseUnresolved => "conflict_choose_unresolved";
+    ConflictInlineEdit => "conflict_inline_edit";
+    ConflictAcceptAllOurs => "conflict_accept_all_ours";
+    ConflictAcceptAllTheirs => "conflict_accept_all_theirs";
+    ConflictMergetool => "conflict_mergetool";
+    ConflictExternalMergetool => "conflict_external_mergetool";
+    ConflictRevertResolved => "conflict_revert_resolved";
     // ── Branches Popup / Cleanup / Worktrees / Remotes / RepoSwitcher / PushDialog ──
-    BranchesPopupFetch,
-    BranchesPopupSettings,
-    BranchCleanupCycleBase,
-    BranchCleanupDelete,
-    WorktreeNew,
-    WorktreeToggleLock,
-    WorktreeRemove,
-    WorktreePrune,
-    RemoteAdd,
-    RemoteRename,
-    RemoteEditUrl,
-    RemoteEditPushUrl,
-    RemoteRemove,
-    RepoOpenPath,
-    RepoForgetRecent,
-    PushEditTarget,
-    PushCycleRemote,
-    PushDefineRemote,
-    PushCycleTags,
-    PushCycleForce,
-    PushToggleUpstream,
-    PushToggleNoVerify,
-    PushToggleDiff,
-    PushConfirm,
+    BranchesPopupFetch => "branches_popup_fetch";
+    BranchesPopupSettings => "branches_popup_settings";
+    BranchCleanupCycleBase => "branch_cleanup_cycle_base";
+    BranchCleanupDelete => "branch_cleanup_delete";
+    WorktreeNew => "worktree_new";
+    WorktreeToggleLock => "worktree_toggle_lock";
+    WorktreeRemove => "worktree_remove";
+    WorktreePrune => "worktree_prune";
+    RemoteAdd => "remote_add";
+    RemoteRename => "remote_rename";
+    RemoteEditUrl => "remote_edit_url";
+    RemoteEditPushUrl => "remote_edit_push_url";
+    RemoteRemove => "remote_remove";
+    RepoOpenPath => "repo_open_path";
+    RepoForgetRecent => "repo_forget_recent";
+    PushEditTarget => "push_edit_target";
+    PushCycleRemote => "push_cycle_remote";
+    PushDefineRemote => "push_define_remote";
+    PushCycleTags => "push_cycle_tags";
+    PushCycleForce => "push_cycle_force";
+    PushToggleUpstream => "push_toggle_upstream";
+    PushToggleNoVerify => "push_toggle_no_verify";
+    PushToggleDiff => "push_toggle_diff";
+    PushConfirm => "push_confirm";
     // ── Welcome / Menu / Dialogs ──
-    WelcomeInit,
-    WelcomeClone,
-    WelcomeOpen,
-    MenuDeleteShortcut,
-    DialogToggleSecondary,
-    DialogFetch,
-    DialogConfirmYes,
-    DialogConfirmNo,
-    DialogOptCheckout,
-    DialogOptOverwrite,
-    DialogOptTrack,
-    DialogOptUntracked,
-    DialogOptKeepIndex,
-    DialogPatchToFile,
-    DialogPatchToClipboard,
-    DialogPatchReverse,
-    RebaseMoveUp,
-    RebaseMoveDown,
-    RebaseToggleNoVerify,
-    RebaseToggleDiff,
-    RebaseCycleAction,
-    RebasePick,
-    RebaseReword,
-    RebaseEdit,
-    RebaseSquash,
-    RebaseFixup,
-    RebaseDrop,
-    Unknown(String),
+    WelcomeInit => "welcome_init";
+    WelcomeClone => "welcome_clone";
+    WelcomeOpen => "welcome_open";
+    MenuDeleteShortcut => "menu_delete_shortcut";
+    DialogToggleSecondary => "dialog_toggle_secondary";
+    DialogFetch => "dialog_fetch";
+    DialogConfirmYes => "dialog_confirm_yes";
+    DialogConfirmNo => "dialog_confirm_no";
+    DialogOptCheckout => "dialog_opt_checkout";
+    DialogOptOverwrite => "dialog_opt_overwrite";
+    DialogOptTrack => "dialog_opt_track";
+    DialogOptUntracked => "dialog_opt_untracked";
+    DialogOptKeepIndex => "dialog_opt_keep_index";
+    DialogPatchToFile => "dialog_patch_to_file";
+    DialogPatchToClipboard => "dialog_patch_to_clipboard";
+    DialogPatchReverse => "dialog_patch_reverse";
+    RebaseMoveUp => "rebase_move_up";
+    RebaseMoveDown => "rebase_move_down";
+    RebaseToggleNoVerify => "rebase_toggle_no_verify";
+    RebaseToggleDiff => "rebase_toggle_diff";
+    RebaseCycleAction => "rebase_cycle_action";
+    RebasePick => "rebase_pick";
+    RebaseReword => "rebase_reword";
+    RebaseEdit => "rebase_edit";
+    RebaseSquash => "rebase_squash";
+    RebaseFixup => "rebase_fixup";
+    RebaseDrop => "rebase_drop";
 }
 
 impl KeyAction {
-    pub fn parse(s: &str) -> Self {
-        match s.trim() {
-            "noop" => Self::Noop,
-            "quit" => Self::Quit,
-            "help" => Self::Help,
-            "context_menu" => Self::ContextMenu,
-            "refresh" => Self::Refresh,
-            "tab_commit" => Self::TabCommit,
-            "tab_log" => Self::TabLog,
-            "tab_branches" => Self::TabBranches,
-            "tab_stash" => Self::TabStash,
-            "tab_console" => Self::TabConsole,
-            "focus_next" => Self::FocusNext,
-            "focus_prev" => Self::FocusPrev,
-            "toggle_branches_popup" => Self::ToggleBranchesPopup,
-            "toggle_branches_pane" => Self::ToggleBranchesPane,
-            "git_fetch" => Self::GitFetch,
-            "git_pull" => Self::GitPull,
-            "git_pull_dialog" => Self::GitPullDialog,
-            "git_rebase_dialog" => Self::GitRebaseDialog,
-            "git_push" => Self::GitPush,
-            "update_project" => Self::UpdateProject,
-            "configure_remotes" => Self::ConfigureRemotes,
-            "switch_repository" => Self::SwitchRepository,
-            "clone_repository" => Self::CloneRepository,
-            "worktrees" => Self::Worktrees,
-            "resolve_conflicts" => Self::ResolveConflicts,
-            "update_submodules" => Self::UpdateSubmodules,
-            "unshallow" => Self::Unshallow,
-            "log_load_more" => Self::LogLoadMore,
-            "bisect_good" => Self::BisectGood,
-            "bisect_bad" => Self::BisectBad,
-            "bisect_skip" => Self::BisectSkip,
-            "bisect_reset" => Self::BisectReset,
-            "cycle_gpg_sign" => Self::CycleGpgSign,
-            "apply_patch" => Self::ApplyPatch,
-            "apply_patch_clipboard" => Self::ApplyPatchClipboard,
-            "browse_revision" => Self::BrowseRevision,
-            "collapse_linear_branch" => Self::CollapseLinearBranch,
-            "expand_linear_branch" => Self::ExpandLinearBranch,
-            "collapse_all_linear_branches" => Self::CollapseAllLinearBranches,
-            "expand_all_linear_branches" => Self::ExpandAllLinearBranches,
-            "nav_log_back" => Self::NavLogBack,
-            "nav_log_forward" => Self::NavLogForward,
-            "toggle_branch_compare_tree_diff" => Self::ToggleBranchCompareTreeDiff,
-            "changes_expand_all" => Self::ChangesExpandAll,
-            "changes_collapse_all" => Self::ChangesCollapseAll,
-            "edit_commit_message_external" => Self::EditCommitMessageExternal,
-            "palette" => Self::Palette,
-            "toggle_glyph_mode" => Self::ToggleGlyphMode,
-            "cycle_graph_renderer" => Self::CycleGraphRenderer,
-            "git_status_probe" => Self::GitStatusProbe,
-            "goto_revision" => Self::GotoRevision,
-            "cursor_down" => Self::CursorDown,
-            "cursor_up" => Self::CursorUp,
-            "goto_top" => Self::GotoTop,
-            "goto_bottom" => Self::GotoBottom,
-            "page_down_half" => Self::PageDownHalf,
-            "page_up_half" => Self::PageUpHalf,
-            "compare_or_diff" => Self::CompareOrDiff,
-            "compare_versions" => Self::CompareVersions,
-            "swap_compare_direction" => Self::SwapCompareDirection,
-            "toggle_log_row_selection" => Self::ToggleLogRowSelection,
-            "toggle_only_affected_changes" => Self::ToggleOnlyAffectedChanges,
-            "toggle_no_merges" => Self::ToggleNoMerges,
-            "toggle_linear_bek" => Self::ToggleLinearBek,
-            "log_speed_search" => Self::LogSpeedSearch,
-            "maximize_commit_message" => Self::MaximizeCommitMessage,
-            "open_reflog" => Self::OpenReflog,
-            "copy_hash" => Self::CopyHash,
-            "copy_commit_message" => Self::CopyCommitMessage,
-            "copy_row_summary" => Self::CopyRowSummary,
-            "copy_file_path" => Self::CopyFilePath,
-            "copy_file_patch" => Self::CopyFilePatch,
-            "compare_file_with_local" => Self::CompareFileWithLocal,
-            "checkout" => Self::Checkout,
-            "new_branch" => Self::NewBranch,
-            "choose_parent" => Self::ChooseParent,
-            "focus_filter" => Self::FocusFilter,
-            "file_history" => Self::FileHistory,
-            "annotate" => Self::Annotate,
-            "uncommit" => Self::Uncommit,
-            "reword" => Self::Reword,
-            "drop_commit" => Self::DropCommit,
-            "branch_search" => Self::BranchSearch,
-            "toggle_favorite" => Self::ToggleFavorite,
-            "rename_branch" => Self::RenameBranch,
-            "delete_branch" => Self::DeleteBranch,
-            "navigate_branch" => Self::NavigateBranch,
-            "focus_commit_msg" => Self::FocusCommitMsg,
-            "toggle_stage" => Self::ToggleStage,
-            "stage_selection" => Self::StageSelection,
-            "unstage_selection" => Self::UnstageSelection,
-            "commit" => Self::Commit,
-            "commit_and_push" => Self::CommitAndPush,
-            "toggle_amend" => Self::ToggleAmend,
-            "toggle_signoff" => Self::ToggleSignoff,
-            "commit_history" => Self::CommitHistory,
-            "select_all" => Self::SelectAll,
-            "discard_changes" => Self::DiscardChanges,
-            "toggle_group" => Self::ToggleGroup,
-            "edit_file" => Self::EditFile,
-            "toggle_visual" => Self::ToggleVisual,
-            "rollback_selection" => Self::RollbackSelection,
-            "undo_rollback" => Self::UndoRollback,
-            "switch_diff_side" => Self::SwitchDiffSide,
-            "three_way_inspector" => Self::ThreeWayInspector,
-            "prev_hunk" => Self::PrevHunk,
-            "next_hunk" => Self::NextHunk,
-            "prev_file" => Self::PrevFile,
-            "next_file" => Self::NextFile,
-            "prev_commit" => Self::PrevCommit,
-            "next_commit" => Self::NextCommit,
-            "toggle_side_by_side" => Self::ToggleSideBySide,
-            "cycle_diff_context" => Self::CycleDiffContext,
-            "cycle_diff_whitespace" => Self::CycleDiffWhitespace,
-            "toggle_diff_soft_wrap" => Self::ToggleDiffSoftWrap,
-            "diff_scroll_left" => Self::DiffScrollLeft,
-            "diff_scroll_right" => Self::DiffScrollRight,
-            "diff_search" => Self::DiffSearch,
-            "diff_search_next" => Self::DiffSearchNext,
-            "diff_search_prev" => Self::DiffSearchPrev,
-            "cycle_diff_dock" => Self::CycleDiffDock,
-            "zoom_diff" => Self::ZoomDiff,
-            "stash_new" => Self::StashNew,
-            "stash_apply" => Self::StashApply,
-            "stash_pop" => Self::StashPop,
-            "stash_drop" => Self::StashDrop,
-            "stash_branch" => Self::StashBranch,
-            "stash_clear" => Self::StashClear,
-            "filter_branch" => Self::FilterBranch,
-            "filter_user" => Self::FilterUser,
-            "filter_date" => Self::FilterDate,
-            "filter_paths" => Self::FilterPaths,
-            "clear_log_filters" => Self::ClearLogFilters,
-            "open_presentation_menu" => Self::OpenPresentationMenu,
-            "toggle_hooks" => Self::ToggleHooks,
-            "toggle_allow_empty" => Self::ToggleAllowEmpty,
-            "toggle_author" => Self::ToggleAuthor,
-            "undo_last_commit" => Self::UndoLastCommit,
-            "toggle_stage_row_selection" => Self::ToggleStageRowSelection,
-            "toggle_branch_row_selection" => Self::ToggleBranchRowSelection,
-            "resize_pane_left" => Self::ResizePaneLeft,
-            "resize_pane_right" => Self::ResizePaneRight,
-            "resize_pane_up" => Self::ResizePaneUp,
-            "resize_pane_down" => Self::ResizePaneDown,
-            "reset_pane_layout" => Self::ResetPaneLayout,
-            "stash_all_changes" => Self::StashAllChanges,
-            "toggle_commit_diff" => Self::ToggleCommitDiff,
-            "ongoing_continue" => Self::OngoingContinue,
-            "ongoing_skip" => Self::OngoingSkip,
-            "ongoing_abort" => Self::OngoingAbort,
-            "force_quit" => Self::ForceQuit,
-            "notification_activate" => Self::NotificationActivate,
-            "notification_dismiss" => Self::NotificationDismiss,
-            "confirm" => Self::Confirm,
-            "cancel" => Self::Cancel,
-            "page_down" => Self::PageDown,
-            "page_up" => Self::PageUp,
-            "nav_left" => Self::NavLeft,
-            "nav_right" => Self::NavRight,
-            "extend_selection_down" => Self::ExtendSelectionDown,
-            "extend_selection_up" => Self::ExtendSelectionUp,
-            "cursor_down_only" => Self::CursorDownOnly,
-            "cursor_up_only" => Self::CursorUpOnly,
-            "diff_scroll_left_fast" => Self::DiffScrollLeftFast,
-            "diff_scroll_right_fast" => Self::DiffScrollRightFast,
-            "goto_second_parent" => Self::GotoSecondParent,
-            "diff_page_down" => Self::DiffPageDown,
-            "text_confirm" => Self::TextConfirm,
-            "text_cancel" => Self::TextCancel,
-            "text_submit" => Self::TextSubmit,
-            "text_newline" => Self::TextNewline,
-            "text_backspace" => Self::TextBackspace,
-            "text_delete" => Self::TextDelete,
-            "text_delete_word" => Self::TextDeleteWord,
-            "text_clear_line" => Self::TextClearLine,
-            "text_select_all" => Self::TextSelectAll,
-            "text_undo" => Self::TextUndo,
-            "text_redo" => Self::TextRedo,
-            "text_reformat" => Self::TextReformat,
-            "text_complete" => Self::TextComplete,
-            "text_move_left" => Self::TextMoveLeft,
-            "text_move_right" => Self::TextMoveRight,
-            "text_move_up" => Self::TextMoveUp,
-            "text_move_down" => Self::TextMoveDown,
-            "text_move_home" => Self::TextMoveHome,
-            "text_move_end" => Self::TextMoveEnd,
-            "text_toggle_mask" => Self::TextToggleMask,
-            "filter_toggle_regex" => Self::FilterToggleRegex,
-            "filter_toggle_case" => Self::FilterToggleCase,
-            "filter_bar_blur" => Self::FilterBarBlur,
-            "filter_bar_clear" => Self::FilterBarClear,
-            "speed_search_next" => Self::SpeedSearchNext,
-            "speed_search_prev" => Self::SpeedSearchPrev,
-            "modal_close" => Self::ModalClose,
-            "modal_toggle" => Self::ModalToggle,
-            "modal_action_alt" => Self::ModalActionAlt,
-            "scroll_preview_down" => Self::ScrollPreviewDown,
-            "scroll_preview_up" => Self::ScrollPreviewUp,
-            "fh_toggle_mark_anchor" => Self::FhToggleMarkAnchor,
-            "fh_cycle_branch_scope" => Self::FhCycleBranchScope,
-            "fh_load_more" => Self::FhLoadMore,
-            "fh_toggle_details" => Self::FhToggleDetails,
-            "fh_toggle_affected" => Self::FhToggleAffected,
-            "fh_view_repo_version" => Self::FhViewRepoVersion,
-            "fh_get_version" => Self::FhGetVersion,
-            "fh_toggle_follow" => Self::FhToggleFollow,
-            "annotate_goto_line" => Self::AnnotateGotoLine,
-            "annotate_nav_back" => Self::AnnotateNavBack,
-            "annotate_selection_history" => Self::AnnotateSelectionHistory,
-            "annotate_previous_rev" => Self::AnnotatePreviousRev,
-            "annotate_this_rev" => Self::AnnotateThisRev,
-            "annotate_toggle_diff" => Self::AnnotateToggleDiff,
-            "annotate_toggle_details" => Self::AnnotateToggleDetails,
-            "annotate_ignore_whitespace" => Self::AnnotateIgnoreWhitespace,
-            "annotate_detect_moves" => Self::AnnotateDetectMoves,
-            "annotate_toggle_date_mode" => Self::AnnotateToggleDateMode,
-            "annotate_cycle_color_mode" => Self::AnnotateCycleColorMode,
-            "reflog_cherry_pick" => Self::ReflogCherryPick,
-            "reflog_reset" => Self::ReflogReset,
-            "reflog_load_more" => Self::ReflogLoadMore,
-            "reflog_jump_in_log" => Self::ReflogJumpInLog,
-            "tree_search" => Self::TreeSearch,
-            "tree_get_version" => Self::TreeGetVersion,
-            "tree_copy_content" => Self::TreeCopyContent,
-            "tree_export" => Self::TreeExport,
-            "patch_apply" => Self::PatchApply,
-            "patch_toggle_preview" => Self::PatchTogglePreview,
-            "patch_toggle_reverse" => Self::PatchToggleReverse,
-            "patch_strip_inc" => Self::PatchStripInc,
-            "patch_strip_dec" => Self::PatchStripDec,
-            "patch_edit_dir" => Self::PatchEditDir,
-            "patch_cycle_mode" => Self::PatchCycleMode,
-            "patch_mode_working_tree" => Self::PatchModeWorkingTree,
-            "patch_mode_index" => Self::PatchModeIndex,
-            "patch_mode_three_way" => Self::PatchModeThreeWay,
-            "conflict_save_stage" => Self::ConflictSaveStage,
-            "conflict_next_block" => Self::ConflictNextBlock,
-            "conflict_prev_block" => Self::ConflictPrevBlock,
-            "conflict_auto_resolve" => Self::ConflictAutoResolve,
-            "conflict_toggle_base" => Self::ConflictToggleBase,
-            "conflict_choose_ours" => Self::ConflictChooseOurs,
-            "conflict_choose_theirs" => Self::ConflictChooseTheirs,
-            "conflict_choose_both" => Self::ConflictChooseBoth,
-            "conflict_choose_neither" => Self::ConflictChooseNeither,
-            "conflict_choose_unresolved" => Self::ConflictChooseUnresolved,
-            "conflict_inline_edit" => Self::ConflictInlineEdit,
-            "conflict_accept_all_ours" => Self::ConflictAcceptAllOurs,
-            "conflict_accept_all_theirs" => Self::ConflictAcceptAllTheirs,
-            "conflict_mergetool" => Self::ConflictMergetool,
-            "conflict_external_mergetool" => Self::ConflictExternalMergetool,
-            "conflict_revert_resolved" => Self::ConflictRevertResolved,
-            "branches_popup_fetch" => Self::BranchesPopupFetch,
-            "branches_popup_settings" => Self::BranchesPopupSettings,
-            "branch_cleanup_cycle_base" => Self::BranchCleanupCycleBase,
-            "branch_cleanup_delete" => Self::BranchCleanupDelete,
-            "worktree_new" => Self::WorktreeNew,
-            "worktree_toggle_lock" => Self::WorktreeToggleLock,
-            "worktree_remove" => Self::WorktreeRemove,
-            "worktree_prune" => Self::WorktreePrune,
-            "remote_add" => Self::RemoteAdd,
-            "remote_rename" => Self::RemoteRename,
-            "remote_edit_url" => Self::RemoteEditUrl,
-            "remote_edit_push_url" => Self::RemoteEditPushUrl,
-            "remote_remove" => Self::RemoteRemove,
-            "repo_open_path" => Self::RepoOpenPath,
-            "repo_forget_recent" => Self::RepoForgetRecent,
-            "push_edit_target" => Self::PushEditTarget,
-            "push_cycle_remote" => Self::PushCycleRemote,
-            "push_define_remote" => Self::PushDefineRemote,
-            "push_cycle_tags" => Self::PushCycleTags,
-            "push_cycle_force" => Self::PushCycleForce,
-            "push_toggle_upstream" => Self::PushToggleUpstream,
-            "push_toggle_no_verify" => Self::PushToggleNoVerify,
-            "push_toggle_diff" => Self::PushToggleDiff,
-            "push_confirm" => Self::PushConfirm,
-            "welcome_init" => Self::WelcomeInit,
-            "welcome_clone" => Self::WelcomeClone,
-            "welcome_open" => Self::WelcomeOpen,
-            "menu_delete_shortcut" => Self::MenuDeleteShortcut,
-            "dialog_toggle_secondary" => Self::DialogToggleSecondary,
-            "dialog_fetch" => Self::DialogFetch,
-            "dialog_confirm_yes" => Self::DialogConfirmYes,
-            "dialog_confirm_no" => Self::DialogConfirmNo,
-            "dialog_opt_checkout" => Self::DialogOptCheckout,
-            "dialog_opt_overwrite" => Self::DialogOptOverwrite,
-            "dialog_opt_track" => Self::DialogOptTrack,
-            "dialog_opt_untracked" => Self::DialogOptUntracked,
-            "dialog_opt_keep_index" => Self::DialogOptKeepIndex,
-            "dialog_patch_to_file" => Self::DialogPatchToFile,
-            "dialog_patch_to_clipboard" => Self::DialogPatchToClipboard,
-            "dialog_patch_reverse" => Self::DialogPatchReverse,
-            "rebase_move_up" => Self::RebaseMoveUp,
-            "rebase_move_down" => Self::RebaseMoveDown,
-            "rebase_toggle_no_verify" => Self::RebaseToggleNoVerify,
-            "rebase_toggle_diff" => Self::RebaseToggleDiff,
-            "rebase_cycle_action" => Self::RebaseCycleAction,
-            "rebase_pick" => Self::RebasePick,
-            "rebase_reword" => Self::RebaseReword,
-            "rebase_edit" => Self::RebaseEdit,
-            "rebase_squash" => Self::RebaseSquash,
-            "rebase_fixup" => Self::RebaseFixup,
-            "rebase_drop" => Self::RebaseDrop,
-            other => Self::Unknown(other.to_string()),
-        }
-    }
-
-    pub fn as_str(&self) -> &str {
-        match self {
-            Self::Noop => "noop",
-            Self::Quit => "quit",
-            Self::Help => "help",
-            Self::ContextMenu => "context_menu",
-            Self::Refresh => "refresh",
-            Self::TabCommit => "tab_commit",
-            Self::TabLog => "tab_log",
-            Self::TabBranches => "tab_branches",
-            Self::TabStash => "tab_stash",
-            Self::TabConsole => "tab_console",
-            Self::FocusNext => "focus_next",
-            Self::FocusPrev => "focus_prev",
-            Self::ToggleBranchesPopup => "toggle_branches_popup",
-            Self::ToggleBranchesPane => "toggle_branches_pane",
-            Self::GitFetch => "git_fetch",
-            Self::GitPull => "git_pull",
-            Self::GitPullDialog => "git_pull_dialog",
-            Self::GitRebaseDialog => "git_rebase_dialog",
-            Self::GitPush => "git_push",
-            Self::UpdateProject => "update_project",
-            Self::ConfigureRemotes => "configure_remotes",
-            Self::SwitchRepository => "switch_repository",
-            Self::CloneRepository => "clone_repository",
-            Self::Worktrees => "worktrees",
-            Self::ResolveConflicts => "resolve_conflicts",
-            Self::UpdateSubmodules => "update_submodules",
-            Self::Unshallow => "unshallow",
-            Self::LogLoadMore => "log_load_more",
-            Self::BisectGood => "bisect_good",
-            Self::BisectBad => "bisect_bad",
-            Self::BisectSkip => "bisect_skip",
-            Self::BisectReset => "bisect_reset",
-            Self::CycleGpgSign => "cycle_gpg_sign",
-            Self::ApplyPatch => "apply_patch",
-            Self::ApplyPatchClipboard => "apply_patch_clipboard",
-            Self::BrowseRevision => "browse_revision",
-            Self::CollapseLinearBranch => "collapse_linear_branch",
-            Self::ExpandLinearBranch => "expand_linear_branch",
-            Self::CollapseAllLinearBranches => "collapse_all_linear_branches",
-            Self::ExpandAllLinearBranches => "expand_all_linear_branches",
-            Self::NavLogBack => "nav_log_back",
-            Self::NavLogForward => "nav_log_forward",
-            Self::ToggleBranchCompareTreeDiff => "toggle_branch_compare_tree_diff",
-            Self::ChangesExpandAll => "changes_expand_all",
-            Self::ChangesCollapseAll => "changes_collapse_all",
-            Self::EditCommitMessageExternal => "edit_commit_message_external",
-            Self::Palette => "palette",
-            Self::ToggleGlyphMode => "toggle_glyph_mode",
-            Self::CycleGraphRenderer => "cycle_graph_renderer",
-            Self::GitStatusProbe => "git_status_probe",
-            Self::GotoRevision => "goto_revision",
-            Self::CursorDown => "cursor_down",
-            Self::CursorUp => "cursor_up",
-            Self::GotoTop => "goto_top",
-            Self::GotoBottom => "goto_bottom",
-            Self::PageDownHalf => "page_down_half",
-            Self::PageUpHalf => "page_up_half",
-            Self::CompareOrDiff => "compare_or_diff",
-            Self::CompareVersions => "compare_versions",
-            Self::SwapCompareDirection => "swap_compare_direction",
-            Self::ToggleLogRowSelection => "toggle_log_row_selection",
-            Self::ToggleOnlyAffectedChanges => "toggle_only_affected_changes",
-            Self::ToggleNoMerges => "toggle_no_merges",
-            Self::ToggleLinearBek => "toggle_linear_bek",
-            Self::LogSpeedSearch => "log_speed_search",
-            Self::MaximizeCommitMessage => "maximize_commit_message",
-            Self::OpenReflog => "open_reflog",
-            Self::CopyHash => "copy_hash",
-            Self::CopyCommitMessage => "copy_commit_message",
-            Self::CopyRowSummary => "copy_row_summary",
-            Self::CopyFilePath => "copy_file_path",
-            Self::CopyFilePatch => "copy_file_patch",
-            Self::CompareFileWithLocal => "compare_file_with_local",
-            Self::Checkout => "checkout",
-            Self::NewBranch => "new_branch",
-            Self::ChooseParent => "choose_parent",
-            Self::FocusFilter => "focus_filter",
-            Self::FileHistory => "file_history",
-            Self::Annotate => "annotate",
-            Self::Uncommit => "uncommit",
-            Self::Reword => "reword",
-            Self::DropCommit => "drop_commit",
-            Self::BranchSearch => "branch_search",
-            Self::ToggleFavorite => "toggle_favorite",
-            Self::RenameBranch => "rename_branch",
-            Self::DeleteBranch => "delete_branch",
-            Self::NavigateBranch => "navigate_branch",
-            Self::FocusCommitMsg => "focus_commit_msg",
-            Self::ToggleStage => "toggle_stage",
-            Self::StageSelection => "stage_selection",
-            Self::UnstageSelection => "unstage_selection",
-            Self::Commit => "commit",
-            Self::CommitAndPush => "commit_and_push",
-            Self::ToggleAmend => "toggle_amend",
-            Self::ToggleSignoff => "toggle_signoff",
-            Self::CommitHistory => "commit_history",
-            Self::SelectAll => "select_all",
-            Self::DiscardChanges => "discard_changes",
-            Self::ToggleGroup => "toggle_group",
-            Self::EditFile => "edit_file",
-            Self::ToggleVisual => "toggle_visual",
-            Self::RollbackSelection => "rollback_selection",
-            Self::UndoRollback => "undo_rollback",
-            Self::SwitchDiffSide => "switch_diff_side",
-            Self::ThreeWayInspector => "three_way_inspector",
-            Self::PrevHunk => "prev_hunk",
-            Self::NextHunk => "next_hunk",
-            Self::PrevFile => "prev_file",
-            Self::NextFile => "next_file",
-            Self::PrevCommit => "prev_commit",
-            Self::NextCommit => "next_commit",
-            Self::ToggleSideBySide => "toggle_side_by_side",
-            Self::CycleDiffContext => "cycle_diff_context",
-            Self::CycleDiffWhitespace => "cycle_diff_whitespace",
-            Self::ToggleDiffSoftWrap => "toggle_diff_soft_wrap",
-            Self::DiffScrollLeft => "diff_scroll_left",
-            Self::DiffScrollRight => "diff_scroll_right",
-            Self::DiffSearch => "diff_search",
-            Self::DiffSearchNext => "diff_search_next",
-            Self::DiffSearchPrev => "diff_search_prev",
-            Self::CycleDiffDock => "cycle_diff_dock",
-            Self::ZoomDiff => "zoom_diff",
-            Self::StashNew => "stash_new",
-            Self::StashApply => "stash_apply",
-            Self::StashPop => "stash_pop",
-            Self::StashDrop => "stash_drop",
-            Self::StashBranch => "stash_branch",
-            Self::StashClear => "stash_clear",
-            Self::FilterBranch => "filter_branch",
-            Self::FilterUser => "filter_user",
-            Self::FilterDate => "filter_date",
-            Self::FilterPaths => "filter_paths",
-            Self::ClearLogFilters => "clear_log_filters",
-            Self::OpenPresentationMenu => "open_presentation_menu",
-            Self::ToggleHooks => "toggle_hooks",
-            Self::ToggleAllowEmpty => "toggle_allow_empty",
-            Self::ToggleAuthor => "toggle_author",
-            Self::UndoLastCommit => "undo_last_commit",
-            Self::ToggleStageRowSelection => "toggle_stage_row_selection",
-            Self::ToggleBranchRowSelection => "toggle_branch_row_selection",
-            Self::ResizePaneLeft => "resize_pane_left",
-            Self::ResizePaneRight => "resize_pane_right",
-            Self::ResizePaneUp => "resize_pane_up",
-            Self::ResizePaneDown => "resize_pane_down",
-            Self::ResetPaneLayout => "reset_pane_layout",
-            Self::StashAllChanges => "stash_all_changes",
-            Self::ToggleCommitDiff => "toggle_commit_diff",
-            Self::OngoingContinue => "ongoing_continue",
-            Self::OngoingSkip => "ongoing_skip",
-            Self::OngoingAbort => "ongoing_abort",
-            Self::ForceQuit => "force_quit",
-            Self::NotificationActivate => "notification_activate",
-            Self::NotificationDismiss => "notification_dismiss",
-            Self::Confirm => "confirm",
-            Self::Cancel => "cancel",
-            Self::PageDown => "page_down",
-            Self::PageUp => "page_up",
-            Self::NavLeft => "nav_left",
-            Self::NavRight => "nav_right",
-            Self::ExtendSelectionDown => "extend_selection_down",
-            Self::ExtendSelectionUp => "extend_selection_up",
-            Self::CursorDownOnly => "cursor_down_only",
-            Self::CursorUpOnly => "cursor_up_only",
-            Self::DiffScrollLeftFast => "diff_scroll_left_fast",
-            Self::DiffScrollRightFast => "diff_scroll_right_fast",
-            Self::GotoSecondParent => "goto_second_parent",
-            Self::DiffPageDown => "diff_page_down",
-            Self::TextConfirm => "text_confirm",
-            Self::TextCancel => "text_cancel",
-            Self::TextSubmit => "text_submit",
-            Self::TextNewline => "text_newline",
-            Self::TextBackspace => "text_backspace",
-            Self::TextDelete => "text_delete",
-            Self::TextDeleteWord => "text_delete_word",
-            Self::TextClearLine => "text_clear_line",
-            Self::TextSelectAll => "text_select_all",
-            Self::TextUndo => "text_undo",
-            Self::TextRedo => "text_redo",
-            Self::TextReformat => "text_reformat",
-            Self::TextComplete => "text_complete",
-            Self::TextMoveLeft => "text_move_left",
-            Self::TextMoveRight => "text_move_right",
-            Self::TextMoveUp => "text_move_up",
-            Self::TextMoveDown => "text_move_down",
-            Self::TextMoveHome => "text_move_home",
-            Self::TextMoveEnd => "text_move_end",
-            Self::TextToggleMask => "text_toggle_mask",
-            Self::FilterToggleRegex => "filter_toggle_regex",
-            Self::FilterToggleCase => "filter_toggle_case",
-            Self::FilterBarBlur => "filter_bar_blur",
-            Self::FilterBarClear => "filter_bar_clear",
-            Self::SpeedSearchNext => "speed_search_next",
-            Self::SpeedSearchPrev => "speed_search_prev",
-            Self::ModalClose => "modal_close",
-            Self::ModalToggle => "modal_toggle",
-            Self::ModalActionAlt => "modal_action_alt",
-            Self::ScrollPreviewDown => "scroll_preview_down",
-            Self::ScrollPreviewUp => "scroll_preview_up",
-            Self::FhToggleMarkAnchor => "fh_toggle_mark_anchor",
-            Self::FhCycleBranchScope => "fh_cycle_branch_scope",
-            Self::FhLoadMore => "fh_load_more",
-            Self::FhToggleDetails => "fh_toggle_details",
-            Self::FhToggleAffected => "fh_toggle_affected",
-            Self::FhViewRepoVersion => "fh_view_repo_version",
-            Self::FhGetVersion => "fh_get_version",
-            Self::FhToggleFollow => "fh_toggle_follow",
-            Self::AnnotateGotoLine => "annotate_goto_line",
-            Self::AnnotateNavBack => "annotate_nav_back",
-            Self::AnnotateSelectionHistory => "annotate_selection_history",
-            Self::AnnotatePreviousRev => "annotate_previous_rev",
-            Self::AnnotateThisRev => "annotate_this_rev",
-            Self::AnnotateToggleDiff => "annotate_toggle_diff",
-            Self::AnnotateToggleDetails => "annotate_toggle_details",
-            Self::AnnotateIgnoreWhitespace => "annotate_ignore_whitespace",
-            Self::AnnotateDetectMoves => "annotate_detect_moves",
-            Self::AnnotateToggleDateMode => "annotate_toggle_date_mode",
-            Self::AnnotateCycleColorMode => "annotate_cycle_color_mode",
-            Self::ReflogCherryPick => "reflog_cherry_pick",
-            Self::ReflogReset => "reflog_reset",
-            Self::ReflogLoadMore => "reflog_load_more",
-            Self::ReflogJumpInLog => "reflog_jump_in_log",
-            Self::TreeSearch => "tree_search",
-            Self::TreeGetVersion => "tree_get_version",
-            Self::TreeCopyContent => "tree_copy_content",
-            Self::TreeExport => "tree_export",
-            Self::PatchApply => "patch_apply",
-            Self::PatchTogglePreview => "patch_toggle_preview",
-            Self::PatchToggleReverse => "patch_toggle_reverse",
-            Self::PatchStripInc => "patch_strip_inc",
-            Self::PatchStripDec => "patch_strip_dec",
-            Self::PatchEditDir => "patch_edit_dir",
-            Self::PatchCycleMode => "patch_cycle_mode",
-            Self::PatchModeWorkingTree => "patch_mode_working_tree",
-            Self::PatchModeIndex => "patch_mode_index",
-            Self::PatchModeThreeWay => "patch_mode_three_way",
-            Self::ConflictSaveStage => "conflict_save_stage",
-            Self::ConflictNextBlock => "conflict_next_block",
-            Self::ConflictPrevBlock => "conflict_prev_block",
-            Self::ConflictAutoResolve => "conflict_auto_resolve",
-            Self::ConflictToggleBase => "conflict_toggle_base",
-            Self::ConflictChooseOurs => "conflict_choose_ours",
-            Self::ConflictChooseTheirs => "conflict_choose_theirs",
-            Self::ConflictChooseBoth => "conflict_choose_both",
-            Self::ConflictChooseNeither => "conflict_choose_neither",
-            Self::ConflictChooseUnresolved => "conflict_choose_unresolved",
-            Self::ConflictInlineEdit => "conflict_inline_edit",
-            Self::ConflictAcceptAllOurs => "conflict_accept_all_ours",
-            Self::ConflictAcceptAllTheirs => "conflict_accept_all_theirs",
-            Self::ConflictMergetool => "conflict_mergetool",
-            Self::ConflictExternalMergetool => "conflict_external_mergetool",
-            Self::ConflictRevertResolved => "conflict_revert_resolved",
-            Self::BranchesPopupFetch => "branches_popup_fetch",
-            Self::BranchesPopupSettings => "branches_popup_settings",
-            Self::BranchCleanupCycleBase => "branch_cleanup_cycle_base",
-            Self::BranchCleanupDelete => "branch_cleanup_delete",
-            Self::WorktreeNew => "worktree_new",
-            Self::WorktreeToggleLock => "worktree_toggle_lock",
-            Self::WorktreeRemove => "worktree_remove",
-            Self::WorktreePrune => "worktree_prune",
-            Self::RemoteAdd => "remote_add",
-            Self::RemoteRename => "remote_rename",
-            Self::RemoteEditUrl => "remote_edit_url",
-            Self::RemoteEditPushUrl => "remote_edit_push_url",
-            Self::RemoteRemove => "remote_remove",
-            Self::RepoOpenPath => "repo_open_path",
-            Self::RepoForgetRecent => "repo_forget_recent",
-            Self::PushEditTarget => "push_edit_target",
-            Self::PushCycleRemote => "push_cycle_remote",
-            Self::PushDefineRemote => "push_define_remote",
-            Self::PushCycleTags => "push_cycle_tags",
-            Self::PushCycleForce => "push_cycle_force",
-            Self::PushToggleUpstream => "push_toggle_upstream",
-            Self::PushToggleNoVerify => "push_toggle_no_verify",
-            Self::PushToggleDiff => "push_toggle_diff",
-            Self::PushConfirm => "push_confirm",
-            Self::WelcomeInit => "welcome_init",
-            Self::WelcomeClone => "welcome_clone",
-            Self::WelcomeOpen => "welcome_open",
-            Self::MenuDeleteShortcut => "menu_delete_shortcut",
-            Self::DialogToggleSecondary => "dialog_toggle_secondary",
-            Self::DialogFetch => "dialog_fetch",
-            Self::DialogConfirmYes => "dialog_confirm_yes",
-            Self::DialogConfirmNo => "dialog_confirm_no",
-            Self::DialogOptCheckout => "dialog_opt_checkout",
-            Self::DialogOptOverwrite => "dialog_opt_overwrite",
-            Self::DialogOptTrack => "dialog_opt_track",
-            Self::DialogOptUntracked => "dialog_opt_untracked",
-            Self::DialogOptKeepIndex => "dialog_opt_keep_index",
-            Self::DialogPatchToFile => "dialog_patch_to_file",
-            Self::DialogPatchToClipboard => "dialog_patch_to_clipboard",
-            Self::DialogPatchReverse => "dialog_patch_reverse",
-            Self::RebaseMoveUp => "rebase_move_up",
-            Self::RebaseMoveDown => "rebase_move_down",
-            Self::RebaseToggleNoVerify => "rebase_toggle_no_verify",
-            Self::RebaseToggleDiff => "rebase_toggle_diff",
-            Self::RebaseCycleAction => "rebase_cycle_action",
-            Self::RebasePick => "rebase_pick",
-            Self::RebaseReword => "rebase_reword",
-            Self::RebaseEdit => "rebase_edit",
-            Self::RebaseSquash => "rebase_squash",
-            Self::RebaseFixup => "rebase_fixup",
-            Self::RebaseDrop => "rebase_drop",
-            Self::Unknown(s) => s.as_str(),
-        }
-    }
-
     pub fn is_active(&self) -> bool {
         !matches!(self, Self::Noop | Self::Unknown(_))
     }
@@ -1115,927 +551,6 @@ impl KeyAction {
                 | Self::OngoingSkip
                 | Self::OngoingAbort
         )
-    }
-
-    pub(crate) fn all_active() -> Vec<Self> {
-        let all = vec![
-            Self::Quit,
-            Self::Help,
-            Self::ContextMenu,
-            Self::Refresh,
-            Self::TabCommit,
-            Self::TabLog,
-            Self::TabBranches,
-            Self::TabStash,
-            Self::TabConsole,
-            Self::FocusNext,
-            Self::FocusPrev,
-            Self::ToggleBranchesPopup,
-            Self::ToggleBranchesPane,
-            Self::GitFetch,
-            Self::GitPull,
-            Self::GitPullDialog,
-            Self::GitRebaseDialog,
-            Self::GitPush,
-            Self::UpdateProject,
-            Self::ConfigureRemotes,
-            Self::SwitchRepository,
-            Self::CloneRepository,
-            Self::Worktrees,
-            Self::ResolveConflicts,
-            Self::UpdateSubmodules,
-            Self::Unshallow,
-            Self::LogLoadMore,
-            Self::BisectGood,
-            Self::BisectBad,
-            Self::BisectSkip,
-            Self::BisectReset,
-            Self::CycleGpgSign,
-            Self::Palette,
-            Self::ToggleGlyphMode,
-            Self::CycleGraphRenderer,
-            Self::GitStatusProbe,
-            Self::GotoRevision,
-            Self::CursorDown,
-            Self::CursorUp,
-            Self::GotoTop,
-            Self::GotoBottom,
-            Self::PageDownHalf,
-            Self::PageUpHalf,
-            Self::CompareOrDiff,
-            Self::CompareVersions,
-            Self::SwapCompareDirection,
-            Self::ToggleLogRowSelection,
-            Self::ToggleOnlyAffectedChanges,
-            Self::ToggleNoMerges,
-            Self::ToggleLinearBek,
-            Self::LogSpeedSearch,
-            Self::MaximizeCommitMessage,
-            Self::OpenReflog,
-            Self::CopyHash,
-            Self::CopyCommitMessage,
-            Self::CopyRowSummary,
-            Self::CopyFilePath,
-            Self::CopyFilePatch,
-            Self::CompareFileWithLocal,
-            Self::Checkout,
-            Self::NewBranch,
-            Self::ChooseParent,
-            Self::FocusFilter,
-            Self::FileHistory,
-            Self::Annotate,
-            Self::Uncommit,
-            Self::Reword,
-            Self::DropCommit,
-            Self::BranchSearch,
-            Self::ToggleFavorite,
-            Self::RenameBranch,
-            Self::DeleteBranch,
-            Self::NavigateBranch,
-            Self::FocusCommitMsg,
-            Self::ToggleStage,
-            Self::StageSelection,
-            Self::UnstageSelection,
-            Self::Commit,
-            Self::CommitAndPush,
-            Self::ToggleAmend,
-            Self::ToggleSignoff,
-            Self::CommitHistory,
-            Self::SelectAll,
-            Self::DiscardChanges,
-            Self::ToggleGroup,
-            Self::EditFile,
-            Self::ToggleVisual,
-            Self::RollbackSelection,
-            Self::UndoRollback,
-            Self::SwitchDiffSide,
-            Self::ThreeWayInspector,
-            Self::PrevHunk,
-            Self::NextHunk,
-            Self::PrevFile,
-            Self::NextFile,
-            Self::PrevCommit,
-            Self::NextCommit,
-            Self::ToggleSideBySide,
-            Self::CycleDiffContext,
-            Self::CycleDiffWhitespace,
-            Self::ToggleDiffSoftWrap,
-            Self::DiffScrollLeft,
-            Self::DiffScrollRight,
-            Self::DiffSearch,
-            Self::DiffSearchNext,
-            Self::DiffSearchPrev,
-            Self::CycleDiffDock,
-            Self::ZoomDiff,
-            Self::StashNew,
-            Self::StashApply,
-            Self::StashPop,
-            Self::StashDrop,
-            Self::StashBranch,
-            Self::StashClear,
-            Self::ApplyPatch,
-            Self::ApplyPatchClipboard,
-            Self::BrowseRevision,
-            Self::CollapseLinearBranch,
-            Self::ExpandLinearBranch,
-            Self::CollapseAllLinearBranches,
-            Self::ExpandAllLinearBranches,
-            Self::NavLogBack,
-            Self::NavLogForward,
-            Self::ToggleBranchCompareTreeDiff,
-            Self::ChangesExpandAll,
-            Self::ChangesCollapseAll,
-            Self::EditCommitMessageExternal,
-            Self::FilterBranch,
-            Self::FilterUser,
-            Self::FilterDate,
-            Self::FilterPaths,
-            Self::ClearLogFilters,
-            Self::OpenPresentationMenu,
-            Self::ToggleHooks,
-            Self::ToggleAllowEmpty,
-            Self::ToggleAuthor,
-            Self::UndoLastCommit,
-            Self::ToggleStageRowSelection,
-            Self::ToggleBranchRowSelection,
-            Self::ResizePaneLeft,
-            Self::ResizePaneRight,
-            Self::ResizePaneUp,
-            Self::ResizePaneDown,
-            Self::ResetPaneLayout,
-            Self::StashAllChanges,
-            Self::ToggleCommitDiff,
-            Self::OngoingContinue,
-            Self::OngoingSkip,
-            Self::OngoingAbort,
-            Self::ForceQuit,
-            Self::NotificationActivate,
-            Self::NotificationDismiss,
-            Self::Confirm,
-            Self::Cancel,
-            Self::PageDown,
-            Self::PageUp,
-            Self::NavLeft,
-            Self::NavRight,
-            Self::ExtendSelectionDown,
-            Self::ExtendSelectionUp,
-            Self::CursorDownOnly,
-            Self::CursorUpOnly,
-            Self::DiffScrollLeftFast,
-            Self::DiffScrollRightFast,
-            Self::GotoSecondParent,
-            Self::DiffPageDown,
-            Self::TextConfirm,
-            Self::TextCancel,
-            Self::TextSubmit,
-            Self::TextNewline,
-            Self::TextBackspace,
-            Self::TextDelete,
-            Self::TextDeleteWord,
-            Self::TextClearLine,
-            Self::TextSelectAll,
-            Self::TextUndo,
-            Self::TextRedo,
-            Self::TextReformat,
-            Self::TextComplete,
-            Self::TextMoveLeft,
-            Self::TextMoveRight,
-            Self::TextMoveUp,
-            Self::TextMoveDown,
-            Self::TextMoveHome,
-            Self::TextMoveEnd,
-            Self::TextToggleMask,
-            Self::FilterToggleRegex,
-            Self::FilterToggleCase,
-            Self::FilterBarBlur,
-            Self::FilterBarClear,
-            Self::SpeedSearchNext,
-            Self::SpeedSearchPrev,
-            Self::ModalClose,
-            Self::ModalToggle,
-            Self::ModalActionAlt,
-            Self::ScrollPreviewDown,
-            Self::ScrollPreviewUp,
-            Self::FhToggleMarkAnchor,
-            Self::FhCycleBranchScope,
-            Self::FhLoadMore,
-            Self::FhToggleDetails,
-            Self::FhToggleAffected,
-            Self::FhViewRepoVersion,
-            Self::FhGetVersion,
-            Self::FhToggleFollow,
-            Self::AnnotateGotoLine,
-            Self::AnnotateNavBack,
-            Self::AnnotateSelectionHistory,
-            Self::AnnotatePreviousRev,
-            Self::AnnotateThisRev,
-            Self::AnnotateToggleDiff,
-            Self::AnnotateToggleDetails,
-            Self::AnnotateIgnoreWhitespace,
-            Self::AnnotateDetectMoves,
-            Self::AnnotateToggleDateMode,
-            Self::AnnotateCycleColorMode,
-            Self::ReflogCherryPick,
-            Self::ReflogReset,
-            Self::ReflogLoadMore,
-            Self::ReflogJumpInLog,
-            Self::TreeSearch,
-            Self::TreeGetVersion,
-            Self::TreeCopyContent,
-            Self::TreeExport,
-            Self::PatchApply,
-            Self::PatchTogglePreview,
-            Self::PatchToggleReverse,
-            Self::PatchStripInc,
-            Self::PatchStripDec,
-            Self::PatchEditDir,
-            Self::PatchCycleMode,
-            Self::PatchModeWorkingTree,
-            Self::PatchModeIndex,
-            Self::PatchModeThreeWay,
-            Self::ConflictSaveStage,
-            Self::ConflictNextBlock,
-            Self::ConflictPrevBlock,
-            Self::ConflictAutoResolve,
-            Self::ConflictToggleBase,
-            Self::ConflictChooseOurs,
-            Self::ConflictChooseTheirs,
-            Self::ConflictChooseBoth,
-            Self::ConflictChooseNeither,
-            Self::ConflictChooseUnresolved,
-            Self::ConflictInlineEdit,
-            Self::ConflictAcceptAllOurs,
-            Self::ConflictAcceptAllTheirs,
-            Self::ConflictMergetool,
-            Self::ConflictExternalMergetool,
-            Self::ConflictRevertResolved,
-            Self::BranchesPopupFetch,
-            Self::BranchesPopupSettings,
-            Self::BranchCleanupCycleBase,
-            Self::BranchCleanupDelete,
-            Self::WorktreeNew,
-            Self::WorktreeToggleLock,
-            Self::WorktreeRemove,
-            Self::WorktreePrune,
-            Self::RemoteAdd,
-            Self::RemoteRename,
-            Self::RemoteEditUrl,
-            Self::RemoteEditPushUrl,
-            Self::RemoteRemove,
-            Self::RepoOpenPath,
-            Self::RepoForgetRecent,
-            Self::PushEditTarget,
-            Self::PushCycleRemote,
-            Self::PushDefineRemote,
-            Self::PushCycleTags,
-            Self::PushCycleForce,
-            Self::PushToggleUpstream,
-            Self::PushToggleNoVerify,
-            Self::PushToggleDiff,
-            Self::PushConfirm,
-            Self::WelcomeInit,
-            Self::WelcomeClone,
-            Self::WelcomeOpen,
-            Self::MenuDeleteShortcut,
-            Self::DialogToggleSecondary,
-            Self::DialogFetch,
-            Self::DialogConfirmYes,
-            Self::DialogConfirmNo,
-            Self::DialogOptCheckout,
-            Self::DialogOptOverwrite,
-            Self::DialogOptTrack,
-            Self::DialogOptUntracked,
-            Self::DialogOptKeepIndex,
-            Self::DialogPatchToFile,
-            Self::DialogPatchToClipboard,
-            Self::DialogPatchReverse,
-            Self::RebaseMoveUp,
-            Self::RebaseMoveDown,
-            Self::RebaseToggleNoVerify,
-            Self::RebaseToggleDiff,
-            Self::RebaseCycleAction,
-            Self::RebasePick,
-            Self::RebaseReword,
-            Self::RebaseEdit,
-            Self::RebaseSquash,
-            Self::RebaseFixup,
-            Self::RebaseDrop,
-        ];
-        // Compile-time guard: adding a new KeyAction variant forces updating `all` above.
-        for a in &all {
-            match a {
-                Self::Noop
-                | Self::Unknown(_)
-                | Self::Quit
-                | Self::Help
-                | Self::ContextMenu
-                | Self::Refresh
-                | Self::TabCommit
-                | Self::TabLog
-                | Self::TabBranches
-                | Self::TabStash
-                | Self::TabConsole
-                | Self::FocusNext
-                | Self::FocusPrev
-                | Self::ToggleBranchesPopup
-                | Self::ToggleBranchesPane
-                | Self::GitFetch
-                | Self::GitPull
-                | Self::GitPullDialog
-                | Self::GitRebaseDialog
-                | Self::GitPush
-                | Self::UpdateProject
-                | Self::ConfigureRemotes
-                | Self::SwitchRepository
-                | Self::CloneRepository
-                | Self::Worktrees
-                | Self::ResolveConflicts
-                | Self::UpdateSubmodules
-                | Self::Unshallow
-                | Self::LogLoadMore
-                | Self::BisectGood
-                | Self::BisectBad
-                | Self::BisectSkip
-                | Self::BisectReset
-                | Self::CycleGpgSign
-                | Self::Palette
-                | Self::ToggleGlyphMode
-                | Self::CycleGraphRenderer
-                | Self::GitStatusProbe
-                | Self::GotoRevision
-                | Self::CursorDown
-                | Self::CursorUp
-                | Self::GotoTop
-                | Self::GotoBottom
-                | Self::PageDownHalf
-                | Self::PageUpHalf
-                | Self::CompareOrDiff
-                | Self::CompareVersions
-                | Self::SwapCompareDirection
-                | Self::ToggleLogRowSelection
-                | Self::ToggleOnlyAffectedChanges
-                | Self::ToggleNoMerges
-                | Self::ToggleLinearBek
-                | Self::LogSpeedSearch
-                | Self::MaximizeCommitMessage
-                | Self::OpenReflog
-                | Self::CopyHash
-                | Self::CopyCommitMessage
-                | Self::CopyRowSummary
-                | Self::CopyFilePath
-                | Self::CopyFilePatch
-                | Self::CompareFileWithLocal
-                | Self::Checkout
-                | Self::NewBranch
-                | Self::ChooseParent
-                | Self::FocusFilter
-                | Self::FileHistory
-                | Self::Annotate
-                | Self::Uncommit
-                | Self::Reword
-                | Self::DropCommit
-                | Self::BranchSearch
-                | Self::ToggleFavorite
-                | Self::RenameBranch
-                | Self::DeleteBranch
-                | Self::NavigateBranch
-                | Self::FocusCommitMsg
-                | Self::ToggleStage
-                | Self::StageSelection
-                | Self::UnstageSelection
-                | Self::Commit
-                | Self::CommitAndPush
-                | Self::ToggleAmend
-                | Self::ToggleSignoff
-                | Self::CommitHistory
-                | Self::SelectAll
-                | Self::DiscardChanges
-                | Self::ToggleGroup
-                | Self::EditFile
-                | Self::ToggleVisual
-                | Self::RollbackSelection
-                | Self::UndoRollback
-                | Self::SwitchDiffSide
-                | Self::ThreeWayInspector
-                | Self::PrevHunk
-                | Self::NextHunk
-                | Self::PrevFile
-                | Self::NextFile
-                | Self::PrevCommit
-                | Self::NextCommit
-                | Self::ToggleSideBySide
-                | Self::CycleDiffContext
-                | Self::CycleDiffWhitespace
-                | Self::ToggleDiffSoftWrap
-                | Self::DiffScrollLeft
-                | Self::DiffScrollRight
-                | Self::DiffSearch
-                | Self::DiffSearchNext
-                | Self::DiffSearchPrev
-                | Self::CycleDiffDock
-                | Self::ZoomDiff
-                | Self::StashNew
-                | Self::StashApply
-                | Self::StashPop
-                | Self::StashDrop
-                | Self::StashBranch
-                | Self::StashClear
-                | Self::ApplyPatch
-                | Self::ApplyPatchClipboard
-                | Self::BrowseRevision
-                | Self::CollapseLinearBranch
-                | Self::ExpandLinearBranch
-                | Self::CollapseAllLinearBranches
-                | Self::ExpandAllLinearBranches
-                | Self::NavLogBack
-                | Self::NavLogForward
-                | Self::ToggleBranchCompareTreeDiff
-                | Self::ChangesExpandAll
-                | Self::ChangesCollapseAll
-                | Self::EditCommitMessageExternal
-                | Self::FilterBranch
-                | Self::FilterUser
-                | Self::FilterDate
-                | Self::FilterPaths
-                | Self::ClearLogFilters
-                | Self::OpenPresentationMenu
-                | Self::ToggleHooks
-                | Self::ToggleAllowEmpty
-                | Self::ToggleAuthor
-                | Self::UndoLastCommit
-                | Self::ToggleStageRowSelection
-                | Self::ToggleBranchRowSelection
-                | Self::ResizePaneLeft
-                | Self::ResizePaneRight
-                | Self::ResizePaneUp
-                | Self::ResizePaneDown
-                | Self::ResetPaneLayout
-                | Self::StashAllChanges
-                | Self::ToggleCommitDiff
-                | Self::OngoingContinue
-                | Self::OngoingSkip
-                | Self::OngoingAbort
-                | Self::ForceQuit
-                | Self::NotificationActivate
-                | Self::NotificationDismiss
-                | Self::Confirm
-                | Self::Cancel
-                | Self::PageDown
-                | Self::PageUp
-                | Self::NavLeft
-                | Self::NavRight
-                | Self::ExtendSelectionDown
-                | Self::ExtendSelectionUp
-                | Self::CursorDownOnly
-                | Self::CursorUpOnly
-                | Self::DiffScrollLeftFast
-                | Self::DiffScrollRightFast
-                | Self::GotoSecondParent
-                | Self::DiffPageDown
-                | Self::TextConfirm
-                | Self::TextCancel
-                | Self::TextSubmit
-                | Self::TextNewline
-                | Self::TextBackspace
-                | Self::TextDelete
-                | Self::TextDeleteWord
-                | Self::TextClearLine
-                | Self::TextSelectAll
-                | Self::TextUndo
-                | Self::TextRedo
-                | Self::TextReformat
-                | Self::TextComplete
-                | Self::TextMoveLeft
-                | Self::TextMoveRight
-                | Self::TextMoveUp
-                | Self::TextMoveDown
-                | Self::TextMoveHome
-                | Self::TextMoveEnd
-                | Self::TextToggleMask
-                | Self::FilterToggleRegex
-                | Self::FilterToggleCase
-                | Self::FilterBarBlur
-                | Self::FilterBarClear
-                | Self::SpeedSearchNext
-                | Self::SpeedSearchPrev
-                | Self::ModalClose
-                | Self::ModalToggle
-                | Self::ModalActionAlt
-                | Self::ScrollPreviewDown
-                | Self::ScrollPreviewUp
-                | Self::FhToggleMarkAnchor
-                | Self::FhCycleBranchScope
-                | Self::FhLoadMore
-                | Self::FhToggleDetails
-                | Self::FhToggleAffected
-                | Self::FhViewRepoVersion
-                | Self::FhGetVersion
-                | Self::FhToggleFollow
-                | Self::AnnotateGotoLine
-                | Self::AnnotateNavBack
-                | Self::AnnotateSelectionHistory
-                | Self::AnnotatePreviousRev
-                | Self::AnnotateThisRev
-                | Self::AnnotateToggleDiff
-                | Self::AnnotateToggleDetails
-                | Self::AnnotateIgnoreWhitespace
-                | Self::AnnotateDetectMoves
-                | Self::AnnotateToggleDateMode
-                | Self::AnnotateCycleColorMode
-                | Self::ReflogCherryPick
-                | Self::ReflogReset
-                | Self::ReflogLoadMore
-                | Self::ReflogJumpInLog
-                | Self::TreeSearch
-                | Self::TreeGetVersion
-                | Self::TreeCopyContent
-                | Self::TreeExport
-                | Self::PatchApply
-                | Self::PatchTogglePreview
-                | Self::PatchToggleReverse
-                | Self::PatchStripInc
-                | Self::PatchStripDec
-                | Self::PatchEditDir
-                | Self::PatchCycleMode
-                | Self::PatchModeWorkingTree
-                | Self::PatchModeIndex
-                | Self::PatchModeThreeWay
-                | Self::ConflictSaveStage
-                | Self::ConflictNextBlock
-                | Self::ConflictPrevBlock
-                | Self::ConflictAutoResolve
-                | Self::ConflictToggleBase
-                | Self::ConflictChooseOurs
-                | Self::ConflictChooseTheirs
-                | Self::ConflictChooseBoth
-                | Self::ConflictChooseNeither
-                | Self::ConflictChooseUnresolved
-                | Self::ConflictInlineEdit
-                | Self::ConflictAcceptAllOurs
-                | Self::ConflictAcceptAllTheirs
-                | Self::ConflictMergetool
-                | Self::ConflictExternalMergetool
-                | Self::ConflictRevertResolved
-                | Self::BranchesPopupFetch
-                | Self::BranchesPopupSettings
-                | Self::BranchCleanupCycleBase
-                | Self::BranchCleanupDelete
-                | Self::WorktreeNew
-                | Self::WorktreeToggleLock
-                | Self::WorktreeRemove
-                | Self::WorktreePrune
-                | Self::RemoteAdd
-                | Self::RemoteRename
-                | Self::RemoteEditUrl
-                | Self::RemoteEditPushUrl
-                | Self::RemoteRemove
-                | Self::RepoOpenPath
-                | Self::RepoForgetRecent
-                | Self::PushEditTarget
-                | Self::PushCycleRemote
-                | Self::PushDefineRemote
-                | Self::PushCycleTags
-                | Self::PushCycleForce
-                | Self::PushToggleUpstream
-                | Self::PushToggleNoVerify
-                | Self::PushToggleDiff
-                | Self::PushConfirm
-                | Self::WelcomeInit
-                | Self::WelcomeClone
-                | Self::WelcomeOpen
-                | Self::MenuDeleteShortcut
-                | Self::DialogToggleSecondary
-                | Self::DialogFetch
-                | Self::DialogConfirmYes
-                | Self::DialogConfirmNo
-                | Self::DialogOptCheckout
-                | Self::DialogOptOverwrite
-                | Self::DialogOptTrack
-                | Self::DialogOptUntracked
-                | Self::DialogOptKeepIndex
-                | Self::DialogPatchToFile
-                | Self::DialogPatchToClipboard
-                | Self::DialogPatchReverse
-                | Self::RebaseMoveUp
-                | Self::RebaseMoveDown
-                | Self::RebaseToggleNoVerify
-                | Self::RebaseToggleDiff
-                | Self::RebaseCycleAction
-                | Self::RebasePick
-                | Self::RebaseReword
-                | Self::RebaseEdit
-                | Self::RebaseSquash
-                | Self::RebaseFixup
-                | Self::RebaseDrop => {}
-            }
-        }
-        all
-    }
-
-    /// Returns the default i18n key for this action's footer pill label, if any.
-    pub fn footer_pill_key(&self) -> Option<&'static str> {
-        Some(match self {
-            Self::Noop | Self::Unknown(_) => return None,
-            Self::Quit => "view.footer.pill.quit",
-            Self::Help => "view.footer.pill.help",
-            Self::ContextMenu => "view.footer.pill.menu",
-            Self::Refresh => "view.footer.pill.refresh",
-            Self::TabCommit => "view.footer.pill.tab_commit",
-            Self::TabLog => "view.footer.pill.tab_log",
-            Self::TabBranches => "view.footer.pill.tab_branches",
-            Self::TabStash => "view.footer.pill.tab_stash",
-            Self::TabConsole => "view.footer.pill.tab_console",
-            Self::FocusNext => "view.footer.pill.focus_next",
-            Self::FocusPrev => "view.footer.pill.focus_prev",
-            Self::ToggleBranchesPopup => "view.footer.pill.branches",
-            Self::ToggleBranchesPane => "view.footer.pill.branches_pane",
-            Self::GitFetch => "view.footer.pill.fetch",
-            Self::GitPull => "view.footer.pill.pull",
-            Self::GitPullDialog => "view.footer.pill.pull_dialog",
-            Self::GitRebaseDialog => "view.footer.pill.rebase_dialog",
-            Self::GitPush => "view.footer.pill.push",
-            Self::UpdateProject => "view.footer.pill.update_project",
-            Self::ConfigureRemotes => "view.footer.pill.configure_remotes",
-            Self::SwitchRepository => "view.footer.pill.switch_repository",
-            Self::CloneRepository => "view.footer.pill.clone_repository",
-            Self::Worktrees => "view.footer.pill.worktrees",
-            Self::ResolveConflicts => "view.footer.pill.resolve_conflicts",
-            Self::UpdateSubmodules => "view.footer.pill.update_submodules",
-            Self::Unshallow => "view.footer.pill.unshallow",
-            Self::LogLoadMore => "view.footer.pill.log_load_more",
-            Self::BisectGood => "view.footer.pill.bisect_good",
-            Self::BisectBad => "view.footer.pill.bisect_bad",
-            Self::BisectSkip => "view.footer.pill.bisect_skip",
-            Self::BisectReset => "view.footer.pill.bisect_reset",
-            Self::CycleGpgSign => "view.footer.pill.cycle_gpg_sign",
-            Self::Palette => "view.footer.pill.palette",
-            Self::ToggleGlyphMode => "view.footer.pill.glyph_mode",
-            Self::CycleGraphRenderer => "view.footer.pill.graph_renderer",
-            Self::GitStatusProbe => "view.footer.pill.status_probe",
-            Self::GotoRevision => "view.footer.pill.goto",
-            Self::CursorDown => "view.footer.pill.cursor_down",
-            Self::CursorUp => "view.footer.pill.cursor_up",
-            Self::GotoTop => "view.footer.pill.goto_top",
-            Self::GotoBottom => "view.footer.pill.goto_bottom",
-            Self::PageDownHalf => "view.footer.pill.page_down_half",
-            Self::PageUpHalf => "view.footer.pill.page_up_half",
-            Self::CompareOrDiff | Self::CompareVersions => "view.footer.pill.diff",
-            Self::SwapCompareDirection => "view.footer.pill.swap_compare",
-            Self::ToggleLogRowSelection => "view.footer.pill.select_row",
-            Self::ToggleOnlyAffectedChanges => "view.footer.pill.only_affected",
-            Self::ToggleNoMerges => "view.footer.pill.no_merges",
-            Self::ToggleLinearBek => "view.footer.pill.linear_bek",
-            Self::LogSpeedSearch => "view.footer.pill.speed_search",
-            Self::MaximizeCommitMessage => "view.footer.pill.maximize_msg",
-            Self::OpenReflog => "view.footer.pill.reflog",
-            Self::CopyHash => "view.footer.pill.copy_hash",
-            Self::CopyCommitMessage => "view.footer.pill.copy_message",
-            Self::CopyRowSummary => "view.footer.pill.copy_summary",
-            Self::CopyFilePath => "view.footer.pill.copy_file_path",
-            Self::CopyFilePatch => "view.footer.pill.copy_file_patch",
-            Self::CompareFileWithLocal => "view.footer.pill.compare_file_with_local",
-            Self::Checkout => "view.footer.pill.checkout",
-            Self::NewBranch => "view.footer.pill.new_branch",
-            Self::ChooseParent => "view.footer.pill.parent",
-            Self::FocusFilter => "view.footer.pill.filter",
-            Self::FileHistory => "view.footer.pill.file_history",
-            Self::Annotate => "view.footer.pill.annotate",
-            Self::Uncommit => "view.footer.pill.uncommit",
-            Self::Reword => "view.footer.pill.reword",
-            Self::DropCommit => "view.footer.pill.drop_commit",
-            Self::BranchSearch => "view.footer.pill.search",
-            Self::ToggleFavorite => "view.footer.pill.favorite",
-            Self::RenameBranch => "view.footer.pill.rename",
-            Self::DeleteBranch => "view.footer.pill.delete",
-            Self::NavigateBranch => "view.footer.pill.navigate_branch",
-            Self::FocusCommitMsg => "view.footer.pill.msg",
-            Self::ToggleStage | Self::StageSelection => "view.footer.pill.stage",
-            Self::UnstageSelection => "view.footer.pill.unstage",
-            Self::Commit => "view.footer.pill.commit",
-            Self::CommitAndPush => "view.footer.pill.commit_push",
-            Self::ToggleAmend => "view.footer.pill.amend",
-            Self::ToggleSignoff => "view.footer.pill.signoff",
-            Self::CommitHistory => "view.footer.pill.history",
-            Self::SelectAll => "view.footer.pill.select_all",
-            Self::DiscardChanges => "view.footer.pill.discard",
-            Self::ToggleGroup => "view.footer.pill.group",
-            Self::EditFile => "view.footer.pill.edit",
-            Self::ToggleVisual => "view.footer.pill.visual",
-            Self::RollbackSelection => "view.footer.pill.rollback",
-            Self::UndoRollback => "view.footer.pill.undo_rollback",
-            Self::SwitchDiffSide => "view.footer.pill.switch_side",
-            Self::ThreeWayInspector => "view.footer.pill.three_way",
-            Self::PrevHunk => "view.footer.pill.prev_hunk",
-            Self::NextHunk => "view.footer.pill.next_hunk",
-            Self::PrevFile => "view.footer.pill.prev_file",
-            Self::NextFile => "view.footer.pill.next_file",
-            Self::PrevCommit => "view.footer.pill.prev_commit",
-            Self::NextCommit => "view.footer.pill.next_commit",
-            Self::ToggleSideBySide => "view.footer.pill.side_by_side",
-            Self::CycleDiffContext => "view.footer.pill.context",
-            Self::CycleDiffWhitespace => "view.footer.pill.whitespace",
-            Self::ToggleDiffSoftWrap => "view.footer.pill.soft_wrap",
-            Self::DiffScrollLeft => "view.footer.pill.scroll_left",
-            Self::DiffScrollRight => "view.footer.pill.scroll_right",
-            Self::DiffSearch => "view.footer.pill.search",
-            Self::DiffSearchNext => "view.footer.pill.search_next",
-            Self::DiffSearchPrev => "view.footer.pill.search_prev",
-            Self::CycleDiffDock => "view.footer.pill.dock",
-            Self::ZoomDiff => "view.footer.pill.zoom",
-            Self::StashNew => "view.footer.pill.stash_new",
-            Self::StashApply => "view.footer.pill.stash_apply",
-            Self::StashPop => "view.footer.pill.pop",
-            Self::StashDrop => "view.footer.pill.drop",
-            Self::StashBranch => "view.footer.pill.new_branch",
-            Self::StashClear => "view.footer.pill.stash_clear",
-            Self::ApplyPatch | Self::ApplyPatchClipboard => "view.footer.pill.apply_patch",
-            Self::BrowseRevision => "view.footer.pill.browse_revision",
-            Self::CollapseLinearBranch => "view.footer.pill.collapse",
-            Self::ExpandLinearBranch => "view.footer.pill.expand",
-            Self::CollapseAllLinearBranches => "view.footer.pill.collapse_all",
-            Self::ExpandAllLinearBranches => "view.footer.pill.expand_all",
-            Self::NavLogBack => "view.footer.pill.nav_log_back",
-            Self::NavLogForward => "view.footer.pill.nav_log_forward",
-            Self::ToggleBranchCompareTreeDiff => "view.footer.pill.branch_compare_tree_diff",
-            Self::ChangesExpandAll => "view.footer.pill.expand_all",
-            Self::ChangesCollapseAll => "view.footer.pill.collapse_all",
-            Self::EditCommitMessageExternal => "view.footer.pill.edit",
-            Self::FilterBranch => "view.footer.pill.filter_branch",
-            Self::FilterUser => "view.footer.pill.filter_user",
-            Self::FilterDate => "view.footer.pill.filter_date",
-            Self::FilterPaths => "view.footer.pill.filter_paths",
-            Self::ClearLogFilters => "view.footer.pill.clear_filters",
-            Self::OpenPresentationMenu => "view.footer.pill.presentation",
-            Self::ToggleHooks => "view.footer.pill.hooks",
-            Self::ToggleAllowEmpty => "view.footer.pill.allow_empty",
-            Self::ToggleAuthor => "view.footer.pill.author",
-            Self::UndoLastCommit => "view.footer.pill.undo_commit",
-            Self::ToggleStageRowSelection | Self::ToggleBranchRowSelection => {
-                "view.footer.pill.select_row"
-            }
-            Self::ResizePaneLeft => "view.footer.pill.resize_left",
-            Self::ResizePaneRight => "view.footer.pill.resize_right",
-            Self::ResizePaneUp => "view.footer.pill.resize_up",
-            Self::ResizePaneDown => "view.footer.pill.resize_down",
-            Self::ResetPaneLayout => "view.footer.pill.reset_layout",
-            Self::StashAllChanges => "view.footer.pill.stash_new",
-            Self::ToggleCommitDiff => "view.footer.pill.diff_toggle",
-            Self::OngoingContinue => "view.footer.pill.ongoing_continue",
-            Self::OngoingSkip => "view.footer.pill.ongoing_skip",
-            Self::OngoingAbort => "view.footer.pill.ongoing_abort",
-            Self::ForceQuit
-            | Self::NotificationActivate
-            | Self::NotificationDismiss
-            | Self::Confirm
-            | Self::Cancel
-            | Self::PageDown
-            | Self::PageUp
-            | Self::NavLeft
-            | Self::NavRight
-            | Self::ExtendSelectionDown
-            | Self::ExtendSelectionUp
-            | Self::CursorDownOnly
-            | Self::CursorUpOnly
-            | Self::DiffScrollLeftFast
-            | Self::DiffScrollRightFast
-            | Self::GotoSecondParent
-            | Self::DiffPageDown
-            | Self::TextConfirm
-            | Self::TextCancel
-            | Self::TextSubmit
-            | Self::TextNewline
-            | Self::TextBackspace
-            | Self::TextDelete
-            | Self::TextDeleteWord
-            | Self::TextClearLine
-            | Self::TextSelectAll
-            | Self::TextUndo
-            | Self::TextRedo
-            | Self::TextReformat
-            | Self::TextComplete
-            | Self::TextMoveLeft
-            | Self::TextMoveRight
-            | Self::TextMoveUp
-            | Self::TextMoveDown
-            | Self::TextMoveHome
-            | Self::TextMoveEnd
-            | Self::TextToggleMask
-            | Self::FilterToggleRegex
-            | Self::FilterToggleCase
-            | Self::FilterBarBlur
-            | Self::FilterBarClear
-            | Self::SpeedSearchNext
-            | Self::SpeedSearchPrev
-            | Self::ModalClose
-            | Self::ModalToggle
-            | Self::ModalActionAlt
-            | Self::ScrollPreviewDown
-            | Self::ScrollPreviewUp
-            | Self::FhToggleMarkAnchor
-            | Self::FhCycleBranchScope
-            | Self::FhLoadMore
-            | Self::FhToggleDetails
-            | Self::FhToggleAffected
-            | Self::FhViewRepoVersion
-            | Self::FhGetVersion
-            | Self::FhToggleFollow
-            | Self::AnnotateGotoLine
-            | Self::AnnotateNavBack
-            | Self::AnnotateSelectionHistory
-            | Self::AnnotatePreviousRev
-            | Self::AnnotateThisRev
-            | Self::AnnotateToggleDiff
-            | Self::AnnotateToggleDetails
-            | Self::AnnotateIgnoreWhitespace
-            | Self::AnnotateDetectMoves
-            | Self::AnnotateToggleDateMode
-            | Self::AnnotateCycleColorMode
-            | Self::ReflogCherryPick
-            | Self::ReflogReset
-            | Self::ReflogLoadMore
-            | Self::ReflogJumpInLog
-            | Self::TreeSearch
-            | Self::TreeGetVersion
-            | Self::TreeCopyContent
-            | Self::TreeExport
-            | Self::PatchApply
-            | Self::PatchTogglePreview
-            | Self::PatchToggleReverse
-            | Self::PatchStripInc
-            | Self::PatchStripDec
-            | Self::PatchEditDir
-            | Self::PatchCycleMode
-            | Self::PatchModeWorkingTree
-            | Self::PatchModeIndex
-            | Self::PatchModeThreeWay
-            | Self::ConflictSaveStage
-            | Self::ConflictNextBlock
-            | Self::ConflictPrevBlock
-            | Self::ConflictAutoResolve
-            | Self::ConflictToggleBase
-            | Self::ConflictChooseOurs
-            | Self::ConflictChooseTheirs
-            | Self::ConflictChooseBoth
-            | Self::ConflictChooseNeither
-            | Self::ConflictChooseUnresolved
-            | Self::ConflictInlineEdit
-            | Self::ConflictAcceptAllOurs
-            | Self::ConflictAcceptAllTheirs
-            | Self::ConflictMergetool
-            | Self::ConflictExternalMergetool
-            | Self::ConflictRevertResolved
-            | Self::BranchesPopupFetch
-            | Self::BranchesPopupSettings
-            | Self::BranchCleanupCycleBase
-            | Self::BranchCleanupDelete
-            | Self::WorktreeNew
-            | Self::WorktreeToggleLock
-            | Self::WorktreeRemove
-            | Self::WorktreePrune
-            | Self::RemoteAdd
-            | Self::RemoteRename
-            | Self::RemoteEditUrl
-            | Self::RemoteEditPushUrl
-            | Self::RemoteRemove
-            | Self::RepoOpenPath
-            | Self::RepoForgetRecent
-            | Self::PushEditTarget
-            | Self::PushCycleRemote
-            | Self::PushDefineRemote
-            | Self::PushCycleTags
-            | Self::PushCycleForce
-            | Self::PushToggleUpstream
-            | Self::PushToggleNoVerify
-            | Self::PushToggleDiff
-            | Self::PushConfirm
-            | Self::WelcomeInit
-            | Self::WelcomeClone
-            | Self::WelcomeOpen
-            | Self::MenuDeleteShortcut
-            | Self::DialogToggleSecondary
-            | Self::DialogFetch
-            | Self::DialogConfirmYes
-            | Self::DialogConfirmNo
-            | Self::DialogOptCheckout
-            | Self::DialogOptOverwrite
-            | Self::DialogOptTrack
-            | Self::DialogOptUntracked
-            | Self::DialogOptKeepIndex
-            | Self::DialogPatchToFile
-            | Self::DialogPatchToClipboard
-            | Self::DialogPatchReverse
-            | Self::RebaseMoveUp
-            | Self::RebaseMoveDown
-            | Self::RebaseToggleNoVerify
-            | Self::RebaseToggleDiff
-            | Self::RebaseCycleAction
-            | Self::RebasePick
-            | Self::RebaseReword
-            | Self::RebaseEdit
-            | Self::RebaseSquash
-            | Self::RebaseFixup
-            | Self::RebaseDrop => return None,
-        })
     }
 }
 

@@ -676,7 +676,14 @@ pub fn render_conflict_merge_modal(
     {
         let ed_y = body_start_y + body_h as u16;
         let blk_num = (ed.block_idx + 1).to_string();
-        let hdr_text = i18n.t_fmt("conflict_merge.inline_edit_title", &[("num", &blk_num)]);
+        let hdr_text = crate::keymap::HintArgs::new(
+            &state.config.keymap,
+            &[crate::config::KeymapScope::TextInput],
+        )
+        .value("num", blk_num)
+        .key("apply", crate::keymap::KeyAction::TextSubmit)
+        .key("close", crate::keymap::KeyAction::TextCancel)
+        .format(i18n, "conflict_merge.inline_edit_title");
         frame.render_widget(
             Paragraph::new(Span::styled(
                 truncate_to_width(&hdr_text, inner.width as usize),
@@ -738,13 +745,54 @@ pub fn render_conflict_merge_modal(
     }
 
     let hint_y = inner.bottom().saturating_sub(footer_reserved);
-    let hint_text = if cm.inline_editor.is_some() {
-        i18n.t("conflict_merge.hint_inline_edit")
-    } else if doc.is_delete_modify() {
-        i18n.t("conflict_merge.hint_delete_modify")
+    let km = &state.config.keymap;
+    let hint_owned = if cm.inline_editor.is_some() {
+        crate::keymap::HintArgs::new(km, &[crate::config::KeymapScope::TextInput])
+            .key("apply", crate::keymap::KeyAction::TextSubmit)
+            .key("close", crate::keymap::KeyAction::TextCancel)
+            .key("newline", crate::keymap::KeyAction::TextConfirm)
+            .format(i18n, "conflict_merge.hint_inline_edit")
     } else {
-        i18n.t("conflict_merge.hint")
+        let hints = crate::keymap::HintArgs::new(
+            km,
+            &[
+                crate::config::KeymapScope::Conflict,
+                crate::config::KeymapScope::Modal,
+            ],
+        )
+        .key("base", crate::keymap::KeyAction::ConflictToggleBase)
+        .key("tool", crate::keymap::KeyAction::ConflictMergetool)
+        .key("save", crate::keymap::KeyAction::ConflictSaveStage);
+        if doc.is_delete_modify() {
+            hints
+                .key("ours", crate::keymap::KeyAction::ConflictChooseOurs)
+                .key("theirs", crate::keymap::KeyAction::ConflictChooseTheirs)
+                .format(i18n, "conflict_merge.hint_delete_modify")
+        } else {
+            hints
+                .keys(
+                    "blocks",
+                    &[
+                        crate::keymap::KeyAction::ConflictNextBlock,
+                        crate::keymap::KeyAction::ConflictPrevBlock,
+                    ],
+                )
+                .key("auto", crate::keymap::KeyAction::ConflictAutoResolve)
+                .keys(
+                    "choice",
+                    &[
+                        crate::keymap::KeyAction::ConflictChooseOurs,
+                        crate::keymap::KeyAction::ConflictChooseTheirs,
+                        crate::keymap::KeyAction::ConflictChooseBoth,
+                        crate::keymap::KeyAction::ConflictChooseNeither,
+                        crate::keymap::KeyAction::ConflictChooseUnresolved,
+                    ],
+                )
+                .key("edit", crate::keymap::KeyAction::ConflictInlineEdit)
+                .format(i18n, "conflict_merge.hint")
+        }
     };
+    let hint_text = hint_owned.as_str();
     frame.render_widget(
         Paragraph::new(Span::styled(
             truncate_to_width(hint_text, inner.width as usize),

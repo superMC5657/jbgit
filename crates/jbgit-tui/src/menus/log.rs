@@ -1143,7 +1143,16 @@ pub fn log_change_menu_items(state: &AppState) -> Vec<ContextMenuItem> {
             vec![run(
                 i18n.t("menu.log_change.load_many_changes"),
                 Some('l'),
-                Some("Enter"),
+                catalog::shortcut_for_action(
+                    state,
+                    &[
+                        KeymapScope::LogChanges,
+                        KeymapScope::Log,
+                        KeymapScope::Global,
+                    ],
+                    &KeyAction::Confirm,
+                )
+                .as_deref(),
                 vec![Action::ConfirmLoadManyChanges],
             )]
         } else {

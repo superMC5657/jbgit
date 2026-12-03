@@ -803,11 +803,13 @@ impl AppState {
         if let Some(action) = hover_action {
             effects.extend(self.dispatch(action));
         }
+        let restore_filter_key = self.log_restore_filter_key();
         let mut log_ctx = crate::log_view::LogDispatchCtx {
             snap: self.repo_snapshot.as_ref(),
             branch_colors: &self.branch_colors,
             diff_caches: &self.diff_caches,
             i18n: &self.i18n,
+            restore_filter_key: &restore_filter_key,
             now,
             width: self.terminal_area.width,
             async_graph_enabled: self.async_graph_enabled,

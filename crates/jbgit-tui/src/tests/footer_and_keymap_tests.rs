@@ -3093,12 +3093,12 @@ prepend_keymap = [ { on = "<F7>", run = "dialog_opt_checkout" } ]
     ctx.i18n = Some(&i18n);
     ctx.config = Some(&cfg);
 
-    let tree_hint = ctx.t_key_hints(
+    let tree_hint = ctx.t_hints(
         "view.tree.hint",
-        &[KeymapScope::TreeBrowser, KeymapScope::Modal],
-        &[("get", KeyAction::TreeGetVersion)],
+        &ctx.hints(&[KeymapScope::TreeBrowser, KeymapScope::Modal])
+            .key("get", KeyAction::TreeGetVersion),
     );
-    assert!(tree_hint.contains("v/g get version"), "{tree_hint}");
+    assert!(tree_hint.contains("v get version"), "{tree_hint}");
 
     let checkout = ctx.t_fmt(
         "dialog.new_branch.checkout_checkbox",
@@ -3585,4 +3585,65 @@ prepend_keymap = [
         panic!("expected RebaseTodo");
     };
     assert_eq!(rt.entries[0].action, jbgit_core::TodoAction::Fixup);
+}
+
+#[test]
+fn locale_hints_never_hardcode_shortcut_key_names() {
+    // CS-6.6: shortcut keys shown in hints must come from the active keymap via
+    // `{placeholder}`s. Entries listed here mention a key name as plain prose.
+    const PROSE_ALLOWLIST: [&str; 2] = [
+        "msg_err_empty",      // "Enter a commit message" (verb)
+        "search_placeholder", // example query text
+    ];
+    for (name, src) in [
+        ("en-US", include_str!("../i18n/locales/en-US.toml")),
+        ("zh-CN", include_str!("../i18n/locales/zh-CN.toml")),
+    ] {
+        assert_eq!(
+            hardcoded_key_hints(src, &PROSE_ALLOWLIST),
+            Vec::<String>::new(),
+            "{name}"
+        );
+    }
+    // The scanner itself must flag a regression.
+    let sample = "[toast]\nfoo = \"Press Esc to close\"\n[view.x]\nhint = \"Ctrl+O open\"\n";
+    assert_eq!(hardcoded_key_hints(sample, &[]).len(), 2);
+}
+
+/// Locale entries (hints, footers, titles, prompts, toasts) whose text names a
+/// literal shortcut key instead of using a keymap `{placeholder}`.
+fn hardcoded_key_hints(src: &str, allow: &[&str]) -> Vec<String> {
+    const KEY_TOKENS: [&str; 9] = [
+        "Ctrl+", "Alt+", "Shift+", "Esc", "Enter", "Tab", "Space", "PgUp", "Del",
+    ];
+    const HINT_KEYS: [&str; 6] = ["hint", "footer", "title", "prompt", "empty", "cancel"];
+    let mut section = "";
+    let mut hits = Vec::new();
+    for line in src.lines() {
+        if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+            section = name;
+            continue;
+        }
+        let Some((key, value)) = line.split_once(" = \"") else {
+            continue;
+        };
+        let key = key.trim();
+        let is_hint = section == "toast" || HINT_KEYS.iter().any(|k| key.contains(k));
+        if !is_hint || allow.contains(&key) {
+            continue;
+        }
+        let names_key = KEY_TOKENS.iter().any(|token| {
+            value.match_indices(token).any(|(i, _)| {
+                let before = value[..i].chars().next_back();
+                let after = value[i + token.len()..].chars().next();
+                token.ends_with('+')
+                    || (!before.is_some_and(char::is_alphanumeric)
+                        && !after.is_some_and(char::is_alphanumeric))
+            })
+        });
+        if names_key {
+            hits.push(format!("[{section}] {line}"));
+        }
+    }
+    hits
 }

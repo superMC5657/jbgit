@@ -265,12 +265,16 @@ pub fn render_changes_browser(
         return;
     }
     if let Some(count) = many_changes_count {
-        let prompt = ctx.t_fmt(
+        let prompt = ctx.t_hints(
             "view.log_details.many_changes_prompt",
-            &[
-                ("count", &count.to_string()),
-                ("limit", &MAX_AGGREGATED_COMMITS.to_string()),
-            ],
+            &ctx.hints(&[
+                crate::config::KeymapScope::LogChanges,
+                crate::config::KeymapScope::Log,
+                crate::config::KeymapScope::Global,
+            ])
+            .value("count", count.to_string())
+            .value("limit", MAX_AGGREGATED_COMMITS.to_string())
+            .key("confirm", crate::keymap::KeyAction::Confirm),
         );
         let hovered = ctx.hover_target == Some(&HitTarget::ChangesLoadMany);
         let style = Style::default()

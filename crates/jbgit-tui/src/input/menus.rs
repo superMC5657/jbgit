@@ -1034,25 +1034,22 @@ pub(crate) fn build_menu_items_for_target(
                 multi_sc.as_deref(),
                 vec![Action::BranchesToggleMulti(idx)],
             ));
-            if !state.log.branches.multi.is_empty() {
-                items.push(ContextMenuItem::run(
-                    i18n.t("menu.branch.show_only_branches"),
-                    Some('s'),
-                    Some("Enter"),
-                    vec![Action::BranchesApplyFilter],
-                ));
+            let filter_label = if is_leaf && state.log.branches.multi.is_empty() {
+                i18n.t_fmt("menu.branch.show_only_branch", &[("name", &branch_name)])
             } else {
-                items.push(ContextMenuItem::run(
-                    if is_leaf {
-                        i18n.t_fmt("menu.branch.show_only_branch", &[("name", &branch_name)])
-                    } else {
-                        i18n.t("menu.branch.show_only_branches").to_string()
-                    },
-                    Some('s'),
-                    Some("Enter"),
-                    vec![Action::BranchesApplyFilter],
-                ));
-            }
+                i18n.t("menu.branch.show_only_branches").to_string()
+            };
+            let filter_sc = catalog::shortcut_for_action(
+                state,
+                &[KeymapScope::Branch, KeymapScope::Global],
+                &KeyAction::Confirm,
+            );
+            items.push(ContextMenuItem::run(
+                filter_label,
+                Some('s'),
+                filter_sc.as_deref(),
+                vec![Action::BranchesApplyFilter],
+            ));
             if is_leaf {
                 items.push(ContextMenuItem::run(
                     i18n.t("menu.branch.navigate_to_tip"),
