@@ -69,20 +69,11 @@ const COMMIT_EDITOR_ACTIONS: [KeyAction; 12] = [
     KeyAction::StashAllChanges,
 ];
 
-const ADVANCED_TOOL_ACTIONS: [KeyAction; 15] = [
-    KeyAction::CloneRepository,
-    KeyAction::CycleGpgSign,
-    KeyAction::UndoLastCommit,
-    KeyAction::OngoingContinue,
-    KeyAction::OngoingSkip,
-    KeyAction::OngoingAbort,
+const ALWAYS_IN_ADVANCED_TOOLS: [KeyAction; 6] = [
     KeyAction::ResetPaneLayout,
     KeyAction::Palette,
     KeyAction::ToggleGlyphMode,
     KeyAction::CycleGraphRenderer,
-    KeyAction::UpdateSubmodules,
-    KeyAction::Unshallow,
-    KeyAction::LogLoadMore,
     KeyAction::GitStatusProbe,
     KeyAction::StashClear,
 ];
@@ -91,8 +82,21 @@ pub const fn commit_editor_actions() -> &'static [KeyAction] {
     &COMMIT_EDITOR_ACTIONS
 }
 
-pub const fn advanced_tool_actions() -> &'static [KeyAction] {
-    &ADVANCED_TOOL_ACTIONS
+pub fn advanced_tool_actions(km: &crate::config::KeymapConfig) -> Vec<KeyAction> {
+    let is_bound = |action: &KeyAction| {
+        KeymapScope::WORKSPACE_SCOPES.iter().any(|&scope| {
+            km.bindings_for(scope)
+                .iter()
+                .any(|b| b.run == *action && b.parsed_seq().is_some())
+        })
+    };
+    KeyAction::all_active()
+        .into_iter()
+        .filter(|action| {
+            action.is_workspace_command()
+                && (!is_bound(action) || ALWAYS_IN_ADVANCED_TOOLS.contains(action))
+        })
+        .collect()
 }
 
 pub fn context_mode(state: &AppState) -> ContextMode {
@@ -123,29 +127,30 @@ pub fn context_mode(state: &AppState) -> ContextMode {
 
 pub fn filter_editing_hints(state: &AppState) -> Vec<StructuralHint> {
     let t = |k: &str| state.i18n.t(k).to_string();
+    let km = &state.config.keymap;
     vec![
         StructuralHint {
-            key: "Enter".into(),
+            key: km.hint_key(&[KeymapScope::TextInput], &KeyAction::TextConfirm),
             label: t("view.footer.pill.apply"),
             action: None,
         },
         StructuralHint {
-            key: "Esc".into(),
+            key: km.hint_key(&[KeymapScope::TextInput], &KeyAction::TextCancel),
             label: t("view.footer.pill.cancel"),
             action: None,
         },
         StructuralHint {
-            key: "Alt+R".into(),
+            key: km.hint_key(&[KeymapScope::FilterBar], &KeyAction::FilterToggleRegex),
             label: t("view.footer.pill.regex"),
             action: None,
         },
         StructuralHint {
-            key: "Alt+C".into(),
+            key: km.hint_key(&[KeymapScope::FilterBar], &KeyAction::FilterToggleCase),
             label: t("view.footer.pill.case"),
             action: None,
         },
         StructuralHint {
-            key: "Tab".into(),
+            key: km.hint_key(&[KeymapScope::FilterBar], &KeyAction::FocusNext),
             label: t("view.footer.pill.filter_chips"),
             action: None,
         },
@@ -154,25 +159,29 @@ pub fn filter_editing_hints(state: &AppState) -> Vec<StructuralHint> {
 
 pub fn filter_bar_nav_hints(state: &AppState) -> Vec<StructuralHint> {
     let t = |k: &str| state.i18n.t(k).to_string();
-    // Priority-mode controls in `route_log_priority_key` (not user-rebindable).
+    let km = &state.config.keymap;
     vec![
         StructuralHint {
-            key: "←/→/Tab".into(),
+            key: km.hint_keys_joined(
+                &[KeymapScope::FilterBar],
+                &[KeyAction::FocusPrev, KeyAction::FocusNext],
+                "/",
+            ),
             label: t("view.footer.pill.focus_next"),
             action: None,
         },
         StructuralHint {
-            key: "Enter".into(),
+            key: km.hint_key(&[KeymapScope::FilterBar], &KeyAction::Confirm),
             label: t("view.footer.pill.apply"),
             action: None,
         },
         StructuralHint {
-            key: "Del".into(),
+            key: km.hint_key(&[KeymapScope::FilterBar], &KeyAction::FilterBarClear),
             label: t("view.footer.pill.clear_item"),
             action: None,
         },
         StructuralHint {
-            key: "Esc".into(),
+            key: km.hint_key(&[KeymapScope::FilterBar], &KeyAction::FilterBarBlur),
             label: t("view.footer.pill.back"),
             action: None,
         },
@@ -181,6 +190,7 @@ pub fn filter_bar_nav_hints(state: &AppState) -> Vec<StructuralHint> {
 
 pub fn branch_speed_search_hints(state: &AppState) -> Vec<StructuralHint> {
     let t = |k: &str| state.i18n.t(k).to_string();
+    let km = &state.config.keymap;
     vec![
         StructuralHint {
             key: t("view.footer.pill.type_key"),
@@ -188,12 +198,12 @@ pub fn branch_speed_search_hints(state: &AppState) -> Vec<StructuralHint> {
             action: None,
         },
         StructuralHint {
-            key: "Enter".into(),
+            key: km.hint_key(&[KeymapScope::TextInput], &KeyAction::TextConfirm),
             label: t("view.footer.pill.apply"),
             action: None,
         },
         StructuralHint {
-            key: "Esc".into(),
+            key: km.hint_key(&[KeymapScope::TextInput], &KeyAction::TextCancel),
             label: t("view.footer.pill.cancel"),
             action: None,
         },
@@ -202,15 +212,20 @@ pub fn branch_speed_search_hints(state: &AppState) -> Vec<StructuralHint> {
 
 pub fn commit_editor_structural_hints(state: &AppState, editing_author: bool) -> StructuralHint {
     let t = |k: &str| state.i18n.t(k).to_string();
+    let km = &state.config.keymap;
     if editing_author {
         StructuralHint {
-            key: "Enter/Esc".into(),
+            key: km.hint_keys_joined(
+                &[KeymapScope::TextInput],
+                &[KeyAction::TextConfirm, KeyAction::TextCancel],
+                "/",
+            ),
             label: t("view.footer.pill.apply"),
             action: None,
         }
     } else {
         StructuralHint {
-            key: "Esc".into(),
+            key: km.hint_key(&[KeymapScope::TextInput], &KeyAction::TextCancel),
             label: state.i18n.t("help.action.back_to_changes").to_string(),
             action: None,
         }
@@ -220,6 +235,8 @@ pub fn commit_editor_structural_hints(state: &AppState, editing_author: bool) ->
 pub fn normal_structural_hints(state: &AppState) -> NormalStructuralHints {
     let t = |k: &str| state.i18n.t(k).to_string();
     let km = &state.config.keymap;
+    let confirm_key = km.hint_key(&[KeymapScope::Global], &KeyAction::Confirm);
+    let cancel_key = km.hint_key(&[KeymapScope::Global], &KeyAction::Cancel);
     let in_branch_tree =
         state.active_tab == WorkspaceTab::Log && state.focused_pane == PaneId::LogBranchesTree;
     let filter_speed_search = in_branch_tree && km.tree_speed_search;
@@ -233,26 +250,26 @@ pub fn normal_structural_hints(state: &AppState) -> NormalStructuralHints {
     } else if state.active_tab == WorkspaceTab::Log && state.focused_pane == PaneId::LogCommitTable
     {
         Some(StructuralHint {
-            key: "Enter".into(),
+            key: confirm_key.clone(),
             label: t("view.footer.pill.changes"),
             action: None,
         })
     } else if in_branch_tree {
         Some(StructuralHint {
-            key: "Enter".into(),
+            key: confirm_key.clone(),
             label: t("view.footer.pill.filter"),
             action: None,
         })
     } else if state.active_tab == WorkspaceTab::Log && state.focused_pane == PaneId::LogChangesTree
     {
         Some(StructuralHint {
-            key: "Enter".into(),
+            key: confirm_key.clone(),
             label: t("view.footer.pill.diff"),
             action: None,
         })
     } else if state.active_tab == WorkspaceTab::Stash && state.focused_pane == PaneId::StashList {
         Some(StructuralHint {
-            key: "Enter".into(),
+            key: confirm_key.clone(),
             label: t("view.footer.pill.inspect"),
             action: None,
         })
@@ -260,7 +277,7 @@ pub fn normal_structural_hints(state: &AppState) -> NormalStructuralHints {
         && state.focused_pane == PaneId::ConsoleCommandList
     {
         Some(StructuralHint {
-            key: "Enter".into(),
+            key: confirm_key.clone(),
             label: t("view.footer.pill.detail"),
             action: None,
         })
@@ -277,7 +294,7 @@ pub fn normal_structural_hints(state: &AppState) -> NormalStructuralHints {
             | PaneId::ConsoleOutputDetail
     ) {
         Some(StructuralHint {
-            key: "Esc".into(),
+            key: cancel_key.clone(),
             label: t("view.footer.pill.back"),
             action: None,
         })
@@ -289,7 +306,7 @@ pub fn normal_structural_hints(state: &AppState) -> NormalStructuralHints {
             .is_some_and(|r| !r.is_container())
     {
         Some(StructuralHint {
-            key: "Enter".into(),
+            key: confirm_key,
             label: t("view.footer.pill.diff"),
             action: None,
         })
@@ -301,7 +318,7 @@ pub fn normal_structural_hints(state: &AppState) -> NormalStructuralHints {
         && state.focused_pane == PaneId::ConsoleOutputDetail
     {
         Some(StructuralHint {
-            key: "Esc".into(),
+            key: cancel_key,
             label: t("help.action.back_to_commands"),
             action: None,
         })
@@ -388,7 +405,12 @@ pub fn is_action_applicable(run: &KeyAction, state: &AppState) -> bool {
         return matches!(
             run,
             KeyAction::Quit
+                | KeyAction::ForceQuit
                 | KeyAction::Help
+                | KeyAction::Cancel
+                | KeyAction::PageDown
+                | KeyAction::PageUp
+                | KeyAction::DiffPageDown
                 | KeyAction::CursorDown
                 | KeyAction::CursorUp
                 | KeyAction::GotoTop
@@ -403,6 +425,8 @@ pub fn is_action_applicable(run: &KeyAction, state: &AppState) -> bool {
                 | KeyAction::ToggleDiffSoftWrap
                 | KeyAction::DiffScrollLeft
                 | KeyAction::DiffScrollRight
+                | KeyAction::DiffScrollLeftFast
+                | KeyAction::DiffScrollRightFast
                 | KeyAction::DiffSearch
                 | KeyAction::DiffSearchNext
                 | KeyAction::DiffSearchPrev
@@ -416,11 +440,85 @@ pub fn is_action_applicable(run: &KeyAction, state: &AppState) -> bool {
 
     match run {
         KeyAction::Noop | KeyAction::Unknown(_) => false,
+        KeyAction::ForceQuit => true,
         KeyAction::ContextMenu => match state.focused_pane {
             PaneId::CommitMessageEditor | PaneId::ConsoleOutputDetail => false,
             PaneId::LogDetailsDiff => state.log.details.diff_preview,
             _ => true,
         },
+        KeyAction::Confirm => matches!(
+            state.focused_pane,
+            PaneId::LogBranchesTree
+                | PaneId::LogCommitTable
+                | PaneId::LogChangesTree
+                | PaneId::CommitChangesTree
+                | PaneId::StashList
+                | PaneId::ConsoleCommandList
+        ),
+        KeyAction::Cancel => match state.focused_pane {
+            PaneId::LogBranchesTree
+            | PaneId::LogChangesTree
+            | PaneId::LogDetailsDiff
+            | PaneId::ConsoleOutputDetail
+            | PaneId::StashDiffPreview
+            | PaneId::CommitDiffPreview => true,
+            PaneId::LogCommitTable => {
+                state.log.graph.has_multi_selection()
+                    || state.log.branch_compare.is_some()
+                    || state.log.filter.saved_before_dir_history.is_some()
+            }
+            PaneId::CommitChangesTree => !state.stage_workbench.multi_selected().is_empty(),
+            _ => false,
+        },
+        KeyAction::PageDown | KeyAction::PageUp => matches!(
+            state.focused_pane,
+            PaneId::LogBranchesTree
+                | PaneId::LogCommitTable
+                | PaneId::LogChangesTree
+                | PaneId::LogDetailsDiff
+                | PaneId::CommitChangesTree
+                | PaneId::CommitDiffPreview
+                | PaneId::StashList
+                | PaneId::StashDiffPreview
+                | PaneId::ConsoleCommandList
+                | PaneId::ConsoleOutputDetail
+        ),
+        KeyAction::NavLeft | KeyAction::NavRight => {
+            if !is_diff_focused(state)
+                && matches!(
+                    state.focused_pane,
+                    PaneId::LogBranchesTree
+                        | PaneId::LogCommitTable
+                        | PaneId::LogChangesTree
+                        | PaneId::CommitChangesTree
+                )
+            {
+                true
+            } else if state.active_tab == WorkspaceTab::Stash
+                && state.focused_pane == PaneId::StashList
+            {
+                matches!(run, KeyAction::NavRight)
+            } else if state.active_tab == WorkspaceTab::Stash
+                && state.focused_pane == PaneId::StashDiffPreview
+            {
+                is_stash_changes_dir_selected(state)
+            } else {
+                false
+            }
+        }
+        KeyAction::ExtendSelectionDown | KeyAction::ExtendSelectionUp => matches!(
+            state.focused_pane,
+            PaneId::LogBranchesTree | PaneId::LogCommitTable | PaneId::CommitChangesTree
+        ),
+        KeyAction::CursorDownOnly | KeyAction::CursorUpOnly | KeyAction::GotoSecondParent => {
+            state.active_tab == WorkspaceTab::Log && state.focused_pane == PaneId::LogCommitTable
+        }
+        KeyAction::DiffScrollLeftFast | KeyAction::DiffScrollRightFast => is_diff_focused(state),
+        KeyAction::DiffPageDown => {
+            is_log_diff_zoomed(state)
+                || (state.active_tab == WorkspaceTab::Stash
+                    && state.focused_pane == PaneId::StashDiffPreview)
+        }
         KeyAction::Quit
         | KeyAction::Help
         | KeyAction::Refresh
@@ -613,11 +711,24 @@ pub fn is_action_applicable(run: &KeyAction, state: &AppState) -> bool {
         | KeyAction::FilterDate
         | KeyAction::FilterPaths
         | KeyAction::ClearLogFilters
-        | KeyAction::OpenPresentationMenu
         | KeyAction::ToggleNoMerges
         | KeyAction::ToggleLinearBek
-        | KeyAction::OpenReflog
         | KeyAction::ToggleBranchesPane => state.active_tab == WorkspaceTab::Log,
+        KeyAction::OpenReflog => {
+            state.active_tab == WorkspaceTab::Log
+                && matches!(
+                    state.focused_pane,
+                    PaneId::LogCommitTable | PaneId::LogBranchesTree
+                )
+        }
+        KeyAction::OpenPresentationMenu => {
+            state.active_tab == WorkspaceTab::Log
+                && (matches!(
+                    state.focused_pane,
+                    PaneId::LogCommitTable | PaneId::LogBranchesTree
+                ) || (state.focused_pane == PaneId::LogDetailsDiff
+                    && !state.log.details.diff_preview))
+        }
         KeyAction::MaximizeCommitMessage => {
             state.active_tab == WorkspaceTab::Log
                 && (state.focused_pane == PaneId::LogCommitTable
@@ -715,6 +826,164 @@ pub fn is_action_applicable(run: &KeyAction, state: &AppState) -> bool {
                 | PaneId::ConsoleCommandList
                 | PaneId::ConsoleOutputDetail
         ),
+        _ => false,
+    }
+}
+
+fn diff_scroll_half_page(state: &AppState) -> isize {
+    if is_log_diff_zoomed(state) {
+        state.terminal_area.height.max(6) as isize / 2
+    } else if state.focused_pane == PaneId::LogDetailsDiff {
+        state.log.graph.last_viewport_h.max(4) as isize / 2
+    } else {
+        10
+    }
+}
+
+fn pane_page_actions(state: &AppState, down: bool) -> Vec<Action> {
+    let dir = if down { 1 } else { -1 };
+    match state.focused_pane {
+        PaneId::LogBranchesTree => vec![Action::ScrollBranches(10 * dir)],
+        PaneId::LogCommitTable => vec![Action::LogPage { half: false, down }],
+        PaneId::LogChangesTree => vec![Action::ChangesMove(ChangesHost::Log, 10 * dir)],
+        PaneId::LogDetailsDiff if state.log.details.diff_preview => {
+            vec![Action::DiffScroll(
+                DiffScope::Log,
+                diff_scroll_half_page(state) * dir,
+            )]
+        }
+        PaneId::LogDetailsDiff => vec![Action::ScrollDetails(10 * dir)],
+        PaneId::CommitChangesTree => vec![Action::ScrollCommitStage(10 * dir)],
+        PaneId::CommitDiffPreview => vec![Action::StageDiffMoveCursor(10 * dir)],
+        PaneId::StashList => vec![Action::StashMove(10 * dir)],
+        PaneId::StashDiffPreview => vec![Action::DiffScroll(DiffScope::Stash, 10 * dir)],
+        PaneId::ConsoleCommandList => vec![Action::ScrollConsoleList(10 * dir)],
+        PaneId::ConsoleOutputDetail => {
+            vec![Action::ScrollConsoleOutput(state.console_page_step() * dir)]
+        }
+        PaneId::CommitMessageEditor => Vec::new(),
+    }
+}
+
+fn confirm_pane_actions(state: &AppState) -> Vec<Action> {
+    match state.focused_pane {
+        PaneId::LogBranchesTree => vec![Action::BranchesApplyFilter],
+        PaneId::LogCommitTable => {
+            if state.log.graph.is_cursor_on_load_more()
+                || (state.log.graph.visible_count() == 0
+                    && state
+                        .repo_snapshot
+                        .as_ref()
+                        .is_some_and(|s| s.has_more_commits))
+            {
+                vec![Action::LoadMoreCommits]
+            } else if let Some(oid) = state
+                .log
+                .graph
+                .cached
+                .as_ref()
+                .and_then(|c| c.visible.bek_merge_at_row(state.log.graph.selected_idx))
+            {
+                vec![Action::GraphExpandBekMerge(oid)]
+            } else if state.log.details.many_changes_blocked.is_some() {
+                vec![
+                    Action::FocusPane(PaneId::LogChangesTree),
+                    Action::ConfirmLoadManyChanges,
+                ]
+            } else {
+                vec![Action::FocusPane(PaneId::LogChangesTree)]
+            }
+        }
+        PaneId::LogChangesTree => {
+            if state.log.details.many_changes_blocked.is_some() {
+                return vec![Action::ConfirmLoadManyChanges];
+            }
+            let row = state
+                .log
+                .details
+                .change_rows(&state.diff_caches)
+                .get(state.log.details.changes.selected)
+                .map(|r| (matches!(r.kind, ChangeRowKind::Dir { .. }), r.expanded));
+            match row {
+                Some((true, expanded)) => vec![Action::ChangesExpand(ChangesHost::Log, !expanded)],
+                Some((false, _)) => {
+                    let mut acts = Vec::new();
+                    if !state.log.details.diff_preview {
+                        acts.push(Action::ToggleDiffPreview);
+                    }
+                    acts.push(Action::FocusPane(PaneId::LogDetailsDiff));
+                    acts
+                }
+                None => Vec::new(),
+            }
+        }
+        PaneId::CommitChangesTree => {
+            let sel = state.stage_workbench.selected_idx();
+            match state.stage_workbench.selected_row() {
+                Some(r) if r.is_container() => vec![Action::StageToggleRow(sel)],
+                Some(_) => vec![Action::FocusPane(PaneId::CommitDiffPreview)],
+                None => Vec::new(),
+            }
+        }
+        PaneId::StashList => vec![Action::FocusPane(PaneId::StashDiffPreview)],
+        PaneId::ConsoleCommandList => vec![Action::FocusPane(PaneId::ConsoleOutputDetail)],
+        _ => Vec::new(),
+    }
+}
+
+fn cancel_pane_actions(state: &AppState) -> Vec<Action> {
+    if is_log_diff_zoomed(state) {
+        if state.log.details.diff.search.active {
+            return vec![Action::DiffSearchClose(DiffScope::Log)];
+        }
+        return vec![Action::ZoomDiff(false)];
+    }
+    match state.focused_pane {
+        PaneId::LogBranchesTree => vec![Action::BranchesEscape],
+        PaneId::LogCommitTable => {
+            if state.log.graph.has_multi_selection() {
+                vec![Action::ClearLogMultiSelection]
+            } else if state.log.branch_compare.is_some() {
+                vec![Action::CloseBranchCompare]
+            } else if state.log.filter.saved_before_dir_history.is_some() {
+                vec![Action::RestorePreDirHistoryFilter]
+            } else {
+                Vec::new()
+            }
+        }
+        PaneId::LogChangesTree => vec![Action::FocusPane(PaneId::LogCommitTable)],
+        PaneId::LogDetailsDiff if state.log.details.diff_preview => {
+            if state.log.details.diff.search.active {
+                vec![Action::DiffSearchClose(DiffScope::Log)]
+            } else {
+                vec![
+                    Action::ToggleDiffPreview,
+                    Action::FocusPane(PaneId::LogChangesTree),
+                ]
+            }
+        }
+        PaneId::LogDetailsDiff => vec![Action::FocusPane(PaneId::LogCommitTable)],
+        PaneId::ConsoleOutputDetail => vec![Action::FocusPane(PaneId::ConsoleCommandList)],
+        PaneId::CommitChangesTree if !state.stage_workbench.multi_selected().is_empty() => {
+            vec![Action::StageClearMultiSelection]
+        }
+        PaneId::CommitDiffPreview => {
+            if state.stage_workbench.diff_search().active {
+                vec![Action::DiffSearchClose(DiffScope::Stage)]
+            } else if state.stage_workbench.visual_anchor_row().is_some() {
+                vec![Action::StageDiffToggleVisual]
+            } else {
+                vec![Action::FocusPane(PaneId::CommitChangesTree)]
+            }
+        }
+        PaneId::StashDiffPreview => {
+            if state.stash.diff().search.active {
+                vec![Action::DiffSearchClose(DiffScope::Stash)]
+            } else {
+                vec![Action::FocusPane(PaneId::StashList)]
+            }
+        }
+        _ => Vec::new(),
     }
 }
 
@@ -722,8 +991,72 @@ pub fn execute_action(run: &KeyAction, state: &AppState) -> Option<Vec<Action>> 
     match run {
         KeyAction::Noop | KeyAction::Unknown(_) => Some(Vec::new()),
 
-        // ── Global ──
-        KeyAction::Quit => Some(vec![Action::Quit]),
+        // ── Global & structural ──
+        KeyAction::Quit | KeyAction::ForceQuit => Some(vec![Action::Quit]),
+        KeyAction::Confirm => Some(confirm_pane_actions(state)),
+        KeyAction::Cancel => Some(cancel_pane_actions(state)),
+        KeyAction::PageDown => Some(pane_page_actions(state, true)),
+        KeyAction::PageUp => Some(pane_page_actions(state, false)),
+        KeyAction::DiffPageDown => Some(if is_log_diff_zoomed(state) {
+            vec![Action::DiffScroll(
+                DiffScope::Log,
+                diff_scroll_half_page(state),
+            )]
+        } else {
+            vec![Action::DiffScroll(DiffScope::Stash, 10)]
+        }),
+        KeyAction::NavLeft => match state.focused_pane {
+            PaneId::LogBranchesTree => Some(vec![Action::BranchesExpand(false)]),
+            PaneId::LogCommitTable => Some(vec![Action::GoToChild]),
+            PaneId::LogChangesTree => Some(vec![Action::ChangesExpand(ChangesHost::Log, false)]),
+            PaneId::CommitChangesTree => Some(vec![Action::StageExpand(false)]),
+            PaneId::StashDiffPreview => {
+                Some(vec![Action::ChangesExpand(ChangesHost::Stash, false)])
+            }
+            _ => Some(Vec::new()),
+        },
+        KeyAction::NavRight => match state.focused_pane {
+            PaneId::LogBranchesTree => Some(vec![Action::BranchesExpand(true)]),
+            PaneId::LogCommitTable => Some(vec![Action::GoToParentSmart]),
+            PaneId::LogChangesTree => Some(vec![Action::ChangesExpand(ChangesHost::Log, true)]),
+            PaneId::CommitChangesTree => Some(vec![Action::StageExpand(true)]),
+            PaneId::StashList => Some(vec![Action::FocusPane(PaneId::StashDiffPreview)]),
+            PaneId::StashDiffPreview => Some(vec![Action::ChangesExpand(ChangesHost::Stash, true)]),
+            _ => Some(Vec::new()),
+        },
+        KeyAction::ExtendSelectionDown => match state.focused_pane {
+            PaneId::LogBranchesTree => Some(vec![Action::BranchesExtendMulti(1)]),
+            PaneId::LogCommitTable => Some(vec![Action::ExtendLogSelection(1)]),
+            PaneId::CommitChangesTree => Some(vec![Action::StageExtendMulti(1)]),
+            _ => Some(Vec::new()),
+        },
+        KeyAction::ExtendSelectionUp => match state.focused_pane {
+            PaneId::LogBranchesTree => Some(vec![Action::BranchesExtendMulti(-1)]),
+            PaneId::LogCommitTable => Some(vec![Action::ExtendLogSelection(-1)]),
+            PaneId::CommitChangesTree => Some(vec![Action::StageExtendMulti(-1)]),
+            _ => Some(Vec::new()),
+        },
+        KeyAction::CursorDownOnly => Some(vec![Action::MoveLogCursorOnly(1)]),
+        KeyAction::CursorUpOnly => Some(vec![Action::MoveLogCursorOnly(-1)]),
+        KeyAction::GotoSecondParent => {
+            let parents = state
+                .log_commit_at(state.log.graph.selected_idx)
+                .map_or(0, |c| c.parents.len());
+            if parents > 2 {
+                Some(vec![Action::OpenPopup {
+                    kind: PopupKind::ChooseParent,
+                    initial_query: String::new(),
+                }])
+            } else {
+                Some(vec![Action::GoToParent(1)])
+            }
+        }
+        KeyAction::DiffScrollLeftFast => {
+            Some(vec![Action::DiffScrollHoriz(diff_scope(state), -16)])
+        }
+        KeyAction::DiffScrollRightFast => {
+            Some(vec![Action::DiffScrollHoriz(diff_scope(state), 16)])
+        }
         KeyAction::Help => Some(vec![Action::OpenPopup {
             kind: PopupKind::ShortcutsHelp,
             initial_query: String::new(),
@@ -1415,6 +1748,7 @@ pub fn execute_action(run: &KeyAction, state: &AppState) -> Option<Vec<Action>> 
             state,
             StashButton::Clear,
         )),
+        _ => None,
     }
 }
 
@@ -2089,22 +2423,20 @@ pub enum AnnotateCommand {
 }
 
 impl AnnotateCommand {
-    pub const fn shortcut(self) -> &'static str {
+    pub const fn key_action(self) -> Option<KeyAction> {
         match self {
-            Self::SelectionHistory => "H",
-            Self::PreviousRev => "p",
-            Self::ThisRev => "r",
-            Self::ToggleDiff => "d",
-            Self::ToggleCommitDetails => "i",
-            Self::IgnoreWhitespace => "w",
-            Self::DetectMoves => "m",
-            Self::ToggleDateMode => "D",
-            Self::CycleColorMode => "C",
-            Self::ToggleHashColumn => "",
-            Self::ToggleAuthorColumn => "",
-            Self::ToggleDateColumn => "",
-            Self::LocateInLog => "Enter",
-            Self::CopyHash => "y",
+            Self::SelectionHistory => Some(KeyAction::AnnotateSelectionHistory),
+            Self::PreviousRev => Some(KeyAction::AnnotatePreviousRev),
+            Self::ThisRev => Some(KeyAction::AnnotateThisRev),
+            Self::ToggleDiff => Some(KeyAction::AnnotateToggleDiff),
+            Self::ToggleCommitDetails => Some(KeyAction::AnnotateToggleDetails),
+            Self::IgnoreWhitespace => Some(KeyAction::AnnotateIgnoreWhitespace),
+            Self::DetectMoves => Some(KeyAction::AnnotateDetectMoves),
+            Self::ToggleDateMode => Some(KeyAction::AnnotateToggleDateMode),
+            Self::CycleColorMode => Some(KeyAction::AnnotateCycleColorMode),
+            Self::ToggleHashColumn | Self::ToggleAuthorColumn | Self::ToggleDateColumn => None,
+            Self::LocateInLog => Some(KeyAction::Confirm),
+            Self::CopyHash => Some(KeyAction::CopyHash),
         }
     }
 
@@ -2124,24 +2456,6 @@ impl AnnotateCommand {
             Self::ToggleDateColumn => Action::AnnotateToggleDateColumn,
             Self::LocateInLog => Action::AnnotateJumpToLog,
             Self::CopyHash => Action::AnnotateCopyHash,
-        }
-    }
-
-    pub fn from_key(code: crossterm::event::KeyCode) -> Option<Self> {
-        use crossterm::event::KeyCode;
-        match code {
-            KeyCode::Char('H') => Some(Self::SelectionHistory),
-            KeyCode::Char('p') => Some(Self::PreviousRev),
-            KeyCode::Char('r') => Some(Self::ThisRev),
-            KeyCode::Char('d') => Some(Self::ToggleDiff),
-            KeyCode::Char('i') => Some(Self::ToggleCommitDetails),
-            KeyCode::Char('w') => Some(Self::IgnoreWhitespace),
-            KeyCode::Char('m') => Some(Self::DetectMoves),
-            KeyCode::Char('D') => Some(Self::ToggleDateMode),
-            KeyCode::Char('C') => Some(Self::CycleColorMode),
-            KeyCode::Enter => Some(Self::LocateInLog),
-            KeyCode::Char('y') => Some(Self::CopyHash),
-            _ => None,
         }
     }
 }

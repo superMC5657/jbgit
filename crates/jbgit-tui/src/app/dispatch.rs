@@ -602,7 +602,9 @@ impl AppState {
             Action::DialogKey(key) => {
                 let i18n = self.i18n.clone();
                 let outcome = match self.modal_stack.last_mut() {
-                    Some(ModalLayer::Dialog(d)) => crate::dialogs::route_dialog_key(d, &key, &i18n),
+                    Some(ModalLayer::Dialog(d)) => {
+                        crate::dialogs::route_dialog_key(d, &key, &i18n, &self.config.keymap)
+                    }
                     _ => crate::dialogs::DialogKey::None,
                 };
                 match outcome {
@@ -838,11 +840,6 @@ impl AppState {
             Action::CommitEditorFocusBody => {
                 self.stage_workbench.focus_author_done();
                 self.focused_pane = PaneId::CommitMessageEditor;
-            }
-            Action::FileHistorySetPendingG(at) => {
-                if let Some(fh) = self.modal_stack.file_history_mut() {
-                    fh.pending_g = at;
-                }
             }
             Action::PopModal => {
                 self.menu_hover = None;
@@ -2175,11 +2172,6 @@ impl AppState {
             Action::AnnotateGotoLineCancel => {
                 if let Some(ann) = self.modal_stack.annotate_mut() {
                     ann.goto_line_input = None;
-                }
-            }
-            Action::AnnotateSetPendingG(at) => {
-                if let Some(ann) = self.modal_stack.annotate_mut() {
-                    ann.pending_g = *at;
                 }
             }
             Action::AnnotateEscape => {

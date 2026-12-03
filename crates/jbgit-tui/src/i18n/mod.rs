@@ -1022,9 +1022,14 @@ custom_extra = "自定义内容"
         }
         let en_affected = en.t("view.log_details.no_affected_changes");
         let zh_affected = zh.t("view.log_details.no_affected_changes");
-        assert!(en_affected.contains("z a"), "en-US: {en_affected}");
+        assert!(
+            en_affected.contains("press '{key}'"),
+            "en-US: {en_affected}"
+        );
+        assert!(!en_affected.contains("z a"), "en-US: {en_affected}");
         assert!(!en_affected.contains("press 'a'"), "en-US: {en_affected}");
-        assert!(zh_affected.contains("z a"), "zh-CN: {zh_affected}");
+        assert!(zh_affected.contains("按 {key}"), "zh-CN: {zh_affected}");
+        assert!(!zh_affected.contains("z a"), "zh-CN: {zh_affected}");
         assert!(!zh_affected.contains("按 a"), "zh-CN: {zh_affected}");
     }
 

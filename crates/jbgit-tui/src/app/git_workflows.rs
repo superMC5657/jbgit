@@ -529,44 +529,75 @@ impl AppState {
             }
             Action::ConflictInlineEditKey(key) => {
                 let mut notice = None;
+                let matched = self
+                    .config
+                    .keymap
+                    .match_key_in_scopes(&[crate::config::KeymapScope::TextInput], key, |a| {
+                        matches!(
+                            a,
+                            crate::keymap::KeyAction::TextSubmit
+                                | crate::keymap::KeyAction::TextNewline
+                                | crate::keymap::KeyAction::TextCancel
+                                | crate::keymap::KeyAction::TextConfirm
+                                | crate::keymap::KeyAction::TextBackspace
+                                | crate::keymap::KeyAction::TextDelete
+                                | crate::keymap::KeyAction::TextMoveLeft
+                                | crate::keymap::KeyAction::TextMoveRight
+                                | crate::keymap::KeyAction::TextMoveUp
+                                | crate::keymap::KeyAction::TextMoveDown
+                                | crate::keymap::KeyAction::TextMoveHome
+                                | crate::keymap::KeyAction::TextMoveEnd
+                                | crate::keymap::KeyAction::TextComplete
+                        )
+                    })
+                    .cloned();
                 if let Some(cm) = self.modal_stack.conflict_merge_mut()
                     && let Some(ed) = cm.inline_editor.as_mut()
                 {
                     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
                     let alt = key.modifiers.contains(KeyModifiers::ALT);
-                    let is_commit = matches!(key.code, KeyCode::F(2))
-                        || (ctrl && matches!(key.code, KeyCode::Char('s') | KeyCode::Enter))
-                        || (alt && key.code == KeyCode::Enter);
-                    if is_commit {
-                        let edited = cm.inline_editor.take().expect("checked is_some");
-                        if let Some(doc) = &mut cm.doc {
-                            doc.set_choice(
-                                edited.block_idx,
-                                ConflictChoice::Custom(edited.lines),
-                            );
-                            if edited.block_idx + 1 < doc.conflict_count {
-                                cm.selected_block = edited.block_idx + 1;
-                                cm.ensure_selected_block_visible();
+                    match matched {
+                        Some(
+                            crate::keymap::KeyAction::TextSubmit
+                            | crate::keymap::KeyAction::TextNewline,
+                        ) => {
+                            let edited = cm.inline_editor.take().expect("checked is_some");
+                            if let Some(doc) = &mut cm.doc {
+                                doc.set_choice(
+                                    edited.block_idx,
+                                    ConflictChoice::Custom(edited.lines),
+                                );
+                                if edited.block_idx + 1 < doc.conflict_count {
+                                    cm.selected_block = edited.block_idx + 1;
+                                    cm.ensure_selected_block_visible();
+                                }
+                            }
+                            notice = Some(self.i18n.t("toast.conflict_inline_applied").to_string());
+                        }
+                        Some(crate::keymap::KeyAction::TextCancel) => {
+                            cm.inline_editor = None;
+                        }
+                        Some(crate::keymap::KeyAction::TextConfirm) => ed.insert_newline(),
+                        Some(crate::keymap::KeyAction::TextBackspace) => ed.backspace(),
+                        Some(crate::keymap::KeyAction::TextDelete) => ed.delete_forward(),
+                        Some(crate::keymap::KeyAction::TextMoveLeft) => ed.move_left(),
+                        Some(crate::keymap::KeyAction::TextMoveRight) => ed.move_right(),
+                        Some(crate::keymap::KeyAction::TextMoveUp) => ed.move_up(),
+                        Some(crate::keymap::KeyAction::TextMoveDown) => ed.move_down(),
+                        Some(crate::keymap::KeyAction::TextMoveHome) => ed.move_home(),
+                        Some(crate::keymap::KeyAction::TextMoveEnd) => ed.move_end(),
+                        Some(crate::keymap::KeyAction::TextComplete) => ed.insert_text("    "),
+                        _ => {
+                            if let KeyCode::Char(c) = key.code
+                                && !ctrl
+                                && !alt
+                                && !c.is_control()
+                            {
+                                ed.insert_char(c);
                             }
                         }
-                        notice = Some(self.i18n.t("toast.conflict_inline_applied").to_string());
-                    } else if key.code == KeyCode::Esc {
-                        cm.inline_editor = None;
-                    } else {
-                        match key.code {
-                            KeyCode::Enter => ed.insert_newline(),
-                            KeyCode::Backspace => ed.backspace(),
-                            KeyCode::Delete => ed.delete_forward(),
-                            KeyCode::Left => ed.move_left(),
-                            KeyCode::Right => ed.move_right(),
-                            KeyCode::Up => ed.move_up(),
-                            KeyCode::Down => ed.move_down(),
-                            KeyCode::Home => ed.move_home(),
-                            KeyCode::End => ed.move_end(),
-                            KeyCode::Tab => ed.insert_text("    "),
-                            KeyCode::Char(c) if !ctrl && !alt => ed.insert_char(c),
-                            _ => {}
-                        }
+                    }
+                    if let Some(ed) = cm.inline_editor.as_mut() {
                         let tab_size = self.config.jbgit.diff.tab_size;
                         ed.ensure_cursor_visible_with_tab(60, 5, tab_size);
                     }

@@ -1,8 +1,10 @@
-# jbgit 快捷键预设：default（四层金字塔零冲突默认底表）
-# 1. 宇宙通用键：q / ? / . / / / 1-4 / Tab / Enter / Esc / j,k / g g,G
-# 2. 大写字母 = 全局仓库级动作（B/F/L/P/U/R/O/W/C）
-# 3. 小写字母 = 当前面板局部动作（跨面板同义同键，零全局冲突）
-# 4. g / z 前缀 = Which-Key 低频高级操作与视图折叠开关
+# jbgit 快捷键预设：default（三层零冲突单键默认底表）
+# 1. 骨架通用键：q / ? / . / / / 1-4 / Tab / Enter / Esc / j,k / g,G / < > - + =
+# 2. 大写单键 = 全局仓库级动作（B/F/L/P/U/R/O/W/C），全界面零遮蔽
+# 3. 小写单键 = 当前面板局部动作（零多键和弦、无局部大写单键，导航配对 G/N 除外）
+#    低频操作统一收口至 . 上下文菜单、p 视图展示菜单与 ? 命令面板
+#    禁止与系统/终端冲突的高危修饰组合（Ctrl+Shift / Alt+Shift / Ctrl+Alt / Ctrl+Enter / Alt+Enter / Ctrl+M / Ctrl+I / Ctrl+`）
+#    （底层引擎仍支持用户在自定义 keymaps/*.toml 中绑定多键序列与 Which-Key）
 # 所有其他预设（jetbrains / vim / 自定义预设）均以此文件作为基础底表。
 # 放置在配置目录的 keymaps/default.toml 中可覆写或替换内置默认映射。
 
@@ -15,64 +17,50 @@ footer_max_lines = 1
 [global]
 key_bindings = [
     { on = [ "q" ], run = "quit", desc = "退出 jbgit" },
+    { on = [ "<C-c>" ], run = "force_quit", desc = "强制立即退出 jbgit" },
     { on = [ "." ], run = "context_menu", desc = "打开当前选中项的操作菜单", show_hint = true },
     { on = [ "<S-F10>" ], run = "context_menu", desc = "打开当前选中项的操作菜单" },
     { on = [ "<Menu>" ], run = "context_menu", desc = "打开当前选中项的操作菜单" },
     { on = [ "?" ], run = "help", desc = "打开可搜索快捷键帮助 / 命令面板", show_hint = true },
+    { on = [ "<Enter>" ], run = "confirm", desc = "激活 / 进入当前选中项" },
+    { on = [ "<Esc>" ], run = "cancel", desc = "返回 / 清除选择或退出当前子视图" },
+    { on = [ "<PgDn>" ], run = "page_down", desc = "向下翻一页" },
+    { on = [ "<PgUp>" ], run = "page_up", desc = "向上翻一页" },
+    { on = [ "<Left>" ], run = "nav_left", desc = "向左导航 / 折叠目录树" },
+    { on = [ "<Right>" ], run = "nav_right", desc = "向右导航 / 展开目录树" },
+    { on = [ "<S-Down>" ], run = "extend_selection_down", desc = "向下扩展多选范围" },
+    { on = [ "<S-Up>" ], run = "extend_selection_up", desc = "向上扩展多选范围" },
+    { on = [ "<Space>" ], run = "diff_page_down", desc = "在全屏差异或 Stash 差异预览中向下翻页" },
 
     # ── 全局工作区切换 ──
     { on = [ "1" ], run = "tab_commit", desc = "切换至 [1] 提交工作台" },
-    { on = [ "<A-1>" ], run = "tab_commit", desc = "切换至 [1] 提交工作台" },
     { on = [ "2" ], run = "tab_log", desc = "切换至 [2] 历史日志" },
-    { on = [ "<A-2>" ], run = "tab_log", desc = "切换至 [2] 历史日志" },
     { on = [ "3" ], run = "tab_stash", desc = "切换至 [3] 贮藏箱" },
-    { on = [ "<A-3>" ], run = "tab_stash", desc = "切换至 [3] 贮藏箱" },
     { on = [ "4" ], run = "tab_console", desc = "切换至 [4] 控制台" },
-    { on = [ "<A-4>" ], run = "tab_console", desc = "切换至 [4] 控制台" },
     { on = [ "<Tab>" ], run = "focus_next", desc = "切换到下一个面板" },
     { on = [ "<BackTab>" ], run = "focus_prev", desc = "切换到上一个面板" },
 
     # ── 大写全局：跨面板一致的仓库级动作（B / F / L / P / U / R / O / W / C） ──
     { on = [ "B" ], run = "toggle_branches_popup", desc = "呼出全局分支速查浮窗", show_hint = true },
-    { on = [ "<C-`>" ], run = "toggle_branches_popup", desc = "呼出全局分支速查浮窗" },
-    { on = [ "<C-~>" ], run = "toggle_branches_popup", desc = "呼出全局分支速查浮窗" },
-    { on = [ "<A-b>" ], run = "toggle_branches_popup", desc = "呼出全局分支速查浮窗" },
-    { on = [ "g", "b" ], run = "toggle_branches_popup", desc = "呼出全局分支速查浮窗" },
     { on = [ "F" ], run = "git_fetch", desc = "获取远程更新 (Fetch)" },
     { on = [ "L" ], run = "git_pull", desc = "拉取当前分支更新 (Pull)", show_hint = true },
     { on = [ "P" ], run = "git_push", desc = "推送当前分支 (Push…)", show_hint = true },
     { on = [ "U" ], run = "update_project", desc = "更新项目 (Update Project)" },
-    { on = [ "<A-u>" ], run = "update_project", desc = "更新项目 (Update Project)" },
     { on = [ "R" ], run = "refresh", desc = "刷新 Git 仓库状态" },
     { on = [ "<F5>" ], run = "refresh", desc = "刷新 Git 仓库状态" },
     { on = [ "O" ], run = "switch_repository", desc = "切换仓库 (最近仓库 / Worktree / 子模块)" },
-    { on = [ "<A-o>" ], run = "switch_repository", desc = "切换仓库 (最近仓库 / Worktree / 子模块)" },
     { on = [ "W" ], run = "worktrees", desc = "管理 Worktree (Working Trees…)" },
-    { on = [ "<A-w>" ], run = "worktrees", desc = "管理 Worktree (Working Trees…)" },
     { on = [ "C" ], run = "resolve_conflicts", desc = "解决合并冲突 (Resolve Conflicts…)" },
-    { on = [ "<A-c>" ], run = "resolve_conflicts", desc = "解决合并冲突 (Resolve Conflicts…)" },
 
-    # ── g 前缀高级对话框（Which-Key 自动提示，同时保留 Alt 兼容别名） ──
-    { on = [ "g", "p" ], run = "git_pull_dialog", desc = "拉取选项对话框 (Pull…)" },
-    { on = [ "<A-l>" ], run = "git_pull_dialog", desc = "拉取选项对话框 (Pull…)" },
-    { on = [ "g", "e" ], run = "git_rebase_dialog", desc = "变基选项对话框 (Rebase…)" },
-    { on = [ "<A-e>" ], run = "git_rebase_dialog", desc = "变基选项对话框 (Rebase…)" },
-    { on = [ "g", "m" ], run = "configure_remotes", desc = "管理远端 (Configure Remotes…)" },
-    { on = [ "<A-r>" ], run = "configure_remotes", desc = "管理远端 (Configure Remotes…)" },
-
-    # ── 修饰键 / 功能键 ──
-    { on = [ "<C-A-n>" ], run = "new_branch", desc = "在当前位置 / HEAD 新建分支" },
-    { on = [ "<A-S-g>" ], run = "bisect_good", desc = "标记当前提交为 Good (Bisect)" },
-    { on = [ "<A-S-b>" ], run = "bisect_bad", desc = "标记当前提交为 Bad (Bisect)" },
-    { on = [ "<A-S-s>" ], run = "bisect_skip", desc = "跳过当前提交 (Bisect Skip)" },
-    { on = [ "<A-S-r>" ], run = "bisect_reset", desc = "结束并重置二分查找 (Bisect Reset)" },
+    # ── 安全修饰键 / 功能键 / 面板布局调整（其余低频全局动作见 B 浮窗 / . 菜单 / ? 面板） ──
+    { on = [ "<C-n>" ], run = "new_branch", desc = "在当前位置 / HEAD 新建分支" },
     { on = [ "<F12>" ], run = "toggle_glyph_mode", desc = "切换 Unicode / NerdFont 图标模式" },
     { on = [ "<F8>" ], run = "cycle_graph_renderer", desc = "切换提交图谱渲染器" },
-    { on = [ "<A-S-Left>" ], run = "resize_pane_left", desc = "向左调整面板分割线" },
-    { on = [ "<A-S-Right>" ], run = "resize_pane_right", desc = "向右调整面板分割线" },
-    { on = [ "<A-S-Up>" ], run = "resize_pane_up", desc = "向上调整面板分割线" },
-    { on = [ "<A-S-Down>" ], run = "resize_pane_down", desc = "向下调整面板分割线" },
-    { on = [ "<A-0>" ], run = "reset_pane_layout", desc = "重置当前视图面板布局比例" },
+    { on = [ "<" ], run = "resize_pane_left", desc = "向左调整面板分割线" },
+    { on = [ ">" ], run = "resize_pane_right", desc = "向右调整面板分割线" },
+    { on = [ "-" ], run = "resize_pane_up", desc = "向上调整面板分割线" },
+    { on = [ "+" ], run = "resize_pane_down", desc = "向下调整面板分割线" },
+    { on = [ "=" ], run = "reset_pane_layout", desc = "重置当前视图面板布局比例" },
 ]
 
 [log]
@@ -81,63 +69,42 @@ key_bindings = [
     { on = [ "<Down>" ], run = "cursor_down", desc = "向下移动一行" },
     { on = [ "k" ], run = "cursor_up", desc = "向上移动一行" },
     { on = [ "<Up>" ], run = "cursor_up", desc = "向上移动一行" },
-    { on = [ "g", "g" ], run = "goto_top", desc = "跳转至列表顶部" },
+    { on = [ "g" ], run = "goto_top", desc = "跳转至列表顶部" },
     { on = [ "<Home>" ], run = "goto_top", desc = "跳转至列表顶部" },
     { on = [ "G" ], run = "goto_bottom", desc = "跳转至列表底部" },
     { on = [ "<End>" ], run = "goto_bottom", desc = "跳转至列表底部" },
     { on = [ "/" ], run = "focus_filter", desc = "聚焦分支 / 提交筛选框", show_hint = true },
     { on = [ "<C-d>" ], run = "compare_or_diff", desc = "对比选中两个提交 / 开关差异预览", show_hint = true },
     { on = [ "c" ], run = "checkout", desc = "检出选中的分支或提交", show_hint = true },
-    { on = [ "g", "r" ], run = "goto_revision", desc = "按哈希 / 分支 / 标签跳转", show_hint = true },
+    { on = [ "o" ], run = "goto_revision", desc = "按哈希 / 分支 / 标签跳转", show_hint = true },
     { on = [ "<Space>" ], run = "toggle_log_row_selection", desc = "勾选 / 取消勾选当前提交（支持非连续多选）" },
     { on = [ "n" ], run = "new_branch", desc = "在此提交新建分支" },
     { on = [ "y" ], run = "copy_hash", desc = "复制提交哈希" },
     { on = [ "r" ], run = "reword", desc = "修改提交说明 (Reword)" },
     { on = [ "<F2>" ], run = "reword", desc = "修改提交说明 (Reword)" },
     { on = [ "m" ], run = "choose_parent", desc = "选择 / 切换合并父提交" },
-    { on = [ "<A-m>" ], run = "choose_parent", desc = "选择 / 切换合并父提交" },
     { on = [ "e" ], run = "maximize_commit_message", desc = "最大化查看完整提交说明" },
     { on = [ "u" ], run = "uncommit", desc = "撤回最近一次提交 (保留变更)" },
     { on = [ "x" ], run = "swap_compare_direction", desc = "交换双提交对比方向 (Base ↔ Target)" },
     { on = [ "s" ], run = "log_speed_search", desc = "表内速查定位提交（不隐藏不匹配行，n/N 步进）" },
     { on = [ "f" ], run = "zoom_diff", desc = "切换全屏差异预览" },
     { on = [ "<F4>" ], run = "zoom_diff", desc = "切换全屏差异预览" },
-    { on = [ "<C-Enter>" ], run = "zoom_diff", desc = "切换全屏差异预览" },
     { on = [ "b" ], run = "annotate", desc = "使用 Git Blame 逐行追溯 (Annotate)" },
-    { on = [ "<A-g>" ], run = "annotate", desc = "使用 Git Blame 逐行追溯 (Annotate)" },
     { on = [ "<A-Left>" ], run = "nav_log_back", desc = "返回上一个查看的提交" },
     { on = [ "<A-Right>" ], run = "nav_log_forward", desc = "前进到下一个查看的提交" },
     { on = [ "<C-f>" ], run = "focus_filter", desc = "聚焦分支 / 提交筛选框" },
     { on = [ "<C-l>" ], run = "focus_filter", desc = "聚焦分支 / 提交筛选框" },
     { on = [ "<C-b>" ], run = "toggle_branches_pane", desc = "折叠 / 展开左侧分支栏" },
-    { on = [ "<A-b>" ], run = "toggle_branches_pane", desc = "折叠 / 展开左侧分支栏" },
     { on = [ "<C-g>" ], run = "goto_revision", desc = "按哈希 / 分支 / 标签跳转" },
     { on = [ "<Del>" ], run = "drop_commit", desc = "丢弃提交 (Drop)" },
+    { on = [ "<C-Down>" ], run = "cursor_down_only", desc = "仅下移焦点行 (保持已勾选提交)" },
+    { on = [ "<C-Up>" ], run = "cursor_up_only", desc = "仅上移焦点行 (保持已勾选提交)" },
+    { on = [ "<S-Right>" ], run = "goto_second_parent", desc = "跳转至合并提交的父提交" },
 
-    # ── g 前缀高级视图 ──
-    { on = [ "g", "l" ], run = "open_reflog", desc = "打开 Git Reflog 历史恢复视图" },
-    { on = [ "g", "t" ], run = "browse_revision", desc = "按版本浏览仓库文件树 (Browse Repository at Revision)" },
-    { on = [ "<A-t>" ], run = "browse_revision", desc = "按版本浏览仓库文件树 (Browse Repository at Revision)" },
-
-    # ── z 前缀折叠与筛选开关（Which-Key 自动提示） ──
-    { on = [ "z", "c" ], run = "collapse_linear_branch", desc = "折叠选中线性分支" },
-    { on = [ "z", "o" ], run = "expand_linear_branch", desc = "展开选中线性分支" },
-    { on = [ "z", "M" ], run = "collapse_all_linear_branches", desc = "折叠全部线性分支" },
-    { on = [ "<C-S-->" ], run = "collapse_all_linear_branches", desc = "折叠全部线性分支" },
-    { on = [ "<C-S-_>" ], run = "collapse_all_linear_branches", desc = "折叠全部线性分支" },
-    { on = [ "z", "R" ], run = "expand_all_linear_branches", desc = "展开全部线性分支" },
-    { on = [ "<C-S-=>" ], run = "expand_all_linear_branches", desc = "展开全部线性分支" },
-    { on = [ "<C-S-+>" ], run = "expand_all_linear_branches", desc = "展开全部线性分支" },
-    { on = [ "z", "b" ], run = "toggle_linear_bek", desc = "切换 LinearBek 线性合并折叠视图" },
-    { on = [ "z", "m" ], run = "toggle_no_merges", desc = "切换 No-Merges (--no-merges) 筛选" },
-    { on = [ "z", "a" ], run = "toggle_only_affected_changes", desc = "切换「仅显示受影响变更」（路径筛选生效时）" },
-    { on = [ "z", "t" ], run = "toggle_branch_compare_tree_diff", desc = "分支对比时切换完整目录树差异" },
-    { on = [ "z", "B" ], run = "filter_branch", desc = "按分支表达式筛选提交 (Branch Filter…)" },
-    { on = [ "z", "U" ], run = "filter_user", desc = "按作者/提交者筛选提交 (User Filter…)" },
-    { on = [ "z", "D" ], run = "filter_date", desc = "按日期范围筛选提交 (Date Filter…)" },
-    { on = [ "z", "P" ], run = "filter_paths", desc = "按文件/目录路径筛选提交 (Paths Filter…)" },
-    { on = [ "z", "x" ], run = "clear_log_filters", desc = "清除全部 Log 筛选条件" },
-    { on = [ "z", "p" ], run = "open_presentation_menu", desc = "打开视图展示选项菜单 (Presentation)" },
+    # ── 高级视图（其余筛选与视图折叠开关收口至 p 展示菜单 / . 菜单 / ? 面板） ──
+    { on = [ "l" ], run = "open_reflog", desc = "打开 Git Reflog 历史恢复视图" },
+    { on = [ "t" ], run = "browse_revision", desc = "按版本浏览仓库文件树 (Browse Repository at Revision)" },
+    { on = [ "p" ], run = "open_presentation_menu", desc = "打开视图展示选项菜单 (Presentation)" },
 ]
 
 [log_changes]
@@ -151,7 +118,7 @@ key_bindings = [
     { on = [ "l" ], run = "compare_file_with_local", desc = "与本地工作区版本对比" },
     { on = [ "v" ], run = "toggle_group", desc = "切换按目录树分组" },
     { on = [ "e" ], run = "changes_expand_all", desc = "展开全部目录" },
-    { on = [ "E" ], run = "changes_collapse_all", desc = "折叠全部目录" },
+    { on = [ "c" ], run = "changes_collapse_all", desc = "折叠全部目录" },
 ]
 
 [branch]
@@ -165,8 +132,8 @@ key_bindings = [
     { on = [ "<F2>" ], run = "rename_branch", desc = "重命名分支" },
     { on = [ "<C-f>" ], run = "branch_search", desc = "在分支树中模糊搜索" },
     { on = [ "<Del>" ], run = "delete_branch", desc = "删除分支" },
-    { on = [ "J" ], run = "navigate_branch", desc = "定位到日志中的分支顶端" },
-    { on = [ "g", "l" ], run = "open_reflog", desc = "查看选中分支的 Git Reflog" },
+    { on = [ "o" ], run = "navigate_branch", desc = "定位到日志中的分支顶端" },
+    { on = [ "l" ], run = "open_reflog", desc = "查看选中分支的 Git Reflog" },
     { on = [ "m" ], run = "toggle_branch_row_selection", desc = "勾选 / 取消勾选分支（多分支组合筛选）" },
     { on = [ "<Insert>" ], run = "toggle_branch_row_selection", desc = "勾选 / 取消勾选分支（多分支组合筛选）" },
 ]
@@ -177,7 +144,7 @@ key_bindings = [
     { on = [ "<Down>" ], run = "cursor_down", desc = "向下移动一行" },
     { on = [ "k" ], run = "cursor_up", desc = "向上移动一行" },
     { on = [ "<Up>" ], run = "cursor_up", desc = "向上移动一行" },
-    { on = [ "g", "g" ], run = "goto_top", desc = "跳转至顶部" },
+    { on = [ "g" ], run = "goto_top", desc = "跳转至顶部" },
     { on = [ "<Home>" ], run = "goto_top", desc = "跳转至顶部" },
     { on = [ "G" ], run = "goto_bottom", desc = "跳转至底部" },
     { on = [ "<End>" ], run = "goto_bottom", desc = "跳转至底部" },
@@ -190,29 +157,16 @@ key_bindings = [
     { on = [ "e" ], run = "edit_file", desc = "在外部编辑器中打开该文件" },
     { on = [ "h" ], run = "file_history", desc = "查看选中文件提交历史" },
     { on = [ "b" ], run = "annotate", desc = "使用 Git Blame 逐行追溯 (Annotate)" },
-    { on = [ "<A-g>" ], run = "annotate", desc = "使用 Git Blame 逐行追溯 (Annotate)" },
     { on = [ "v" ], run = "toggle_group", desc = "切换按目录树分组" },
-    { on = [ "<A-s>" ], run = "toggle_signoff", desc = "切换 Signed-off-by 签名" },
-    { on = [ "<C-m>" ], run = "commit_history", desc = "选择历史提交说明" },
-    { on = [ "<C-A-k>" ], run = "commit_and_push", desc = "提交并推送…" },
+    { on = [ "<C-r>" ], run = "commit_history", desc = "选择历史提交说明" },
+    { on = [ "<C-p>" ], run = "commit_and_push", desc = "提交并推送…" },
     { on = [ "<Del>" ], run = "discard_changes", desc = "放弃选中文件的本地更改" },
-    { on = [ "<C-A-z>" ], run = "discard_changes", desc = "放弃选中文件的本地更改" },
-    { on = [ "<C-Enter>" ], run = "commit", desc = "执行提交" },
-    { on = [ "<A-Enter>" ], run = "commit", desc = "执行提交" },
-    { on = [ "<A-a>" ], run = "toggle_amend", desc = "切换追加至上一提交 (Amend)" },
-    { on = [ "<A-m>" ], run = "toggle_amend", desc = "切换追加至上一提交 (Amend)" },
     { on = [ "<C-a>" ], run = "select_all", desc = "全选变更文件" },
-    { on = [ "g", "a" ], run = "apply_patch", desc = "应用 Patch 文件 (Apply Patch…)" },
-    { on = [ "<A-p>" ], run = "apply_patch", desc = "应用 Patch 文件 (Apply Patch…)" },
-    { on = [ "<A-S-p>" ], run = "apply_patch_clipboard", desc = "从剪贴板应用 Patch" },
+    { on = [ "p" ], run = "apply_patch", desc = "应用 Patch 文件 (Apply Patch…)" },
     { on = [ "m" ], run = "toggle_stage_row_selection", desc = "勾选 / 取消勾选变更条目（非连续多选）" },
     { on = [ "<Insert>" ], run = "toggle_stage_row_selection", desc = "勾选 / 取消勾选变更条目（非连续多选）" },
-    { on = [ "<A-h>" ], run = "toggle_hooks", desc = "切换是否运行 Git Commit Hooks" },
-    { on = [ "<A-y>" ], run = "toggle_allow_empty", desc = "切换允许空提交 (--allow-empty)" },
-    { on = [ "<A-i>" ], run = "toggle_author", desc = "开关并编辑提交作者覆写 (--author)" },
-    { on = [ "<A-S-u>" ], run = "undo_last_commit", desc = "撤回最近一次提交并回填提交说明" },
+    { on = [ "u" ], run = "undo_last_commit", desc = "撤回最近一次提交并回填提交说明" },
     { on = [ "f" ], run = "toggle_commit_diff", desc = "折叠 / 展开右侧差异预览面板" },
-    { on = [ "<A-t>" ], run = "stash_all_changes", desc = "贮藏当前工作区全部更改 (Stash All…)" },
 ]
 
 [diff]
@@ -221,7 +175,7 @@ key_bindings = [
     { on = [ "<Down>" ], run = "cursor_down", desc = "向下移动一行" },
     { on = [ "k" ], run = "cursor_up", desc = "向上移动一行" },
     { on = [ "<Up>" ], run = "cursor_up", desc = "向上移动一行" },
-    { on = [ "g", "g" ], run = "goto_top", desc = "跳转至顶部" },
+    { on = [ "g" ], run = "goto_top", desc = "跳转至顶部" },
     { on = [ "<Home>" ], run = "goto_top", desc = "跳转至顶部" },
     { on = [ "G" ], run = "goto_bottom", desc = "跳转至底部" },
     { on = [ "<End>" ], run = "goto_bottom", desc = "跳转至底部" },
@@ -241,11 +195,12 @@ key_bindings = [
     { on = [ "o" ], run = "cycle_diff_context", desc = "切换上下文保留行数 (3 / 10 / 全量)" },
     { on = [ "p" ], run = "cycle_diff_dock", desc = "切换差异预览停靠位置" },
     { on = [ "m" ], run = "choose_parent", desc = "选择 / 切换合并父提交" },
-    { on = [ "<A-m>" ], run = "choose_parent", desc = "选择 / 切换合并父提交" },
     { on = [ "h" ], run = "diff_scroll_left", desc = "差异视图向左水平滚动" },
     { on = [ "<Left>" ], run = "diff_scroll_left", desc = "差异视图向左水平滚动" },
+    { on = [ "<S-Left>" ], run = "diff_scroll_left_fast", desc = "差异视图快速向左水平滚动" },
     { on = [ "l" ], run = "diff_scroll_right", desc = "差异视图向右水平滚动" },
     { on = [ "<Right>" ], run = "diff_scroll_right", desc = "差异视图向右水平滚动" },
+    { on = [ "<S-Right>" ], run = "diff_scroll_right_fast", desc = "差异视图快速向右水平滚动" },
     { on = [ "<C-f>" ], run = "diff_search", desc = "在差异视图内搜索文本" },
     { on = [ "n" ], run = "diff_search_next", desc = "跳转至下一个差异搜索命中项" },
     { on = [ "N" ], run = "diff_search_prev", desc = "跳转至上一个差异搜索命中项" },
@@ -254,10 +209,8 @@ key_bindings = [
     { on = [ "u" ], run = "undo_rollback", desc = "撤销上一次行级回滚" },
     { on = [ "<C-z>" ], run = "undo_rollback", desc = "撤销上一次行级回滚" },
     { on = [ "b" ], run = "annotate", desc = "使用 Git Blame 逐行追溯 (Annotate)" },
-    { on = [ "<A-g>" ], run = "annotate", desc = "使用 Git Blame 逐行追溯 (Annotate)" },
     { on = [ "<Del>" ], run = "rollback_selection", desc = "回滚代码块或选中行" },
     { on = [ "<F4>" ], run = "zoom_diff", desc = "切换全屏差异预览" },
-    { on = [ "<C-Enter>" ], run = "zoom_diff", desc = "切换全屏差异预览" },
 ]
 
 [stash]
@@ -266,7 +219,7 @@ key_bindings = [
     { on = [ "<Down>" ], run = "cursor_down", desc = "向下移动一行" },
     { on = [ "k" ], run = "cursor_up", desc = "向上移动一行" },
     { on = [ "<Up>" ], run = "cursor_up", desc = "向上移动一行" },
-    { on = [ "g", "g" ], run = "goto_top", desc = "跳转至顶部" },
+    { on = [ "g" ], run = "goto_top", desc = "跳转至顶部" },
     { on = [ "<Home>" ], run = "goto_top", desc = "跳转至顶部" },
     { on = [ "G" ], run = "goto_bottom", desc = "跳转至底部" },
     { on = [ "<End>" ], run = "goto_bottom", desc = "跳转至底部" },
@@ -277,7 +230,7 @@ key_bindings = [
     { on = [ "b" ], run = "stash_branch", desc = "从选中贮藏创建分支" },
     { on = [ "v" ], run = "toggle_group", desc = "切换按目录树分组" },
     { on = [ "e" ], run = "changes_expand_all", desc = "展开全部目录" },
-    { on = [ "E" ], run = "changes_collapse_all", desc = "折叠全部目录" },
+    { on = [ "c" ], run = "changes_collapse_all", desc = "折叠全部目录" },
     { on = [ "<Del>" ], run = "stash_drop", desc = "删除选中贮藏" },
 ]
 
@@ -288,10 +241,362 @@ key_bindings = [
     { on = [ "<Down>" ], run = "cursor_down", desc = "向下移动一行" },
     { on = [ "k" ], run = "cursor_up", desc = "向上移动一行" },
     { on = [ "<Up>" ], run = "cursor_up", desc = "向上移动一行" },
-    { on = [ "g", "g" ], run = "goto_top", desc = "跳转至顶部" },
+    { on = [ "g" ], run = "goto_top", desc = "跳转至顶部" },
     { on = [ "<Home>" ], run = "goto_top", desc = "跳转至顶部" },
     { on = [ "G" ], run = "goto_bottom", desc = "跳转至底部" },
     { on = [ "<End>" ], run = "goto_bottom", desc = "跳转至底部" },
     { on = [ "<C-d>" ], run = "page_down_half", desc = "向下半页", show_hint = true },
     { on = [ "<C-u>" ], run = "page_up_half", desc = "向上半页", show_hint = true },
+]
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# 通知条 / 文本输入 / 筛选栏 / 模态弹窗与对话框（全量 keymap.toml 驱动）
+# ═══════════════════════════════════════════════════════════════════════════════
+
+[notification]
+key_bindings = [
+    { on = [ "<A-z>" ], run = "notification_activate", desc = "执行当前通知动作" },
+    { on = [ "<A-x>" ], run = "notification_dismiss", desc = "关闭当前通知" },
+]
+
+[text_input]
+key_bindings = [
+    { on = [ "<Esc>" ], run = "text_cancel", desc = "取消 / 退出输入" },
+    { on = [ "<Enter>" ], run = "text_confirm", desc = "确认输入" },
+    { on = [ "<C-Enter>" ], run = "text_submit", desc = "强制提交表单 / 确认多行编辑" },
+    { on = [ "<A-Enter>" ], run = "text_newline", desc = "插入换行 / 强制确认" },
+    { on = [ "<C-s>" ], run = "text_submit", desc = "保存 / 提交多行文本" },
+    { on = [ "<F2>" ], run = "text_submit", desc = "应用多行内联编辑" },
+    { on = [ "<Backspace>" ], run = "text_backspace", desc = "删除光标前字符" },
+    { on = [ "<Del>" ], run = "text_delete", desc = "删除光标后字符 / 清空全选" },
+    { on = [ "<A-Backspace>" ], run = "text_delete_word", desc = "向后删除一个单词" },
+    { on = [ "<C-w>" ], run = "text_delete_word", desc = "向后删除一个单词" },
+    { on = [ "<C-u>" ], run = "text_clear_line", desc = "清空当前输入" },
+    { on = [ "<C-a>" ], run = "text_select_all", desc = "全选文本" },
+    { on = [ "<C-z>" ], run = "text_undo", desc = "撤销文本编辑" },
+    { on = [ "<C-S-z>" ], run = "text_redo", desc = "重做文本编辑" },
+    { on = [ "<C-y>" ], run = "text_redo", desc = "重做文本编辑" },
+    { on = [ "<A-q>" ], run = "text_reformat", desc = "自动重排提交说明文本段落" },
+    { on = [ "<Tab>" ], run = "text_complete", desc = "补全建议 / 切换密码显示" },
+    { on = [ "<BackTab>" ], run = "text_toggle_mask", desc = "切换密码掩码显示" },
+    { on = [ "<Left>" ], run = "text_move_left", desc = "光标左移" },
+    { on = [ "<Right>" ], run = "text_move_right", desc = "光标右移" },
+    { on = [ "<Up>" ], run = "text_move_up", desc = "上移一行 / 上一条补全" },
+    { on = [ "<C-p>" ], run = "text_move_up", desc = "上一条匹配 / 候选项" },
+    { on = [ "<Down>" ], run = "text_move_down", desc = "下移一行 / 下一条补全" },
+    { on = [ "<C-n>" ], run = "text_move_down", desc = "下一条匹配 / 候选项" },
+    { on = [ "<Home>" ], run = "text_move_home", desc = "移至行首" },
+    { on = [ "<End>" ], run = "text_move_end", desc = "移至行尾" },
+]
+
+[filter_bar]
+key_bindings = [
+    { on = [ "<A-r>" ], run = "filter_toggle_regex", desc = "切换正则表达式筛选" },
+    { on = [ "<A-c>" ], run = "filter_toggle_case", desc = "切换大小写敏感筛选" },
+    { on = [ "<Esc>" ], run = "filter_bar_blur", desc = "退出筛选芯片栏焦点" },
+    { on = [ "<Down>" ], run = "filter_bar_blur", desc = "返回提交列表" },
+    { on = [ "j" ], run = "filter_bar_blur", desc = "返回提交列表" },
+    { on = [ "<Tab>" ], run = "focus_next", desc = "下一个筛选芯片" },
+    { on = [ "<Right>" ], run = "focus_next", desc = "下一个筛选芯片" },
+    { on = [ "l" ], run = "focus_next", desc = "下一个筛选芯片" },
+    { on = [ "<BackTab>" ], run = "focus_prev", desc = "上一个筛选芯片" },
+    { on = [ "<Left>" ], run = "focus_prev", desc = "上一个筛选芯片" },
+    { on = [ "h" ], run = "focus_prev", desc = "上一个筛选芯片" },
+    { on = [ "<Enter>" ], run = "confirm", desc = "打开 / 切换聚焦的筛选芯片" },
+    { on = [ "<Space>" ], run = "confirm", desc = "打开 / 切换聚焦的筛选芯片" },
+    { on = [ "<Del>" ], run = "filter_bar_clear", desc = "清除聚焦的筛选芯片" },
+    { on = [ "<Backspace>" ], run = "filter_bar_clear", desc = "清除聚焦的筛选芯片" },
+    { on = [ "x" ], run = "filter_bar_clear", desc = "清除聚焦的筛选芯片" },
+    { on = [ "/" ], run = "focus_filter", desc = "聚焦筛选文本输入框" },
+    { on = [ "n" ], run = "speed_search_next", desc = "表内速查下一个命中" },
+    { on = [ "N" ], run = "speed_search_prev", desc = "表内速查上一个命中" },
+]
+
+[modal]
+key_bindings = [
+    { on = [ "<Esc>" ], run = "cancel", desc = "关闭当前弹窗或清除搜索" },
+    { on = [ "q" ], run = "modal_close", desc = "退出当前视图" },
+    { on = [ "j" ], run = "cursor_down", desc = "向下移动" },
+    { on = [ "<Down>" ], run = "cursor_down", desc = "向下移动" },
+    { on = [ "k" ], run = "cursor_up", desc = "向上移动" },
+    { on = [ "<Up>" ], run = "cursor_up", desc = "向上移动" },
+    { on = [ "<PgDn>" ], run = "page_down", desc = "向下翻页" },
+    { on = [ "<PgUp>" ], run = "page_up", desc = "向上翻页" },
+    { on = [ "<C-d>" ], run = "scroll_preview_down", desc = "预览窗向下滚动" },
+    { on = [ "<C-u>" ], run = "scroll_preview_up", desc = "预览窗向上滚动" },
+    { on = [ "g" ], run = "goto_top", desc = "跳转至顶部" },
+    { on = [ "<Home>" ], run = "goto_top", desc = "跳转至顶部" },
+    { on = [ "G" ], run = "goto_bottom", desc = "跳转至底部" },
+    { on = [ "<End>" ], run = "goto_bottom", desc = "跳转至底部" },
+    { on = [ "<Tab>" ], run = "focus_next", desc = "切换下一个子面板 / 字段" },
+    { on = [ "<BackTab>" ], run = "focus_prev", desc = "切换上一个子面板 / 字段" },
+    { on = [ "<Enter>" ], run = "confirm", desc = "确认 / 激活当前项" },
+    { on = [ "<A-Enter>" ], run = "modal_action_alt", desc = "副操作 / 直接确认" },
+    { on = [ "<Space>" ], run = "modal_toggle", desc = "勾选 / 切换当前项" },
+    { on = [ "<Left>" ], run = "nav_left", desc = "左移 / 上一页 / 折叠" },
+    { on = [ "<Right>" ], run = "nav_right", desc = "右移 / 下一页 / 展开" },
+    { on = [ "<S-Down>" ], run = "extend_selection_down", desc = "向下扩展选择" },
+    { on = [ "<S-Up>" ], run = "extend_selection_up", desc = "向上扩展选择" },
+    { on = [ "a" ], run = "select_all", desc = "全选 / 取消全选" },
+]
+
+[file_history]
+key_bindings = [
+    { on = [ "<A-g>" ], run = "annotate", desc = "在 Annotate 中逐行追溯该版本" },
+    { on = [ "b" ], run = "annotate", desc = "在 Annotate 中逐行追溯该版本" },
+    { on = [ "B" ], run = "fh_cycle_branch_scope", desc = "切换当前分支 / 全部分支作用域" },
+    { on = [ "L" ], run = "fh_load_more", desc = "加载更多文件历史提交" },
+    { on = [ "i" ], run = "fh_toggle_details", desc = "开关提交详情面板" },
+    { on = [ "a" ], run = "fh_toggle_affected", desc = "开关同提交受影响文件列表" },
+    { on = [ "v" ], run = "fh_view_repo_version", desc = "打开 / 关闭文件该版本完整内容" },
+    { on = [ "y" ], run = "copy_hash", desc = "复制选中提交哈希" },
+    { on = [ "p" ], run = "copy_file_patch", desc = "复制该提交文件补丁" },
+    { on = [ "R" ], run = "fh_get_version", desc = "恢复工作区文件到此历史版本" },
+    { on = [ "f" ], run = "fh_toggle_follow", desc = "切换是否追踪文件重命名 (--follow)" },
+    { on = [ "l" ], run = "compare_file_with_local", desc = "切换与本地工作区对比" },
+    { on = [ "/" ], run = "log_speed_search", desc = "搜索提交历史或差异文本" },
+    { on = [ "z" ], run = "zoom_diff", desc = "切换差异预览全屏缩放" },
+    { on = [ "<F4>" ], run = "zoom_diff", desc = "切换差异预览全屏缩放" },
+    { on = [ "<Space>" ], run = "fh_toggle_mark_anchor", desc = "标记 / 清除对比基准提交" },
+    { on = [ "S" ], run = "toggle_side_by_side", desc = "切换单列 / 并排差异对比" },
+    { on = [ "w" ], run = "cycle_diff_context", desc = "切换差异上下文行数" },
+    { on = [ "W" ], run = "toggle_diff_soft_wrap", desc = "切换差异软换行" },
+]
+
+[annotate]
+key_bindings = [
+    { on = [ "<C-g>" ], run = "annotate_goto_line", desc = "跳转到指定行号" },
+    { on = [ ":" ], run = "annotate_goto_line", desc = "跳转到指定行号" },
+    { on = [ "<C-d>" ], run = "page_down", desc = "向下半页" },
+    { on = [ "<C-u>" ], run = "page_up", desc = "向上半页" },
+    { on = [ "H" ], run = "annotate_selection_history", desc = "查看选区历史 (Selection History)" },
+    { on = [ "p" ], run = "annotate_previous_rev", desc = "追查当前行上一个变更版本" },
+    { on = [ "r" ], run = "annotate_this_rev", desc = "切换到该行对应历史版本继续追溯" },
+    { on = [ "d" ], run = "annotate_toggle_diff", desc = "开关当前行提交差异预览" },
+    { on = [ "i" ], run = "annotate_toggle_details", desc = "开关提交详情信息" },
+    { on = [ "w" ], run = "annotate_ignore_whitespace", desc = "切换忽略空白 (-w)" },
+    { on = [ "m" ], run = "annotate_detect_moves", desc = "切换追踪行移动/复制 (-M/-C)" },
+    { on = [ "D" ], run = "annotate_toggle_date_mode", desc = "切换相对/绝对日期格式" },
+    { on = [ "C" ], run = "annotate_cycle_color_mode", desc = "切换时间/作者/哈希着色模式" },
+    { on = [ "y" ], run = "copy_hash", desc = "复制该行提交哈希" },
+    { on = [ "v" ], run = "toggle_visual", desc = "切换多行选择以查选区历史" },
+    { on = [ "V" ], run = "toggle_visual", desc = "切换多行选择以查选区历史" },
+    { on = [ "P" ], run = "annotate_nav_back", desc = "返回上一浏览过的 Annotate 修订" },
+    { on = [ "<Backspace>" ], run = "annotate_nav_back", desc = "返回上一浏览过的 Annotate 修订" },
+    { on = [ "S" ], run = "toggle_side_by_side", desc = "切换单列 / 并排差异对比" },
+    { on = [ "c" ], run = "cycle_diff_context", desc = "切换差异上下文行数" },
+    { on = [ "W" ], run = "toggle_diff_soft_wrap", desc = "切换差异软换行" },
+    { on = [ "b" ], run = "cycle_diff_whitespace", desc = "切换差异空白忽略模式" },
+    { on = [ "/" ], run = "diff_search", desc = "在差异预览中搜索" },
+    { on = [ "<C-f>" ], run = "diff_search", desc = "在差异预览中搜索" },
+    { on = [ "n" ], run = "diff_search_next", desc = "下一个差异搜索命中" },
+    { on = [ "N" ], run = "diff_search_prev", desc = "上一个差异搜索命中" },
+    { on = [ "[" ], run = "prev_hunk", desc = "上一个 Hunk 代码块" },
+    { on = [ "]" ], run = "next_hunk", desc = "下一个 Hunk 代码块" },
+    { on = [ "h" ], run = "diff_scroll_left", desc = "差异向左滚动" },
+    { on = [ "l" ], run = "diff_scroll_right", desc = "差异向右滚动" },
+    { on = [ "<S-Left>" ], run = "diff_scroll_left_fast", desc = "差异快速向左滚动" },
+    { on = [ "<S-Right>" ], run = "diff_scroll_right_fast", desc = "差异快速向右滚动" },
+]
+
+[reflog]
+key_bindings = [
+    { on = [ "c" ], run = "checkout", desc = "检出选中 Reflog 提交" },
+    { on = [ "n" ], run = "new_branch", desc = "从此 Reflog 提交新建分支" },
+    { on = [ "p" ], run = "reflog_cherry_pick", desc = "拣选选中 Reflog 提交 (Cherry-pick)" },
+    { on = [ "r" ], run = "reflog_reset", desc = "重置当前分支到此 Reflog 状态 (Reset…)" },
+    { on = [ "y" ], run = "copy_hash", desc = "复制选中 Reflog 提交哈希" },
+    { on = [ "m" ], run = "reflog_load_more", desc = "加载更多 Reflog 记录" },
+    { on = [ "l" ], run = "reflog_jump_in_log", desc = "在历史日志中定位该提交" },
+    { on = [ "S" ], run = "toggle_side_by_side", desc = "切换单列 / 并排差异对比" },
+    { on = [ "w" ], run = "cycle_diff_context", desc = "切换差异上下文行数" },
+    { on = [ "B" ], run = "cycle_diff_whitespace", desc = "切换差异空白忽略模式" },
+    { on = [ "W" ], run = "toggle_diff_soft_wrap", desc = "切换差异软换行" },
+    { on = [ "{" ], run = "prev_commit", desc = "上一条 Reflog 记录" },
+    { on = [ "}" ], run = "next_commit", desc = "下一条 Reflog 记录" },
+]
+
+[tree_browser]
+key_bindings = [
+    { on = [ "/" ], run = "tree_search", desc = "模糊搜索历史文件树" },
+    { on = [ "l" ], run = "nav_right", desc = "展开目录" },
+    { on = [ "c" ], run = "compare_file_with_local", desc = "与本地工作区对比" },
+    { on = [ "g" ], run = "tree_get_version", desc = "检出 / 恢复该版本文件" },
+    { on = [ "a" ], run = "annotate", desc = "追溯该文件 Git Blame" },
+    { on = [ "y" ], run = "copy_file_path", desc = "复制文件相对路径" },
+    { on = [ "Y" ], run = "tree_copy_content", desc = "复制文件内容到剪贴板" },
+    { on = [ "e" ], run = "tree_export", desc = "导出文件到指定路径" },
+    { on = [ "h" ], run = "file_history", desc = "查看文件提交历史" },
+    { on = [ "H" ], run = "file_history", desc = "查看文件提交历史" },
+]
+
+[apply_patch]
+key_bindings = [
+    { on = [ "A" ], run = "patch_apply", desc = "确认应用补丁" },
+    { on = [ "<C-Enter>" ], run = "patch_apply", desc = "确认应用补丁" },
+    { on = [ "d" ], run = "patch_toggle_preview", desc = "开关补丁差异预览" },
+    { on = [ "r" ], run = "patch_toggle_reverse", desc = "切换反向应用 (-R)" },
+    { on = [ "+" ], run = "patch_strip_inc", desc = "增加路径裁剪层级 (-pN)" },
+    { on = [ "=" ], run = "patch_strip_inc", desc = "增加路径裁剪层级 (-pN)" },
+    { on = [ "-" ], run = "patch_strip_dec", desc = "减少路径裁剪层级 (-pN)" },
+    { on = [ "D" ], run = "patch_edit_dir", desc = "编辑应用目标目录" },
+    { on = [ "m" ], run = "patch_cycle_mode", desc = "切换应用模式" },
+    { on = [ "1" ], run = "patch_mode_working_tree", desc = "模式：工作区 (Working Tree)" },
+    { on = [ "2" ], run = "patch_mode_index", desc = "模式：暂存区 (Index)" },
+    { on = [ "3" ], run = "patch_mode_three_way", desc = "模式：三方合并 (3-Way)" },
+]
+
+[conflict]
+key_bindings = [
+    { on = [ "<Enter>" ], run = "conflict_save_stage", desc = "保存并暂存当前解决结果 / 打开合并视图" },
+    { on = [ "<C-s>" ], run = "conflict_save_stage", desc = "保存并暂存当前解决结果" },
+    { on = [ "h" ], run = "nav_left", desc = "向左水平滚动" },
+    { on = [ "l" ], run = "nav_right", desc = "向右水平滚动" },
+    { on = [ "n" ], run = "conflict_next_block", desc = "下一个冲突块" },
+    { on = [ "p" ], run = "conflict_prev_block", desc = "上一个冲突块" },
+    { on = [ "a" ], run = "conflict_auto_resolve", desc = "自动解决非冲突块 / 全选队列" },
+    { on = [ "b" ], run = "conflict_toggle_base", desc = "显示 / 隐藏共同祖先 Base" },
+    { on = [ "1" ], run = "conflict_choose_ours", desc = "采用己方变更 (Ours)" },
+    { on = [ "y" ], run = "conflict_choose_ours", desc = "采用己方变更 (Ours)" },
+    { on = [ "2" ], run = "conflict_choose_theirs", desc = "采用对方变更 (Theirs)" },
+    { on = [ "t" ], run = "conflict_choose_theirs", desc = "采用对方变更 (Theirs)" },
+    { on = [ "3" ], run = "conflict_choose_both", desc = "同时保留双方变更 (Both)" },
+    { on = [ "B" ], run = "conflict_choose_both", desc = "同时保留双方变更 (Both)" },
+    { on = [ "4" ], run = "conflict_choose_neither", desc = "双方都不保留 (Neither)" },
+    { on = [ "d" ], run = "conflict_choose_neither", desc = "双方都不保留 (Neither)" },
+    { on = [ "0" ], run = "conflict_choose_unresolved", desc = "重置冲突块为未解决" },
+    { on = [ "x" ], run = "conflict_choose_unresolved", desc = "重置冲突块为未解决" },
+    { on = [ "u" ], run = "conflict_choose_unresolved", desc = "重置冲突块为未解决" },
+    { on = [ "e" ], run = "conflict_inline_edit", desc = "内联编辑冲突结果" },
+    { on = [ "Y" ], run = "conflict_accept_all_ours", desc = "全部块采用己方 (Ours)" },
+    { on = [ "T" ], run = "conflict_accept_all_theirs", desc = "全部块采用对方 (Theirs)" },
+    { on = [ "m" ], run = "conflict_mergetool", desc = "进入选中文件合并 / 启动外部 Mergetool" },
+    { on = [ "M" ], run = "conflict_external_mergetool", desc = "启动外部 Mergetool" },
+    { on = [ "E" ], run = "edit_file", desc = "在外部编辑器中打开冲突文件" },
+    { on = [ "r" ], run = "conflict_revert_resolved", desc = "重置选中文件已暂存解决" },
+]
+
+[branches_popup]
+key_bindings = [
+    { on = [ "<A-f>" ], run = "branches_popup_filter", desc = "只看收藏分支 / 切换过滤" },
+    { on = [ "<A-s>" ], run = "branches_popup_settings", desc = "打开分支浮窗显示设置菜单" },
+]
+
+[branch_cleanup]
+key_bindings = [
+    { on = [ "b" ], run = "branch_cleanup_cycle_base", desc = "切换合并基准分支" },
+    { on = [ "<Tab>" ], run = "branch_cleanup_cycle_base", desc = "切换合并基准分支" },
+    { on = [ "d" ], run = "branch_cleanup_delete", desc = "删除勾选的已合并分支" },
+    { on = [ "<Enter>" ], run = "branch_cleanup_delete", desc = "删除勾选的已合并分支" },
+]
+
+[worktrees]
+key_bindings = [
+    { on = [ "o" ], run = "confirm", desc = "在当前仓库视图中打开该 Worktree" },
+    { on = [ "n" ], run = "worktree_new", desc = "新建 Worktree" },
+    { on = [ "a" ], run = "worktree_new", desc = "新建 Worktree" },
+    { on = [ "<Insert>" ], run = "worktree_new", desc = "新建 Worktree" },
+    { on = [ "l" ], run = "worktree_toggle_lock", desc = "锁定 / 解锁 Worktree" },
+    { on = [ "d" ], run = "worktree_remove", desc = "移除 Worktree" },
+    { on = [ "<Del>" ], run = "worktree_remove", desc = "移除 Worktree" },
+    { on = [ "p" ], run = "worktree_prune", desc = "清理无效 Worktree 元数据 (Prune)" },
+    { on = [ "y" ], run = "copy_file_path", desc = "复制 Worktree 路径" },
+]
+
+[remotes]
+key_bindings = [
+    { on = [ "a" ], run = "remote_add", desc = "添加远程仓库" },
+    { on = [ "n" ], run = "remote_add", desc = "添加远程仓库" },
+    { on = [ "<Insert>" ], run = "remote_add", desc = "添加远程仓库" },
+    { on = [ "r" ], run = "remote_rename", desc = "重命名远程仓库" },
+    { on = [ "<F2>" ], run = "remote_rename", desc = "重命名远程仓库" },
+    { on = [ "e" ], run = "remote_edit_url", desc = "编辑 Fetch URL" },
+    { on = [ "<Enter>" ], run = "remote_edit_url", desc = "编辑 Fetch URL" },
+    { on = [ "p" ], run = "remote_edit_push_url", desc = "编辑 Push URL" },
+    { on = [ "d" ], run = "remote_remove", desc = "删除远程仓库" },
+    { on = [ "<Del>" ], run = "remote_remove", desc = "删除远程仓库" },
+    { on = [ "f" ], run = "git_fetch", desc = "从选中远程仓库拉取 (Fetch)" },
+]
+
+[repo_switcher]
+key_bindings = [
+    { on = [ "<C-o>" ], run = "repo_open_path", desc = "打开本地任意仓库路径" },
+    { on = [ "<C-l>" ], run = "clone_repository", desc = "打开克隆仓库窗口" },
+    { on = [ "<Del>" ], run = "repo_forget_recent", desc = "从最近列表移除记录" },
+]
+
+[push_dialog]
+key_bindings = [
+    { on = [ "e" ], run = "push_edit_target", desc = "编辑目标远程分支名" },
+    { on = [ "r" ], run = "push_cycle_remote", desc = "切换或定义远程仓库" },
+    { on = [ "a" ], run = "push_define_remote", desc = "新增远程仓库 (无远程时)" },
+    { on = [ "t" ], run = "push_cycle_tags", desc = "切换随同推送标签模式" },
+    { on = [ "f" ], run = "push_cycle_force", desc = "切换 Force / --force-with-lease" },
+    { on = [ "u" ], run = "push_toggle_upstream", desc = "切换 --set-upstream" },
+    { on = [ "n" ], run = "push_toggle_no_verify", desc = "切换 --no-verify" },
+    { on = [ "d" ], run = "push_toggle_diff", desc = "开关提交文件差异预览" },
+    { on = [ "S" ], run = "toggle_side_by_side", desc = "切换单列 / 并排差异对比" },
+    { on = [ "c" ], run = "cycle_diff_context", desc = "切换差异上下文行数" },
+    { on = [ "[" ], run = "prev_hunk", desc = "上一个 Hunk 代码块" },
+    { on = [ "]" ], run = "next_hunk", desc = "下一个 Hunk 代码块" },
+    { on = [ "{" ], run = "prev_commit", desc = "上一个待推送提交" },
+    { on = [ "}" ], run = "next_commit", desc = "下一个待推送提交" },
+    { on = [ "<C-Enter>" ], run = "push_confirm", desc = "直接执行推送" },
+    { on = [ "<A-Enter>" ], run = "push_confirm", desc = "直接执行推送" },
+]
+
+[dialog]
+key_bindings = [
+    { on = [ "<C-s>" ], run = "dialog_toggle_secondary", desc = "切换表单第二复选框 / 确认多行编辑" },
+    { on = [ "<A-s>" ], run = "dialog_toggle_secondary", desc = "切换表单第二复选框 / 自动规范化名称 / 仅所选" },
+    { on = [ "<F5>" ], run = "dialog_fetch", desc = "在 Pull 对话框中执行 Fetch" },
+    { on = [ "<C-r>" ], run = "dialog_fetch", desc = "在 Pull 对话框中执行 Fetch" },
+    { on = [ "y" ], run = "dialog_confirm_yes", desc = "二选一确认对话框快速确认" },
+    { on = [ "n" ], run = "dialog_confirm_no", desc = "二选一确认对话框快速取消" },
+    { on = [ "q" ], run = "dialog_confirm_no", desc = "二选一确认对话框快速取消" },
+    { on = [ "<A-c>" ], run = "dialog_opt_checkout", desc = "新建分支：切换 Checkout 选项" },
+    { on = [ "<A-o>" ], run = "dialog_opt_overwrite", desc = "新建分支：切换 -B 覆盖选项" },
+    { on = [ "<A-t>" ], run = "dialog_opt_track", desc = "新建分支：切换 --track 选项" },
+    { on = [ "<A-u>" ], run = "dialog_opt_untracked", desc = "Stash：切换 --include-untracked" },
+    { on = [ "<A-k>" ], run = "dialog_opt_keep_index", desc = "Stash：切换 --keep-index" },
+    { on = [ "f" ], run = "dialog_patch_to_file", desc = "创建补丁：输出到文件" },
+    { on = [ "c" ], run = "dialog_patch_to_clipboard", desc = "创建补丁：复制到剪贴板" },
+    { on = [ "r" ], run = "dialog_patch_reverse", desc = "创建补丁：切换反向补丁" },
+]
+
+[rebase_todo]
+key_bindings = [
+    { on = [ "<A-Up>" ], run = "rebase_move_up", desc = "交互式变基：上移提交" },
+    { on = [ "<S-Up>" ], run = "rebase_move_up", desc = "交互式变基：上移提交" },
+    { on = [ "K" ], run = "rebase_move_up", desc = "交互式变基：上移提交" },
+    { on = [ "<A-Down>" ], run = "rebase_move_down", desc = "交互式变基：下移提交" },
+    { on = [ "<S-Down>" ], run = "rebase_move_down", desc = "交互式变基：下移提交" },
+    { on = [ "J" ], run = "rebase_move_down", desc = "交互式变基：下移提交" },
+    { on = [ "V" ], run = "rebase_toggle_no_verify", desc = "交互式变基：切换 --no-verify" },
+    { on = [ "d" ], run = "rebase_toggle_diff", desc = "交互式变基：开关提交差异预览" },
+    { on = [ "<C-d>" ], run = "rebase_toggle_diff", desc = "交互式变基：开关提交差异预览" },
+    { on = [ "[" ], run = "prev_file", desc = "交互式变基：上一个变更文件" },
+    { on = [ "]" ], run = "next_file", desc = "交互式变基：下一个变更文件" },
+    { on = [ "<Space>" ], run = "rebase_cycle_action", desc = "交互式变基：轮换提交动作" },
+    { on = [ "p" ], run = "rebase_pick", desc = "交互式变基：设为 pick" },
+    { on = [ "r" ], run = "rebase_reword", desc = "交互式变基：设为 reword 并编辑说明" },
+    { on = [ "e" ], run = "rebase_edit", desc = "交互式变基：设为 edit" },
+    { on = [ "s" ], run = "rebase_squash", desc = "交互式变基：设为 squash" },
+    { on = [ "f" ], run = "rebase_fixup", desc = "交互式变基：设为 fixup" },
+    { on = [ "x" ], run = "rebase_drop", desc = "交互式变基：设为 drop" },
+    { on = [ "<Del>" ], run = "rebase_drop", desc = "交互式变基：设为 drop" },
+    { on = [ "<Backspace>" ], run = "rebase_drop", desc = "交互式变基：设为 drop" },
+]
+
+[menu]
+key_bindings = [
+    { on = [ "<Del>" ], run = "menu_delete_shortcut", desc = "上下文菜单：触发 Delete 快捷键动作" },
+    { on = [ "?" ], run = "help", desc = "快捷键面板：关闭快捷键面板" },
+    { on = [ "<F12>" ], run = "toggle_glyph_mode", desc = "图标字体面板：切换图标模式" },
+    { on = [ "i" ], run = "welcome_init", desc = "欢迎页：初始化 Git 仓库" },
+    { on = [ "I" ], run = "welcome_init", desc = "欢迎页：初始化 Git 仓库" },
+    { on = [ "c" ], run = "welcome_clone", desc = "欢迎页：克隆远程仓库" },
+    { on = [ "C" ], run = "welcome_clone", desc = "欢迎页：克隆远程仓库" },
+    { on = [ "o" ], run = "welcome_open", desc = "欢迎页：打开本地仓库" },
+    { on = [ "O" ], run = "welcome_open", desc = "欢迎页：打开本地仓库" },
 ]

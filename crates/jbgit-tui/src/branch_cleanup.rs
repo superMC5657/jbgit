@@ -3,7 +3,7 @@
 //! (highlighting `[gone]` upstreams), lets the user toggle checkboxes, and
 //! batch-deletes the selected set via `GitOp::Sequence` (with one-click Undo).
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::KeyEvent;
 use jbgit_core::{CleanupBranchCandidate, GitOp, RepoSnapshot};
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -171,21 +171,49 @@ impl BranchCleanupState {
     }
 }
 
-pub fn route_branch_cleanup_key(key: &KeyEvent, _state: &AppState) -> Vec<Action> {
-    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-    let alt = key.modifiers.contains(KeyModifiers::ALT);
-    match key.code {
-        KeyCode::Esc => vec![Action::PopModal],
-        KeyCode::Up | KeyCode::Char('k') if !ctrl && !alt => vec![Action::BranchCleanupMove(-1)],
-        KeyCode::Down | KeyCode::Char('j') if !ctrl && !alt => vec![Action::BranchCleanupMove(1)],
-        KeyCode::PageUp => vec![Action::BranchCleanupMove(-8)],
-        KeyCode::PageDown => vec![Action::BranchCleanupMove(8)],
-        KeyCode::Home => vec![Action::BranchCleanupSelect(0)],
-        KeyCode::End => vec![Action::BranchCleanupSelect(usize::MAX)],
-        KeyCode::Char(' ') if !ctrl && !alt => vec![Action::BranchCleanupToggle],
-        KeyCode::Char('a') if !ctrl && !alt => vec![Action::BranchCleanupToggleAll],
-        KeyCode::Char('b') | KeyCode::Tab if !ctrl && !alt => vec![Action::BranchCleanupCycleBase],
-        KeyCode::Enter | KeyCode::Char('d') if !ctrl && !alt => vec![Action::BranchCleanupConfirm],
+pub fn route_branch_cleanup_key(key: &KeyEvent, state: &AppState) -> Vec<Action> {
+    let matched = state.config.keymap.match_key_in_scopes(
+        &[
+            crate::config::KeymapScope::BranchCleanup,
+            crate::config::KeymapScope::Modal,
+        ],
+        key,
+        |a| {
+            matches!(
+                a,
+                crate::keymap::KeyAction::Cancel
+                    | crate::keymap::KeyAction::CursorUp
+                    | crate::keymap::KeyAction::CursorDown
+                    | crate::keymap::KeyAction::PageUp
+                    | crate::keymap::KeyAction::PageDown
+                    | crate::keymap::KeyAction::GotoTop
+                    | crate::keymap::KeyAction::GotoBottom
+                    | crate::keymap::KeyAction::ModalToggle
+                    | crate::keymap::KeyAction::SelectAll
+                    | crate::keymap::KeyAction::BranchCleanupCycleBase
+                    | crate::keymap::KeyAction::BranchCleanupDelete
+                    | crate::keymap::KeyAction::Confirm
+            )
+        },
+    );
+    match matched {
+        Some(crate::keymap::KeyAction::Cancel) => vec![Action::PopModal],
+        Some(crate::keymap::KeyAction::CursorUp) => vec![Action::BranchCleanupMove(-1)],
+        Some(crate::keymap::KeyAction::CursorDown) => vec![Action::BranchCleanupMove(1)],
+        Some(crate::keymap::KeyAction::PageUp) => vec![Action::BranchCleanupMove(-8)],
+        Some(crate::keymap::KeyAction::PageDown) => vec![Action::BranchCleanupMove(8)],
+        Some(crate::keymap::KeyAction::GotoTop) => vec![Action::BranchCleanupSelect(0)],
+        Some(crate::keymap::KeyAction::GotoBottom) => {
+            vec![Action::BranchCleanupSelect(usize::MAX)]
+        }
+        Some(crate::keymap::KeyAction::ModalToggle) => vec![Action::BranchCleanupToggle],
+        Some(crate::keymap::KeyAction::SelectAll) => vec![Action::BranchCleanupToggleAll],
+        Some(crate::keymap::KeyAction::BranchCleanupCycleBase) => {
+            vec![Action::BranchCleanupCycleBase]
+        }
+        Some(crate::keymap::KeyAction::BranchCleanupDelete | crate::keymap::KeyAction::Confirm) => {
+            vec![Action::BranchCleanupConfirm]
+        }
         _ => Vec::new(),
     }
 }

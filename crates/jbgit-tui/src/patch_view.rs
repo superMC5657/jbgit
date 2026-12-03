@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::KeyEvent;
 use jbgit_core::{
     ApplyMode, ApplyOptions, GitOp, PatchCheck, PatchCheckKey, PatchFileSection, PatchFileStat,
     PatchInput,
@@ -363,57 +363,78 @@ pub fn route_apply_patch_key(key: &KeyEvent, state: &AppState) -> Vec<Action> {
         return vec![Action::ApplyPatch(ApplyPatchAction::DirEditKey(*key))];
     }
 
-    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-    let alt = key.modifiers.contains(KeyModifiers::ALT);
-    if ctrl && !alt {
-        return match key.code {
-            KeyCode::Enter => confirm_actions(state),
-            KeyCode::Char('d') => vec![Action::ApplyPatch(ApplyPatchAction::ScrollPreview(10))],
-            KeyCode::Char('u') => vec![Action::ApplyPatch(ApplyPatchAction::ScrollPreview(-10))],
-            _ => Vec::new(),
-        };
-    }
-    if alt {
-        return Vec::new();
-    }
     let ap = Action::ApplyPatch;
-    match key.code {
-        KeyCode::Esc => vec![ap(ApplyPatchAction::Escape)],
-        KeyCode::Char('q') => vec![Action::PopModal],
-        KeyCode::Char('A') => confirm_actions(state),
-        KeyCode::Char(' ') => vec![ap(ApplyPatchAction::ToggleFile(None))],
-        KeyCode::Char('a') => vec![ap(ApplyPatchAction::ToggleAll)],
-        KeyCode::Char('d') => vec![ap(ApplyPatchAction::TogglePreview)],
-        KeyCode::Enter => {
+    let matched = state.config.keymap.match_key_in_scopes(
+        &[
+            crate::config::KeymapScope::ApplyPatch,
+            crate::config::KeymapScope::Modal,
+        ],
+        key,
+        |a| {
+            matches!(
+                a,
+                crate::keymap::KeyAction::Cancel
+                    | crate::keymap::KeyAction::ModalClose
+                    | crate::keymap::KeyAction::PatchApply
+                    | crate::keymap::KeyAction::ModalToggle
+                    | crate::keymap::KeyAction::SelectAll
+                    | crate::keymap::KeyAction::PatchTogglePreview
+                    | crate::keymap::KeyAction::Confirm
+                    | crate::keymap::KeyAction::PatchToggleReverse
+                    | crate::keymap::KeyAction::PatchStripInc
+                    | crate::keymap::KeyAction::PatchStripDec
+                    | crate::keymap::KeyAction::PatchEditDir
+                    | crate::keymap::KeyAction::PatchCycleMode
+                    | crate::keymap::KeyAction::FocusNext
+                    | crate::keymap::KeyAction::FocusPrev
+                    | crate::keymap::KeyAction::NavRight
+                    | crate::keymap::KeyAction::NavLeft
+                    | crate::keymap::KeyAction::PatchModeWorkingTree
+                    | crate::keymap::KeyAction::PatchModeIndex
+                    | crate::keymap::KeyAction::PatchModeThreeWay
+                    | crate::keymap::KeyAction::CursorDown
+                    | crate::keymap::KeyAction::CursorUp
+                    | crate::keymap::KeyAction::PageDown
+                    | crate::keymap::KeyAction::PageUp
+                    | crate::keymap::KeyAction::ScrollPreviewDown
+                    | crate::keymap::KeyAction::ScrollPreviewUp
+            )
+        },
+    );
+
+    match matched {
+        Some(crate::keymap::KeyAction::Cancel) => vec![ap(ApplyPatchAction::Escape)],
+        Some(crate::keymap::KeyAction::ModalClose) => vec![Action::PopModal],
+        Some(crate::keymap::KeyAction::PatchApply) => confirm_actions(state),
+        Some(crate::keymap::KeyAction::ModalToggle) => vec![ap(ApplyPatchAction::ToggleFile(None))],
+        Some(crate::keymap::KeyAction::SelectAll) => vec![ap(ApplyPatchAction::ToggleAll)],
+        Some(crate::keymap::KeyAction::PatchTogglePreview) => {
+            vec![ap(ApplyPatchAction::TogglePreview)]
+        }
+        Some(crate::keymap::KeyAction::Confirm) => {
             if !s.known_files.is_empty() && s.selected_section().is_some() {
                 vec![ap(ApplyPatchAction::OpenPreview)]
             } else {
                 confirm_actions(state)
             }
         }
-        KeyCode::Char('r') => vec![ap(ApplyPatchAction::ToggleReverse)],
-        KeyCode::Char('+' | '=') => vec![ap(ApplyPatchAction::AdjustStrip(1))],
-        KeyCode::Char('-') => vec![ap(ApplyPatchAction::AdjustStrip(-1))],
-        KeyCode::Char('D') => vec![ap(ApplyPatchAction::StartDirEdit)],
-        KeyCode::Char('m') => vec![ap(ApplyPatchAction::SetMode(None))],
-        KeyCode::Tab | KeyCode::BackTab => {
-            if s.show_preview {
-                vec![ap(ApplyPatchAction::ToggleFocus)]
-            } else if key.code == KeyCode::BackTab {
-                let prev = s.options.mode.next().next();
-                vec![ap(ApplyPatchAction::SetMode(Some(prev)))]
-            } else {
-                vec![ap(ApplyPatchAction::SetMode(None))]
-            }
+        Some(crate::keymap::KeyAction::PatchToggleReverse) => {
+            vec![ap(ApplyPatchAction::ToggleReverse)]
         }
-        KeyCode::Right => {
+        Some(crate::keymap::KeyAction::PatchStripInc) => vec![ap(ApplyPatchAction::AdjustStrip(1))],
+        Some(crate::keymap::KeyAction::PatchStripDec) => {
+            vec![ap(ApplyPatchAction::AdjustStrip(-1))]
+        }
+        Some(crate::keymap::KeyAction::PatchEditDir) => vec![ap(ApplyPatchAction::StartDirEdit)],
+        Some(crate::keymap::KeyAction::PatchCycleMode) => vec![ap(ApplyPatchAction::SetMode(None))],
+        Some(crate::keymap::KeyAction::FocusNext | crate::keymap::KeyAction::NavRight) => {
             if s.show_preview {
                 vec![ap(ApplyPatchAction::ToggleFocus)]
             } else {
                 vec![ap(ApplyPatchAction::SetMode(None))]
             }
         }
-        KeyCode::Left => {
+        Some(crate::keymap::KeyAction::FocusPrev | crate::keymap::KeyAction::NavLeft) => {
             if s.show_preview {
                 vec![ap(ApplyPatchAction::ToggleFocus)]
             } else {
@@ -421,31 +442,43 @@ pub fn route_apply_patch_key(key: &KeyEvent, state: &AppState) -> Vec<Action> {
                 vec![ap(ApplyPatchAction::SetMode(Some(prev)))]
             }
         }
-        KeyCode::Char('1') => vec![ap(ApplyPatchAction::SetMode(Some(ApplyMode::WorkingTree)))],
-        KeyCode::Char('2') => vec![ap(ApplyPatchAction::SetMode(Some(ApplyMode::Index)))],
-        KeyCode::Char('3') => vec![ap(ApplyPatchAction::SetMode(Some(ApplyMode::ThreeWay)))],
-        KeyCode::Down | KeyCode::Char('j') => {
+        Some(crate::keymap::KeyAction::PatchModeWorkingTree) => {
+            vec![ap(ApplyPatchAction::SetMode(Some(ApplyMode::WorkingTree)))]
+        }
+        Some(crate::keymap::KeyAction::PatchModeIndex) => {
+            vec![ap(ApplyPatchAction::SetMode(Some(ApplyMode::Index)))]
+        }
+        Some(crate::keymap::KeyAction::PatchModeThreeWay) => {
+            vec![ap(ApplyPatchAction::SetMode(Some(ApplyMode::ThreeWay)))]
+        }
+        Some(crate::keymap::KeyAction::ScrollPreviewDown) => {
+            vec![ap(ApplyPatchAction::ScrollPreview(10))]
+        }
+        Some(crate::keymap::KeyAction::ScrollPreviewUp) => {
+            vec![ap(ApplyPatchAction::ScrollPreview(-10))]
+        }
+        Some(crate::keymap::KeyAction::CursorDown) => {
             if s.show_preview && s.focus == ApplyPatchFocus::Preview {
                 vec![ap(ApplyPatchAction::ScrollPreview(1))]
             } else {
                 vec![ap(ApplyPatchAction::Move(1))]
             }
         }
-        KeyCode::Up | KeyCode::Char('k') => {
+        Some(crate::keymap::KeyAction::CursorUp) => {
             if s.show_preview && s.focus == ApplyPatchFocus::Preview {
                 vec![ap(ApplyPatchAction::ScrollPreview(-1))]
             } else {
                 vec![ap(ApplyPatchAction::Move(-1))]
             }
         }
-        KeyCode::PageDown => {
+        Some(crate::keymap::KeyAction::PageDown) => {
             if s.show_preview && s.focus == ApplyPatchFocus::Preview {
                 vec![ap(ApplyPatchAction::ScrollPreview(10))]
             } else {
                 vec![ap(ApplyPatchAction::Move(10))]
             }
         }
-        KeyCode::PageUp => {
+        Some(crate::keymap::KeyAction::PageUp) => {
             if s.show_preview && s.focus == ApplyPatchFocus::Preview {
                 vec![ap(ApplyPatchAction::ScrollPreview(-10))]
             } else {

@@ -415,9 +415,16 @@ fn highlighters_auto_suppress_and_cherry_picked_loads_on_own_slot() {
 fn linear_bek_and_branch_only_collapse_and_no_merges_work_in_session() {
     let mut ts = ready_session(merge_and_fork_snapshot());
 
-    // Press `z b` -> toggles LinearBek on and folds merge commit `oid(10)`.
-    ts.send_key(KeyCode::Char('z'), KeyModifiers::NONE);
-    ts.send_key(KeyCode::Char('b'), KeyModifiers::NONE);
+    // Toggle LinearBek via Presentation menu / action -> folds merge commit `oid(10)`.
+    ts.send_key(KeyCode::Char('p'), KeyModifiers::NONE);
+    assert!(matches!(
+        ts.state().modal_stack.last(),
+        Some(ModalLayer::ContextMenu { .. })
+    ));
+    ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
+    ts.dispatch(Action::TogglePresentation(
+        crate::log_view::PresentationToggle::LinearBek,
+    ));
     assert!(ts.state().log.graph.options.linear_bek);
     assert_eq!(
         ts.state()
@@ -448,8 +455,9 @@ fn linear_bek_and_branch_only_collapse_and_no_merges_work_in_session() {
     );
 
     // Disable LinearBek and apply pure BranchFilter("main") -> linear collapsing MUST stay enabled!
-    ts.send_key(KeyCode::Char('z'), KeyModifiers::NONE);
-    ts.send_key(KeyCode::Char('b'), KeyModifiers::NONE);
+    ts.dispatch(Action::TogglePresentation(
+        crate::log_view::PresentationToggle::LinearBek,
+    ));
     ts.dispatch(Action::ApplyFilterField {
         field: FilterField::Branch,
         expr: "main".into(),
@@ -472,9 +480,8 @@ fn linear_bek_and_branch_only_collapse_and_no_merges_work_in_session() {
         "CollapseAll must fold linear segments under pure BranchFilter"
     );
 
-    // Press `z m` -> enables `--no-merges`, hides merge commit 10, and disables collapsing.
-    ts.send_key(KeyCode::Char('z'), KeyModifiers::NONE);
-    ts.send_key(KeyCode::Char('m'), KeyModifiers::NONE);
+    // Toggle No-Merges -> enables `--no-merges`, hides merge commit 10, and disables collapsing.
+    ts.dispatch(Action::ToggleNoMergesFilter);
     assert!(ts.state().log.filter.spec.no_merges);
     assert!(
         !ts.state()
@@ -521,10 +528,9 @@ fn speed_search_filter_history_columns_body_hash_links_and_maximize_modal() {
     ts.send_key(KeyCode::Char('N'), KeyModifiers::NONE); // prev match
     assert_eq!(ts.state().log.graph.selected_idx, first_match);
 
-    // Toggling No-Merges (`z m`) shifts visible rows (merge row 0 disappears); speed-search
+    // Toggling No-Merges shifts visible rows (merge row 0 disappears); speed-search
     // matches must be recomputed immediately so highlights and `n`/`N` never reference stale rows.
-    ts.send_key(KeyCode::Char('z'), KeyModifiers::NONE);
-    ts.send_key(KeyCode::Char('m'), KeyModifiers::NONE);
+    ts.dispatch(Action::ToggleNoMergesFilter);
     let matches_after_no_merges = ts.state().log.speed_search().matches.clone();
     assert_eq!(matches_after_no_merges.len(), 3);
     assert_ne!(
@@ -552,8 +558,7 @@ fn speed_search_filter_history_columns_body_hash_links_and_maximize_modal() {
             .contains("main: step")
     );
     // Restore No-Merges off and also check Collapse All refreshes matches cleanly.
-    ts.send_key(KeyCode::Char('z'), KeyModifiers::NONE);
-    ts.send_key(KeyCode::Char('m'), KeyModifiers::NONE);
+    ts.dispatch(Action::ToggleNoMergesFilter);
     ts.dispatch(Action::GraphCollapseAll);
     for &row in &ts.state().log.speed_search().matches {
         let c = ts
@@ -776,9 +781,8 @@ fn new_issue_11_keybindings_have_zero_conflicts_across_all_three_presets() {
             .collect();
         for (keys, expected) in [
             (vec!["s"], "log_speed_search"),
-            (vec!["g", "l"], "open_reflog"),
-            (vec!["z", "m"], "toggle_no_merges"),
-            (vec!["z", "b"], "toggle_linear_bek"),
+            (vec!["l"], "open_reflog"),
+            (vec!["p"], "open_presentation_menu"),
             (vec!["e"], "maximize_commit_message"),
         ] {
             let key_vec: Vec<String> = keys.into_iter().map(str::to_string).collect();
@@ -794,11 +798,9 @@ fn new_issue_11_keybindings_have_zero_conflicts_across_all_three_presets() {
             .map(|b| (b.on.clone(), b.run.clone()))
             .collect();
         assert_eq!(
-            branch_map
-                .get(&vec!["g".to_string(), "l".to_string()])
-                .map(|a| a.as_str()),
+            branch_map.get(&vec!["l".to_string()]).map(|a| a.as_str()),
             Some("open_reflog"),
-            "Branch key g l must resolve to open_reflog in {preset:?}"
+            "Branch key l must resolve to open_reflog in {preset:?}"
         );
     }
 }

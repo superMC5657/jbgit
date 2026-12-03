@@ -27,6 +27,7 @@ pub struct ChangesBrowserProps<'a> {
     pub many_changes_count: Option<usize>,
     pub path_filter_active: bool,
     pub show_only_affected: bool,
+    pub presentation_key: Option<String>,
 }
 
 pub fn render_changes_pane(
@@ -53,6 +54,10 @@ pub fn render_changes_pane(
                 .map(|k| k.oids.len()),
             path_filter_active: !state.log.filter.spec.paths.is_empty(),
             show_only_affected: state.log.presentation.show_only_affected_changes,
+            presentation_key: Some(state.config.keymap.hint_key(
+                &[crate::config::KeymapScope::Log],
+                &crate::keymap::KeyAction::OpenPresentationMenu,
+            )),
         },
         ctx,
     );
@@ -74,6 +79,7 @@ pub fn render_changes_browser(
         many_changes_count,
         path_filter_active,
         show_only_affected,
+        presentation_key,
     } = props;
     let bundle = changes.current_bundle(caches);
     let counts = changes.visible_change_counts(caches);
@@ -312,7 +318,10 @@ pub fn render_changes_browser(
     if rows.is_empty() && path_filter_active && show_only_affected {
         let msg = ctx.t_fmt(
             "view.log_details.no_affected_changes",
-            &[("total", &bundle.changes.len().to_string())],
+            &[
+                ("total", &bundle.changes.len().to_string()),
+                ("key", presentation_key.as_deref().unwrap_or("—")),
+            ],
         );
         let hovered = ctx.hover_target == Some(&HitTarget::ChangesFilteredBadge);
         let style = Style::default()

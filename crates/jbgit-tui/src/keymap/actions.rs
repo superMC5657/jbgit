@@ -88,7 +88,16 @@ where
 
     if is_log_diff_zoomed(state) {
         let global_match = match_bindings_filtered(&keymap.global.key_bindings, events, |b| {
-            matches!(b.run, KeyAction::Quit | KeyAction::Help) && extra_allow(b)
+            matches!(
+                b.run,
+                KeyAction::Quit
+                    | KeyAction::ForceQuit
+                    | KeyAction::Help
+                    | KeyAction::Cancel
+                    | KeyAction::PageDown
+                    | KeyAction::PageUp
+                    | KeyAction::DiffPageDown
+            ) && extra_allow(b)
         });
         if !matches!(global_match, MatchResult::None) {
             return global_match;

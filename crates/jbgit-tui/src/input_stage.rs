@@ -6,52 +6,93 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use jbgit_core::PaneId;
 
 use crate::app::{Action, AppState, ContextMenuItem, DiffScope, EditorMoveKind, PopupKind};
+use crate::config::KeymapScope;
 use crate::hit_test::{CommitOptionKind, HitTarget, StageDiffToolbarButton, StageToolbarButton};
 use crate::keymap::{KeyAction, catalog};
 
 const BRACKET_CHORD_WINDOW: Duration = Duration::from_millis(500);
 
 pub(crate) fn route_commit_priority_key(key: &KeyEvent, state: &AppState) -> Option<Vec<Action>> {
+    let km = &state.config.keymap;
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     let alt = key.modifiers.contains(KeyModifiers::ALT);
-    let shift = key.modifiers.contains(KeyModifiers::SHIFT);
 
     if state.focused_pane == PaneId::CommitMessageEditor {
         if state.stage_workbench.editing_author() {
-            return Some(match key.code {
-                KeyCode::Esc | KeyCode::Enter => vec![Action::CommitAuthorDone],
-                KeyCode::Tab => vec![Action::CommitAuthorAcceptCompletion],
-                KeyCode::Up => vec![Action::CommitAuthorCycleCompletion(-1)],
-                KeyCode::Down => vec![Action::CommitAuthorCycleCompletion(1)],
-                KeyCode::Backspace => vec![Action::CommitAuthorBackspace],
-                KeyCode::Char(c) if !ctrl && !alt => vec![Action::CommitAuthorChar(c)],
-                _ => Vec::new(),
+            let matched = km.match_key_in_scopes(&[KeymapScope::TextInput], key, |a| {
+                matches!(
+                    a,
+                    KeyAction::TextCancel
+                        | KeyAction::TextConfirm
+                        | KeyAction::TextComplete
+                        | KeyAction::TextMoveUp
+                        | KeyAction::TextMoveDown
+                        | KeyAction::TextBackspace
+                )
+            });
+            return Some(match matched {
+                Some(KeyAction::TextCancel | KeyAction::TextConfirm) => {
+                    vec![Action::CommitAuthorDone]
+                }
+                Some(KeyAction::TextComplete) => vec![Action::CommitAuthorAcceptCompletion],
+                Some(KeyAction::TextMoveUp) => vec![Action::CommitAuthorCycleCompletion(-1)],
+                Some(KeyAction::TextMoveDown) => vec![Action::CommitAuthorCycleCompletion(1)],
+                Some(KeyAction::TextBackspace) => vec![Action::CommitAuthorBackspace],
+                _ => match key.code {
+                    KeyCode::Char(c) if !ctrl && !alt && !c.is_control() => {
+                        vec![Action::CommitAuthorChar(c)]
+                    }
+                    _ => Vec::new(),
+                },
             });
         }
         if let Some(actions) = crate::keymap::route_editor_dynamic_key(key, state) {
             return Some(actions);
         }
-        return Some(match key.code {
-            KeyCode::Esc => vec![Action::FocusPane(PaneId::CommitChangesTree)],
-            KeyCode::Char('q') if alt && !ctrl => vec![Action::CommitEditorReformat],
-            KeyCode::Enter => vec![Action::CommitEditorNewline],
-            KeyCode::Backspace if alt => vec![Action::CommitEditorDeleteWord],
-            KeyCode::Backspace => vec![Action::CommitEditorBackspace],
-            KeyCode::Delete => vec![Action::CommitEditorDelete],
-            KeyCode::Char('a') if ctrl && !alt => vec![Action::CommitEditorSelectAll],
-            KeyCode::Char('u') if ctrl && !alt => vec![Action::CommitEditorClearLine],
-            KeyCode::Char('w') if ctrl => vec![Action::CommitEditorDeleteWord],
-            KeyCode::Char('z') if ctrl && shift => vec![Action::CommitEditorRedo],
-            KeyCode::Char('z') if ctrl => vec![Action::CommitEditorUndo],
-            KeyCode::Char('y') if ctrl => vec![Action::CommitEditorRedo],
-            KeyCode::Left => vec![Action::CommitEditorMove(EditorMoveKind::Left)],
-            KeyCode::Right => vec![Action::CommitEditorMove(EditorMoveKind::Right)],
-            KeyCode::Up => vec![Action::CommitEditorMove(EditorMoveKind::Up)],
-            KeyCode::Down => vec![Action::CommitEditorMove(EditorMoveKind::Down)],
-            KeyCode::Home => vec![Action::CommitEditorMove(EditorMoveKind::Home)],
-            KeyCode::End => vec![Action::CommitEditorMove(EditorMoveKind::End)],
-            KeyCode::Char(c) if !ctrl && !alt => vec![Action::CommitEditorChar(c)],
-            _ => Vec::new(),
+        let matched = km.match_key_in_scopes(&[KeymapScope::TextInput], key, |a| {
+            matches!(
+                a,
+                KeyAction::TextCancel
+                    | KeyAction::TextReformat
+                    | KeyAction::TextConfirm
+                    | KeyAction::TextDeleteWord
+                    | KeyAction::TextBackspace
+                    | KeyAction::TextDelete
+                    | KeyAction::TextSelectAll
+                    | KeyAction::TextClearLine
+                    | KeyAction::TextUndo
+                    | KeyAction::TextRedo
+                    | KeyAction::TextMoveLeft
+                    | KeyAction::TextMoveRight
+                    | KeyAction::TextMoveUp
+                    | KeyAction::TextMoveDown
+                    | KeyAction::TextMoveHome
+                    | KeyAction::TextMoveEnd
+            )
+        });
+        return Some(match matched {
+            Some(KeyAction::TextCancel) => vec![Action::FocusPane(PaneId::CommitChangesTree)],
+            Some(KeyAction::TextReformat) => vec![Action::CommitEditorReformat],
+            Some(KeyAction::TextConfirm) => vec![Action::CommitEditorNewline],
+            Some(KeyAction::TextDeleteWord) => vec![Action::CommitEditorDeleteWord],
+            Some(KeyAction::TextBackspace) => vec![Action::CommitEditorBackspace],
+            Some(KeyAction::TextDelete) => vec![Action::CommitEditorDelete],
+            Some(KeyAction::TextSelectAll) => vec![Action::CommitEditorSelectAll],
+            Some(KeyAction::TextClearLine) => vec![Action::CommitEditorClearLine],
+            Some(KeyAction::TextRedo) => vec![Action::CommitEditorRedo],
+            Some(KeyAction::TextUndo) => vec![Action::CommitEditorUndo],
+            Some(KeyAction::TextMoveLeft) => vec![Action::CommitEditorMove(EditorMoveKind::Left)],
+            Some(KeyAction::TextMoveRight) => {
+                vec![Action::CommitEditorMove(EditorMoveKind::Right)]
+            }
+            Some(KeyAction::TextMoveUp) => vec![Action::CommitEditorMove(EditorMoveKind::Up)],
+            Some(KeyAction::TextMoveDown) => vec![Action::CommitEditorMove(EditorMoveKind::Down)],
+            Some(KeyAction::TextMoveHome) => vec![Action::CommitEditorMove(EditorMoveKind::Home)],
+            Some(KeyAction::TextMoveEnd) => vec![Action::CommitEditorMove(EditorMoveKind::End)],
+            _ => match key.code {
+                KeyCode::Char(c) if !ctrl && !alt => vec![Action::CommitEditorChar(c)],
+                _ => Vec::new(),
+            },
         });
     }
 
@@ -60,12 +101,11 @@ pub(crate) fn route_commit_priority_key(key: &KeyEvent, state: &AppState) -> Opt
             return Some(crate::input::keyboard::route_diff_search_editing_key(
                 key,
                 DiffScope::Stage,
+                km,
             ));
         }
         // Support `]c` / `[c` hunk jump sequence without accidentally triggering `c` shortcuts.
-        if key.code == KeyCode::Char('c')
-            && !ctrl
-            && !alt
+        if km.matches_action_in_scopes(&[KeymapScope::Diff], key, &KeyAction::FocusCommitMsg)
             && state
                 .stage_workbench
                 .bracket_jump_at()
@@ -76,54 +116,6 @@ pub(crate) fn route_commit_priority_key(key: &KeyEvent, state: &AppState) -> Opt
     }
 
     None
-}
-
-pub(crate) fn route_commit_diff_fallback_key(key: &KeyEvent, state: &AppState) -> Vec<Action> {
-    let shift = key.modifiers.contains(KeyModifiers::SHIFT);
-
-    match key.code {
-        KeyCode::PageDown => vec![Action::StageDiffMoveCursor(10)],
-        KeyCode::PageUp => vec![Action::StageDiffMoveCursor(-10)],
-        KeyCode::Left if shift => vec![Action::DiffScrollHoriz(DiffScope::Stage, -16)],
-        KeyCode::Right if shift => vec![Action::DiffScrollHoriz(DiffScope::Stage, 16)],
-        KeyCode::Esc => {
-            if state.stage_workbench.diff_search().active {
-                vec![Action::DiffSearchClose(DiffScope::Stage)]
-            } else if state.stage_workbench.visual_anchor_row().is_some() {
-                vec![Action::StageDiffToggleVisual]
-            } else {
-                vec![Action::FocusPane(PaneId::CommitChangesTree)]
-            }
-        }
-        _ => Vec::new(),
-    }
-}
-
-pub(crate) fn route_commit_changes_tree_key(key: &KeyEvent, state: &AppState) -> Vec<Action> {
-    let shift = key.modifiers.contains(KeyModifiers::SHIFT);
-    match key.code {
-        KeyCode::Down if shift => vec![Action::StageExtendMulti(1)],
-        KeyCode::Up if shift => vec![Action::StageExtendMulti(-1)],
-        KeyCode::PageDown => vec![Action::ScrollCommitStage(10)],
-        KeyCode::PageUp => vec![Action::ScrollCommitStage(-10)],
-        KeyCode::Right => vec![Action::StageExpand(true)],
-        KeyCode::Left => vec![Action::StageExpand(false)],
-        KeyCode::Esc if !state.stage_workbench.multi_selected().is_empty() => {
-            vec![Action::StageClearMultiSelection]
-        }
-        KeyCode::Enter => {
-            let sel = state.stage_workbench.selected_idx();
-            let row = state.stage_workbench.selected_row();
-            match row {
-                Some(r) if r.is_container() => {
-                    vec![Action::StageToggleRow(sel)]
-                }
-                Some(_) => vec![Action::FocusPane(PaneId::CommitDiffPreview)],
-                None => Vec::new(),
-            }
-        }
-        _ => Vec::new(),
-    }
 }
 
 pub(crate) fn route_stage_left_click(

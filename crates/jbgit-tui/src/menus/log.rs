@@ -1397,12 +1397,21 @@ pub fn annotate_menu_items(state: &AppState) -> Vec<ContextMenuItem> {
         return Vec::new();
     };
     let i18n = &state.i18n;
+    let km = &state.config.keymap;
     let cmd_item = |label: String, mnemonic: Option<char>, cmd: catalog::AnnotateCommand| {
-        let sc = cmd.shortcut();
+        let sc = cmd.key_action().and_then(|ka| {
+            km.primary_key_for(
+                &[
+                    crate::config::KeymapScope::Annotate,
+                    crate::config::KeymapScope::Modal,
+                ],
+                &ka,
+            )
+        });
         ContextMenuItem::from_command(
             label,
             mnemonic,
-            (!sc.is_empty()).then_some(sc),
+            sc.as_deref(),
             catalog::evaluate_annotate_command(state, cmd),
         )
     };
@@ -1518,12 +1527,28 @@ pub fn file_history_menu_items(state: &AppState) -> Vec<ContextMenuItem> {
     let need_no_ongoing = i18n.t("toast.ongoing_in_progress");
     let check = |on: bool, label: &str| format!("{} {label}", if on { "✓" } else { " " });
     let is_marked = fh.anchor == Some(fh.selected) && fh.anchor_pinned;
+    let fh_sc = |ka: KeyAction| {
+        state
+            .config
+            .keymap
+            .primary_key_for(&[KeymapScope::FileHistory, KeymapScope::Modal], &ka)
+    };
+    let k_get = fh_sc(KeyAction::FhGetVersion);
+    let k_aff = fh_sc(KeyAction::FhToggleAffected);
+    let k_ver = fh_sc(KeyAction::FhViewRepoVersion);
+    let k_patch = fh_sc(KeyAction::CopyFilePatch);
+    let k_hash = fh_sc(KeyAction::CopyHash);
+    let k_det = fh_sc(KeyAction::FhToggleDetails);
+    let k_mark = fh_sc(KeyAction::FhToggleMarkAnchor);
+    let k_local = fh_sc(KeyAction::CompareFileWithLocal);
+    let k_ann = fh_sc(KeyAction::Annotate);
+    let k_log = fh_sc(KeyAction::Confirm);
 
     vec![
         run(
             i18n.t("menu.file_history.get_version"),
             Some('g'),
-            Some("R"),
+            k_get.as_deref(),
             vec![Action::FileHistoryGetVersion],
         )
         .enabled_if(!is_deleted, need_not_deleted)
@@ -1534,13 +1559,13 @@ pub fn file_history_menu_items(state: &AppState) -> Vec<ContextMenuItem> {
                 i18n.t("menu.file_history.show_affected_files"),
             ),
             Some('a'),
-            Some("a"),
+            k_aff.as_deref(),
             vec![Action::FileHistoryToggleAffectedFiles],
         ),
         run(
             i18n.t("menu.file_history.open_repo_version"),
             Some('v'),
-            Some("v"),
+            k_ver.as_deref(),
             vec![Action::FileHistoryOpenRepoVersion],
         )
         .enabled_if(!is_deleted, need_not_deleted),
@@ -1560,13 +1585,13 @@ pub fn file_history_menu_items(state: &AppState) -> Vec<ContextMenuItem> {
         run(
             i18n.t("menu.file_history.copy_patch"),
             Some('p'),
-            Some("p"),
+            k_patch.as_deref(),
             vec![Action::FileHistoryCopyPatch],
         ),
         run(
             i18n.t("menu.file_history.copy_hash"),
             Some('y'),
-            Some("y"),
+            k_hash.as_deref(),
             vec![Action::FileHistoryCopyHash],
         ),
         run(
@@ -1575,14 +1600,14 @@ pub fn file_history_menu_items(state: &AppState) -> Vec<ContextMenuItem> {
                 i18n.t("menu.file_history.toggle_commit_details"),
             ),
             Some('i'),
-            Some("i"),
+            k_det.as_deref(),
             vec![Action::FileHistoryToggleCommitDetails],
         ),
         ContextMenuItem::separator(),
         run(
             check(is_marked, i18n.t("menu.file_history.mark_for_compare")),
             Some('m'),
-            Some("Space"),
+            k_mark.as_deref(),
             vec![Action::FileHistoryToggleMarkAnchor],
         ),
         run(
@@ -1591,13 +1616,13 @@ pub fn file_history_menu_items(state: &AppState) -> Vec<ContextMenuItem> {
                 i18n.t("menu.file_history.compare_local"),
             ),
             Some('l'),
-            Some("l"),
+            k_local.as_deref(),
             vec![Action::FileHistoryToggleCompareLocal],
         ),
         run(
             i18n.t("menu.file_history.annotate"),
             Some('b'),
-            Some("b"),
+            k_ann.as_deref(),
             vec![Action::FileHistoryAnnotate],
         )
         .enabled_if(
@@ -1607,7 +1632,7 @@ pub fn file_history_menu_items(state: &AppState) -> Vec<ContextMenuItem> {
         run(
             i18n.t("menu.file_history.locate_log"),
             Some('o'),
-            Some("Enter"),
+            k_log.as_deref(),
             vec![Action::FileHistoryJumpToLog],
         ),
     ]

@@ -399,23 +399,55 @@ pub fn route_branches_popup_key(key: &KeyEvent, state: &AppState) -> Vec<Action>
     }
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     let alt = key.modifiers.contains(KeyModifiers::ALT);
+    let is_plain_char = !ctrl && !alt && matches!(key.code, KeyCode::Char(_));
     let (query, selected) = match state.modal_stack.last() {
         Some(ModalLayer::BranchesPopup { query, selected }) => (query.clone(), *selected),
         _ => return Vec::new(),
     };
     let rows = build_popup_rows(state, &query);
-    match key.code {
-        KeyCode::Esc => vec![Action::PopModal],
-        KeyCode::Up => vec![Action::PopupSetState {
+    let matched = state.config.keymap.match_key_in_scopes(
+        &[
+            crate::config::KeymapScope::BranchesPopup,
+            crate::config::KeymapScope::TextInput,
+            crate::config::KeymapScope::Modal,
+        ],
+        key,
+        |a| match a {
+            KeyAction::ModalToggle => !is_plain_char || matches!(key.code, KeyCode::Char(' ')),
+            KeyAction::Cancel
+            | KeyAction::TextCancel
+            | KeyAction::Confirm
+            | KeyAction::TextConfirm
+            | KeyAction::NavRight
+            | KeyAction::TextMoveUp
+            | KeyAction::CursorUp
+            | KeyAction::TextMoveDown
+            | KeyAction::CursorDown
+            | KeyAction::PageUp
+            | KeyAction::PageDown
+            | KeyAction::BranchesPopupFilter
+            | KeyAction::BranchesPopupSettings
+            | KeyAction::TextBackspace
+            | KeyAction::TextClearLine => !is_plain_char,
+            _ => false,
+        },
+    );
+    match matched {
+        Some(KeyAction::Cancel | KeyAction::TextCancel) => vec![Action::PopModal],
+        Some(KeyAction::TextMoveUp | KeyAction::CursorUp) => vec![Action::PopupSetState {
             query,
             selected: crate::nav::step_selectable(&rows, selected, -1, false, PopupRow::selectable),
         }],
-        KeyCode::Down => vec![Action::PopupSetState {
+        Some(KeyAction::TextMoveDown | KeyAction::CursorDown) => vec![Action::PopupSetState {
             query,
             selected: crate::nav::step_selectable(&rows, selected, 1, false, PopupRow::selectable),
         }],
-        KeyCode::PageUp | KeyCode::PageDown => {
-            let delta = if key.code == KeyCode::PageUp { -10 } else { 10 };
+        Some(KeyAction::PageUp | KeyAction::PageDown) => {
+            let delta = if matches!(matched, Some(KeyAction::PageUp)) {
+                -10
+            } else {
+                10
+            };
             vec![Action::PopupSetState {
                 query,
                 selected: crate::nav::step_selectable(
@@ -427,8 +459,10 @@ pub fn route_branches_popup_key(key: &KeyEvent, state: &AppState) -> Vec<Action>
                 ),
             }]
         }
-        KeyCode::Enter | KeyCode::Right => activate_row(state, &query, selected),
-        KeyCode::Char(' ') if !ctrl && !alt => match rows.get(selected) {
+        Some(KeyAction::Confirm | KeyAction::TextConfirm | KeyAction::NavRight) => {
+            activate_row(state, &query, selected)
+        }
+        Some(KeyAction::ModalToggle) => match rows.get(selected) {
             Some(PopupRow::Branch(b)) if b.kind != RefKind::Tag => {
                 vec![Action::ToggleFavoriteRef {
                     full: b.full_ref.clone(),
@@ -437,11 +471,11 @@ pub fn route_branches_popup_key(key: &KeyEvent, state: &AppState) -> Vec<Action>
             }
             _ => Vec::new(),
         },
-        KeyCode::Char('f') if alt => {
+        Some(KeyAction::BranchesPopupFilter) => {
             vec![Action::PopModal, Action::RunGitOp(jbgit_core::GitOp::Fetch)]
         }
-        KeyCode::Char('s') if alt => vec![settings_menu_action(state)],
-        KeyCode::Backspace => {
+        Some(KeyAction::BranchesPopupSettings) => vec![settings_menu_action(state)],
+        Some(KeyAction::TextBackspace) => {
             let mut q = query;
             q.pop();
             let sel = first_selectable_row(state, &q);
@@ -450,23 +484,25 @@ pub fn route_branches_popup_key(key: &KeyEvent, state: &AppState) -> Vec<Action>
                 selected: sel,
             }]
         }
-        KeyCode::Char('u') if ctrl => {
+        Some(KeyAction::TextClearLine) => {
             let sel = first_selectable_row(state, "");
             vec![Action::PopupSetState {
                 query: String::new(),
                 selected: sel,
             }]
         }
-        KeyCode::Char(c) if !ctrl && !alt && !c.is_whitespace() => {
-            let mut q = query;
-            q.push(c);
-            let sel = first_selectable_row(state, &q);
-            vec![Action::PopupSetState {
-                query: q,
-                selected: sel,
-            }]
-        }
-        _ => Vec::new(),
+        _ => match key.code {
+            KeyCode::Char(c) if !ctrl && !alt && !c.is_whitespace() => {
+                let mut q = query;
+                q.push(c);
+                let sel = first_selectable_row(state, &q);
+                vec![Action::PopupSetState {
+                    query: q,
+                    selected: sel,
+                }]
+            }
+            _ => Vec::new(),
+        },
     }
 }
 

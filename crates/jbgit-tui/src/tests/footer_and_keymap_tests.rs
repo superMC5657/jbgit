@@ -114,12 +114,12 @@ prepend_keymap = [
         "{commit_diff_footer}"
     );
 
-    // 4. CommitMessageEditor shows Commit / Amend / Esc without rare `Sign-off`
+    // 4. CommitMessageEditor shows Commit / Edit / Esc without rare `Sign-off`
     ts.dispatch(Action::FocusPane(PaneId::CommitMessageEditor));
     let buf = ts.render(140, 40);
     let msg_footer = row_text(&buf, 39);
     assert!(msg_footer.contains("Commit"), "{msg_footer}");
-    assert!(msg_footer.contains("Amend"), "{msg_footer}");
+    assert!(msg_footer.contains("Edit"), "{msg_footer}");
     assert!(!msg_footer.contains("Sign-off"), "{msg_footer}");
 
     // 5. StashDiffPreview does NOT advertise ghost Zoom and shows Hunk / File without rare `Group`
@@ -156,6 +156,21 @@ prepend_keymap = [
 #[test]
 fn which_key_popup_appears_on_prefix_and_dismisses() {
     let mut ts = TestSession::with_snapshot(snapshot());
+    let chord_ov: crate::config::KeymapConfigOverlay = toml::from_str(
+        r#"
+[global]
+prepend_keymap = [
+    { on = [ "g", "b" ], run = "toggle_branches_popup" },
+]
+[log]
+key_bindings = [
+    { on = [ "g", "g" ], run = "goto_top" },
+    { on = [ "g", "r" ], run = "goto_revision" },
+]
+"#,
+    )
+    .unwrap();
+    ts.state_mut().config.keymap.merge_overlay(&chord_ov);
     ts.dispatch(Action::SwitchTab(WorkspaceTab::Log));
     ts.dispatch(Action::FocusPane(PaneId::LogCommitTable));
 
@@ -566,7 +581,7 @@ prepend_keymap = [
 #[test]
 fn footer_console_probe_vim_diff_noop_append_and_which_key_non_overlap() {
     // 1. Default ConsoleCommandList shows `p Status` without `Pull`;
-    //    rebinding git_status_probe in [console] shows `g s Status` while Pull stays scoped to Log.
+    //    rebinding git_status_probe in [console] shows `z s Status` while Pull stays scoped to Log.
     let mut console_ts = TestSession::with_snapshot(snapshot());
     console_ts.state_mut().config.keymap = KeymapConfig::for_preset(KeymapPreset::Default);
     console_ts.dispatch(Action::SwitchTab(WorkspaceTab::Console));
@@ -586,7 +601,7 @@ fn footer_console_probe_vim_diff_noop_append_and_which_key_non_overlap() {
         r#"
 [console]
 key_bindings = [
-    { on = ["g", "s"], run = "git_status_probe", show_hint = true },
+    { on = ["z", "s"], run = "git_status_probe", show_hint = true },
 ]
 "#,
     )
@@ -599,7 +614,7 @@ key_bindings = [
     let buf = console_ts.render(160, 30);
     let custom_console_footer = row_text(&buf, 29);
     assert!(
-        custom_console_footer.contains(" g s  Status"),
+        custom_console_footer.contains(" z s  Status"),
         "{custom_console_footer}"
     );
     assert!(
@@ -632,9 +647,9 @@ key_bindings = [
         "Space in Vim CommitDiffPreview should still stage: {space_actions:?}"
     );
 
-    // 3. Unbinding `B` via noop in [global] shows surviving `Ctrl+`  Branches` in footer.
+    // 3. Unbinding `B` via noop in [global] under JetBrains preset shows surviving `Ctrl+`  Branches` in footer.
     let mut noop_ts = TestSession::with_snapshot(snapshot());
-    noop_ts.state_mut().config.keymap = KeymapConfig::for_preset(KeymapPreset::Default);
+    noop_ts.state_mut().config.keymap = KeymapConfig::for_preset(KeymapPreset::Jetbrains);
     let noop_ov: KeymapConfigOverlay = toml::from_str(
         r#"
 [global]
@@ -680,9 +695,20 @@ append_keymap = [
         "{append_footer}"
     );
 
-    // 5. Which-Key popup with footer_max_lines = 2 does NOT overwrite either footer row.
+    // 5. Which-Key popup with custom chord overlay + footer_max_lines = 2 does NOT overwrite either footer row.
     let mut wk_ts = TestSession::with_snapshot(snapshot());
     wk_ts.state_mut().config.keymap = KeymapConfig::for_preset(KeymapPreset::Default);
+    let wk_chord_ov: crate::config::KeymapConfigOverlay = toml::from_str(
+        r#"
+[log]
+key_bindings = [
+    { on = [ "g", "g" ], run = "goto_top" },
+    { on = [ "g", "r" ], run = "goto_revision" },
+]
+"#,
+    )
+    .unwrap();
+    wk_ts.state_mut().config.keymap.merge_overlay(&wk_chord_ov);
     wk_ts.state_mut().config.keymap.footer_max_lines = 2;
     wk_ts.dispatch(Action::SwitchTab(WorkspaceTab::Log));
     wk_ts.dispatch(Action::FocusPane(PaneId::LogCommitTable));
@@ -831,8 +857,8 @@ prepend_keymap = [
         .find(|l| l.contains("New Branch"))
         .unwrap_or_default();
     assert!(
-        shadow_new_branch_line.contains("Ctrl+Alt+N"),
-        "shadowed F7 should fall back to Ctrl+Alt+N:\n{shadow_screen}"
+        shadow_new_branch_line.contains("Ctrl+N"),
+        "shadowed F7 should fall back to Ctrl+N:\n{shadow_screen}"
     );
     assert!(
         !shadow_new_branch_line.contains("F7"),
@@ -848,14 +874,14 @@ prepend_keymap = [
         shadow_ts.state().modal_stack
     );
 
-    // 5. Unbinding <C-A-n> via noop in [global] hides Ctrl+Alt+N and disables it in BranchesQuickView.
+    // 5. Unbinding <C-n> via noop in [global] hides Ctrl+N and disables it in BranchesQuickView.
     let mut unbind_ts = TestSession::with_snapshot(snapshot());
     unbind_ts.state_mut().config.keymap = KeymapConfig::for_preset(KeymapPreset::Default);
     let unbind_ov: KeymapConfigOverlay = toml::from_str(
         r#"
 [global]
 prepend_keymap = [
-    { on = [ "<C-A-n>" ], run = "noop" },
+    { on = [ "<C-n>" ], run = "noop" },
 ]
 "#,
     )
@@ -869,19 +895,16 @@ prepend_keymap = [
     let buf = unbind_ts.render(140, 40);
     let unbind_screen = screen_text(&buf);
     assert!(
-        !unbind_screen.contains("Ctrl+Alt+N"),
-        "unbound Ctrl+Alt+N must not be shown:\n{unbind_screen}"
+        !unbind_screen.contains("Ctrl+N"),
+        "unbound Ctrl+N must not be shown:\n{unbind_screen}"
     );
-    unbind_ts.send_key(
-        KeyCode::Char('n'),
-        KeyModifiers::CONTROL | KeyModifiers::ALT,
-    );
+    unbind_ts.send_key(KeyCode::Char('n'), KeyModifiers::CONTROL);
     assert!(
         !matches!(
             unbind_ts.state().modal_stack.last(),
             Some(ModalLayer::Dialog(_))
         ),
-        "unbound Ctrl+Alt+N must not open NewBranch dialog: {:?}",
+        "unbound Ctrl+N must not open NewBranch dialog: {:?}",
         unbind_ts.state().modal_stack
     );
 
@@ -1089,7 +1112,7 @@ prepend_keymap = [
     );
     assert_eq!(
         sc.as_deref(),
-        Some("Del / Ctrl+Alt+Z"),
+        Some("Del"),
         "shadowed 'd' must not appear in multi-key menu hint"
     );
 
@@ -1156,7 +1179,7 @@ fn commit_diff_preview_c_focuses_commit_message_editor() {
 }
 
 #[test]
-fn annotate_alt_g_resolves_without_shadowing_across_all_presets() {
+fn annotate_b_resolves_without_shadowing_across_all_presets() {
     use crate::config::KeymapPreset;
     use crate::keymap::{KeyAction, actions::check_scopes, catalog};
 
@@ -1178,11 +1201,11 @@ fn annotate_alt_g_resolves_without_shadowing_across_all_presets() {
         ] {
             ts.dispatch(Action::SwitchTab(tab));
             ts.dispatch(Action::FocusPane(pane));
-            let key = KeyEvent::new(KeyCode::Char('g'), KeyModifiers::ALT);
+            let key = KeyEvent::new(KeyCode::Char('b'), KeyModifiers::NONE);
             let m = check_scopes(&[key], ts.state());
             assert!(
                 matches!(m, crate::keymap::MatchResult::Exact(b) if b.run == KeyAction::Annotate),
-                "expected <A-g> to match KeyAction::Annotate on {preset:?} / {tab:?} / {pane:?}"
+                "expected `b` to match KeyAction::Annotate on {preset:?} / {tab:?} / {pane:?}"
             );
             let sc = catalog::shortcut_for_action(
                 ts.state(),
@@ -1199,7 +1222,7 @@ fn annotate_alt_g_resolves_without_shadowing_across_all_presets() {
 }
 
 #[test]
-fn resolve_conflicts_alt_c_resolves_without_shadowing_across_all_presets() {
+fn resolve_conflicts_c_resolves_without_shadowing_across_all_presets() {
     use crate::config::KeymapPreset;
     use crate::keymap::{KeyAction, actions::check_scopes, catalog};
 
@@ -1223,11 +1246,11 @@ fn resolve_conflicts_alt_c_resolves_without_shadowing_across_all_presets() {
         ] {
             ts.dispatch(Action::SwitchTab(tab));
             ts.dispatch(Action::FocusPane(pane));
-            let key = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::ALT);
+            let key = KeyEvent::new(KeyCode::Char('C'), KeyModifiers::SHIFT);
             let m = check_scopes(&[key], ts.state());
             assert!(
                 matches!(m, crate::keymap::MatchResult::Exact(b) if b.run == KeyAction::ResolveConflicts),
-                "expected <A-c> to match KeyAction::ResolveConflicts on {preset:?} / {tab:?} / {pane:?}"
+                "expected `C` to match KeyAction::ResolveConflicts on {preset:?} / {tab:?} / {pane:?}"
             );
             let sc = catalog::shortcut_for_action(
                 ts.state(),
@@ -1323,7 +1346,7 @@ fn commit_message_editor_shows_prominent_edit_mode_and_esc_exit_indicators() {
 
 #[test]
 fn unbinding_consolidated_keymap_actions_has_no_ghost_fallbacks() {
-    // 1. Unbinding F8, F12, <A-b>, <C-A-z>, <C-e> via noop leaves no ghost fallback firing.
+    // 1. Unbinding F8, F12, <C-b>, <Del>, <C-e> via noop leaves no ghost fallback firing.
     let mut ts = TestSession::with_snapshot(snapshot());
     ts.state_mut().config.keymap = KeymapConfig::for_preset(KeymapPreset::Default);
     let ov: KeymapConfigOverlay = toml::from_str(
@@ -1332,13 +1355,16 @@ fn unbinding_consolidated_keymap_actions_has_no_ghost_fallbacks() {
 prepend_keymap = [
     { on = [ "<F8>" ], run = "noop" },
     { on = [ "<F12>" ], run = "noop" },
-    { on = [ "<A-b>" ], run = "noop" },
     { on = [ "?" ], run = "noop" },
     { on = [ "<F1>" ], run = "help", show_hint = true },
 ]
+[log]
+prepend_keymap = [
+    { on = [ "<C-b>" ], run = "noop" },
+]
 [commit]
 prepend_keymap = [
-    { on = [ "<C-A-z>" ], run = "noop" },
+    { on = [ "<Del>" ], run = "noop" },
     { on = [ "<C-e>" ], run = "noop" },
 ]
 "#,
@@ -1361,21 +1387,21 @@ prepend_keymap = [
         .is_empty()
     );
 
-    ts.dispatch(Action::SwitchTab(WorkspaceTab::Commit));
-    ts.dispatch(Action::FocusPane(PaneId::CommitChangesTree));
+    ts.dispatch(Action::SwitchTab(WorkspaceTab::Log));
+    ts.dispatch(Action::FocusPane(PaneId::LogCommitTable));
     assert!(
         route_terminal_event(
-            &Event::Key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::ALT)),
+            &Event::Key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL)),
             ts.state()
         )
         .is_empty()
     );
+
+    ts.dispatch(Action::SwitchTab(WorkspaceTab::Commit));
+    ts.dispatch(Action::FocusPane(PaneId::CommitChangesTree));
     assert!(
         route_terminal_event(
-            &Event::Key(KeyEvent::new(
-                KeyCode::Char('z'),
-                KeyModifiers::CONTROL | KeyModifiers::ALT
-            )),
+            &Event::Key(KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE)),
             ts.state()
         )
         .is_empty()
@@ -1406,36 +1432,48 @@ prepend_keymap = [
     ts.send_key(KeyCode::F(1), KeyModifiers::NONE);
     assert!(ts.state().modal_stack.is_empty());
 
-    // 3. Default preset does not bind s/u/+/- in CommitChangesTree or CommitDiffPreview,
+    // 3. Default preset does not bind `s` in CommitChangesTree or `+`/`-` to staging
+    //    (`+`/`-` resize the vertical splitter instead, `u` routes to UndoLastCommit),
     //    while Vim preset still routes s/u in CommitDiffPreview.
     let mut def_ts = TestSession::with_snapshot(snapshot());
     def_ts.state_mut().config.keymap = KeymapConfig::for_preset(KeymapPreset::Default);
     def_ts.dispatch(Action::SwitchTab(WorkspaceTab::Commit));
     def_ts.dispatch(Action::FocusPane(PaneId::CommitChangesTree));
-    for code in [
-        KeyCode::Char('s'),
-        KeyCode::Char('u'),
-        KeyCode::Char('+'),
-        KeyCode::Char('-'),
-    ] {
+    assert!(
+        route_terminal_event(
+            &Event::Key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE)),
+            def_ts.state()
+        )
+        .is_empty(),
+        "'s' should not fire in Default CommitChangesTree"
+    );
+    for code in [KeyCode::Char('+'), KeyCode::Char('-')] {
+        let acts = route_terminal_event(
+            &Event::Key(KeyEvent::new(code, KeyModifiers::NONE)),
+            def_ts.state(),
+        );
         assert!(
-            route_terminal_event(
-                &Event::Key(KeyEvent::new(code, KeyModifiers::NONE)),
-                def_ts.state()
-            )
-            .is_empty(),
-            "{code:?} should not fire in Default CommitChangesTree"
+            matches!(acts.as_slice(), [Action::AdjustSplitter { .. }]),
+            "{code:?} should adjust splitter rather than stage in CommitChangesTree: {acts:?}"
         );
     }
+    assert!(matches!(
+        route_terminal_event(
+            &Event::Key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::NONE)),
+            def_ts.state()
+        )
+        .as_slice(),
+        [Action::UndoLastCommit]
+    ));
     def_ts.dispatch(Action::FocusPane(PaneId::CommitDiffPreview));
     for code in [KeyCode::Char('+'), KeyCode::Char('-')] {
+        let acts = route_terminal_event(
+            &Event::Key(KeyEvent::new(code, KeyModifiers::NONE)),
+            def_ts.state(),
+        );
         assert!(
-            route_terminal_event(
-                &Event::Key(KeyEvent::new(code, KeyModifiers::NONE)),
-                def_ts.state()
-            )
-            .is_empty(),
-            "{code:?} should not fire in Default CommitDiffPreview"
+            matches!(acts.as_slice(), [Action::AdjustSplitter { .. }]),
+            "{code:?} should adjust splitter rather than stage in CommitDiffPreview: {acts:?}"
         );
     }
     assert!(matches!(
@@ -1476,8 +1514,8 @@ prepend_keymap = [
         [Action::StageDiffUnstageSelection]
     ));
 
-    // 4. `e`/`E` in LogChangesTree and StashDiffPreview route through dynamic keymap
-    //    (and `E` in LogChangesTree dispatches ChangesExpandAll(_, false), NOT MaximizeCommitMessage).
+    // 4. `e`/`c` in LogChangesTree and StashDiffPreview route through dynamic keymap
+    //    (and uppercase `E` has no local binding).
     def_ts.dispatch(Action::SwitchTab(WorkspaceTab::Log));
     def_ts.dispatch(Action::FocusPane(PaneId::LogChangesTree));
     assert!(matches!(
@@ -1490,7 +1528,7 @@ prepend_keymap = [
     ));
     assert!(matches!(
         route_terminal_event(
-            &Event::Key(KeyEvent::new(KeyCode::Char('E'), KeyModifiers::SHIFT)),
+            &Event::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE)),
             def_ts.state()
         )
         .as_slice(),
@@ -1499,6 +1537,13 @@ prepend_keymap = [
             false
         )]
     ));
+    assert!(
+        route_terminal_event(
+            &Event::Key(KeyEvent::new(KeyCode::Char('E'), KeyModifiers::SHIFT)),
+            def_ts.state()
+        )
+        .is_empty()
+    );
 
     def_ts.dispatch(Action::SwitchTab(WorkspaceTab::Stash));
     def_ts.dispatch(Action::FocusPane(PaneId::StashDiffPreview));
@@ -1515,7 +1560,7 @@ prepend_keymap = [
     ));
     assert!(matches!(
         route_terminal_event(
-            &Event::Key(KeyEvent::new(KeyCode::Char('E'), KeyModifiers::SHIFT)),
+            &Event::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE)),
             def_ts.state()
         )
         .as_slice(),
@@ -1524,6 +1569,13 @@ prepend_keymap = [
             false
         )]
     ));
+    assert!(
+        route_terminal_event(
+            &Event::Key(KeyEvent::new(KeyCode::Char('E'), KeyModifiers::SHIFT)),
+            def_ts.state()
+        )
+        .is_empty()
+    );
 }
 
 #[test]
@@ -1703,7 +1755,7 @@ fn streamlined_footer_bar_covers_all_13_panes_without_leaks_or_ghost_menus() {
     let mut ts = TestSession::with_snapshot(snapshot());
     ts.state_mut().config.keymap = KeymapConfig::for_preset(KeymapPreset::Default);
 
-    // 1. LogCommitTable: Enter Changes, /, Ctrl+D, c, g r, ., B, L, P, ?
+    // 1. LogCommitTable: Enter Changes, /, Ctrl+D, c, o, ., B, L, P, ?
     ts.dispatch(Action::SwitchTab(WorkspaceTab::Log));
     ts.dispatch(Action::FocusPane(PaneId::LogCommitTable));
     let log_footer = row_text(&ts.render(180, 40), 39);
@@ -1712,7 +1764,7 @@ fn streamlined_footer_bar_covers_all_13_panes_without_leaks_or_ghost_menus() {
         "/  Filter",
         "Ctrl+D  Diff",
         "c  Checkout",
-        "g r  Go to",
+        "o  Go to",
         ".  Menu",
         "B  Branches",
         "L  Pull",
@@ -1867,20 +1919,16 @@ fn streamlined_footer_bar_covers_all_13_panes_without_leaks_or_ghost_menus() {
     assert!(!commit_footer.contains("Branches"), "{commit_footer}");
     assert!(!commit_footer.contains("Pull"), "{commit_footer}");
 
-    // 8. CommitMessageEditor: Esc Exit edit, Ctrl+S, Alt+A, Ctrl+E
+    // 8. CommitMessageEditor: Esc Exit edit, Ctrl+S, Ctrl+E (no Alt+A in Default)
     ts.dispatch(Action::FocusPane(PaneId::CommitMessageEditor));
     let editor_footer = row_text(&ts.render(180, 40), 39);
-    for expected in [
-        "Esc  Exit edit",
-        "Ctrl+S  Commit",
-        "Alt+A  Amend",
-        "Ctrl+E  Edit",
-    ] {
+    for expected in ["Esc  Exit edit", "Ctrl+S  Commit", "Ctrl+E  Edit"] {
         assert!(
             editor_footer.contains(expected),
             "CommitMessageEditor missing {expected}: {editor_footer}"
         );
     }
+    assert!(!editor_footer.contains("Alt+A"), "{editor_footer}");
     assert!(!editor_footer.contains("Menu"), "{editor_footer}");
 
     // 9. CommitDiffPreview (writable): Space, v, d, [/], {/}, c, Esc Back, . Menu (no / Search or s Split)
@@ -1960,12 +2008,12 @@ fn streamlined_footer_bar_covers_all_13_panes_without_leaks_or_ghost_menus() {
         );
     }
 
-    // 13. ConsoleOutputDetail: Ctrl+D/Ctrl+U Page, g g/G Top/End, Esc Back, ? Help (no . Menu)
+    // 13. ConsoleOutputDetail: Ctrl+D/Ctrl+U Page, g/G Top/End, Esc Back, ? Help (no . Menu)
     ts.dispatch(Action::FocusPane(PaneId::ConsoleOutputDetail));
     let console_detail_footer = row_text(&ts.render(180, 40), 39);
     for expected in [
         "Ctrl+D/Ctrl+U  Page",
-        "g g/G  Top/End",
+        "g/G  Top/End",
         "Esc  Back",
         "?  Help",
     ] {
@@ -2108,33 +2156,34 @@ fn log_filter_bar_keyboard_navigation_chords_and_empty_context_menu() {
     ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
     assert_eq!(ts.state().log.filter.bar_focus, None);
 
-    // Direct `z` chords open each filter / presentation menu on keyboard.
-    for (ch, mods, expected_field) in [
-        ('B', KeyModifiers::SHIFT, FilterField::Branch),
-        ('U', KeyModifiers::SHIFT, FilterField::User),
-        ('D', KeyModifiers::SHIFT, FilterField::Date),
-        ('P', KeyModifiers::SHIFT, FilterField::Paths),
-    ] {
-        ts.send_key(KeyCode::Char('z'), KeyModifiers::NONE);
-        ts.send_key(KeyCode::Char(ch), mods);
-        assert!(
-            matches!(
-                ts.state().modal_stack.last(),
-                Some(ModalLayer::FilterEditor { field, .. }) if *field == expected_field
-            ),
-            "expected FilterEditor({expected_field:?}) after `z {ch}`"
-        );
-        ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
-        assert!(ts.state().modal_stack.is_empty());
-    }
-
+    // Pressing `z` produces no pending chord, while `p` directly opens the Presentation menu.
     ts.send_key(KeyCode::Char('z'), KeyModifiers::NONE);
+    assert!(ts.state().pending_keys.is_empty());
+
     ts.send_key(KeyCode::Char('p'), KeyModifiers::NONE);
     assert!(matches!(
         ts.state().modal_stack.last(),
         Some(ModalLayer::ContextMenu { .. })
     ));
     ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
+
+    // Filter actions remain reachable in `?` command palette as well as via `/` + `Tab` and `.` -> `Filter…`.
+    let help_filter = crate::keymap::build_help_rows(ts.state(), "filter");
+    for expected_action in [
+        KeyAction::FilterBranch,
+        KeyAction::FilterUser,
+        KeyAction::FilterDate,
+        KeyAction::FilterPaths,
+        KeyAction::ClearLogFilters,
+    ] {
+        assert!(
+            help_filter.iter().any(|row| matches!(
+                row,
+                crate::keymap::HelpRow::Entry { run: Some(a), .. } if *a == expected_action
+            )),
+            "expected {expected_action:?} in `?` command palette"
+        );
+    }
 
     // `.` on LogCommitTable exposes `Filter…` even when filtered commits are empty.
     ts.send_key(KeyCode::Char('.'), KeyModifiers::NONE);
@@ -2171,7 +2220,7 @@ fn commit_options_and_undo_last_commit_are_keyboard_reachable() {
     ts.dispatch(Action::FocusPane(PaneId::CommitChangesTree));
     let _ = ts.render(120, 30);
 
-    // Hooks present -> Alt+h toggles Run Commit Hooks.
+    // Hooks / AllowEmpty / Author / Signoff are reachable via `?` command palette and `.` Commit Options menu.
     let pre_ep = ts
         .state()
         .request_slots
@@ -2185,32 +2234,52 @@ fn commit_options_and_undo_last_commit_are_keyboard_reachable() {
         epoch: pre_ep,
     });
     assert!(ts.state().stage_workbench.precheck().has_commit_hooks);
+    let help_rows = crate::keymap::build_help_rows(ts.state(), "");
+    for expected_action in [
+        KeyAction::ToggleSignoff,
+        KeyAction::ToggleHooks,
+        KeyAction::ToggleAllowEmpty,
+        KeyAction::ToggleAuthor,
+        KeyAction::StashAllChanges,
+        KeyAction::ApplyPatchClipboard,
+    ] {
+        assert!(
+            help_rows.iter().any(|r| matches!(
+                r,
+                crate::keymap::HelpRow::Entry { run: Some(a), .. } if *a == expected_action
+            )),
+            "expected {expected_action:?} in `?` command palette"
+        );
+    }
+
     let initial_hooks = ts.state().stage_workbench.run_hooks();
-    ts.send_key(KeyCode::Char('h'), KeyModifiers::ALT);
+    ts.dispatch_many(
+        crate::keymap::catalog::execute_action(&KeyAction::ToggleHooks, ts.state()).unwrap(),
+    );
     assert_eq!(ts.state().stage_workbench.run_hooks(), !initial_hooks);
 
-    // No hooks present -> Alt+h emits status notice.
-    ts.deliver_engine_event(EngineEvent::CommitPrecheckLoaded {
-        info: CommitPrecheckInfo {
-            has_commit_hooks: false,
-            ..Default::default()
-        },
-        epoch: pre_ep + 1,
-    });
-    ts.send_key(KeyCode::Char('h'), KeyModifiers::ALT);
-    assert!(ts.state().status_notice.is_some());
-
-    // Alt+y toggles Allow Empty.
     let initial_empty = ts.state().stage_workbench.allow_empty();
-    ts.send_key(KeyCode::Char('y'), KeyModifiers::ALT);
+    ts.dispatch_many(
+        crate::keymap::catalog::execute_action(&KeyAction::ToggleAllowEmpty, ts.state()).unwrap(),
+    );
     assert_eq!(ts.state().stage_workbench.allow_empty(), !initial_empty);
 
-    // Alt+i toggles Author override and focuses CommitMessageEditor; Esc exits author input.
-    ts.send_key(KeyCode::Char('i'), KeyModifiers::ALT);
+    ts.dispatch_many(
+        crate::keymap::catalog::execute_action(&KeyAction::ToggleAuthor, ts.state()).unwrap(),
+    );
     assert!(ts.state().stage_workbench.show_author_input());
     assert_eq!(ts.state().focused_pane, PaneId::CommitMessageEditor);
     ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
     assert!(!ts.state().stage_workbench.editing_author());
+
+    // Ctrl+R opens CommitHistory in CommitMessageEditor.
+    ts.dispatch(Action::FocusPane(PaneId::CommitMessageEditor));
+    ts.send_key(KeyCode::Char('r'), KeyModifiers::CONTROL);
+    assert!(matches!(
+        ts.state().modal_stack.last(),
+        Some(ModalLayer::CommitHistory { .. })
+    ));
+    ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
 
     // Populate CommitChangesTree and verify `.` exposes `Commit Options…`.
     let stage_ep = ts
@@ -2255,18 +2324,21 @@ fn commit_options_and_undo_last_commit_are_keyboard_reachable() {
     );
     ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
 
-    // Alt+Shift+U invokes UndoLastCommit (either task request or safety confirmation dialog).
+    // `u` in CommitChangesTree invokes UndoLastCommit.
     let _ = ts.take_requests();
-    ts.send_key(KeyCode::Char('U'), KeyModifiers::ALT | KeyModifiers::SHIFT);
-    let triggered_task = ts
+    ts.send_key(KeyCode::Char('u'), KeyModifiers::NONE);
+    let triggered_task_u = ts
         .take_requests()
         .iter()
         .any(|(r, _)| matches!(r, TaskRequest::UndoLastCommit));
-    let opened_dialog = matches!(ts.state().modal_stack.last(), Some(ModalLayer::Dialog(_)));
+    let opened_dialog_u = matches!(ts.state().modal_stack.last(), Some(ModalLayer::Dialog(_)));
     assert!(
-        triggered_task || opened_dialog,
-        "UndoLastCommit chord must trigger TaskRequest::UndoLastCommit or safety confirmation dialog"
+        triggered_task_u || opened_dialog_u,
+        "`u` in CommitChangesTree must trigger TaskRequest::UndoLastCommit or safety confirmation dialog"
     );
+    if opened_dialog_u {
+        ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
+    }
 }
 
 #[test]
@@ -2347,15 +2419,15 @@ fn splitters_resize_and_reset_via_keyboard_in_views_and_modals() {
 
     let mut ts = TestSession::with_snapshot(snapshot());
 
-    // Log main horizontal splitter (`LogCommitTable` -> `LogRightHorizontal`)
+    // Log main horizontal splitter (`LogCommitTable` -> `LogRightHorizontal`) via `>` / `<` / `=`
     ts.dispatch(Action::SwitchTab(WorkspaceTab::Log));
     ts.dispatch(Action::FocusPane(PaneId::LogCommitTable));
     let _ = ts.render(120, 30);
     let initial_log_ratio = ts.state().splitters.ratio(SplitterId::LogRightHorizontal);
-    ts.send_key(KeyCode::Right, KeyModifiers::ALT | KeyModifiers::SHIFT);
+    ts.send_key(KeyCode::Char('>'), KeyModifiers::NONE);
     let widened_log_ratio = ts.state().splitters.ratio(SplitterId::LogRightHorizontal);
     assert!(widened_log_ratio > initial_log_ratio);
-    ts.send_key(KeyCode::Char('0'), KeyModifiers::ALT);
+    ts.send_key(KeyCode::Char('='), KeyModifiers::NONE);
     let reset_log_ratio = ts.state().splitters.ratio(SplitterId::LogRightHorizontal);
     assert!((reset_log_ratio - initial_log_ratio).abs() < 0.01);
 
@@ -2364,27 +2436,27 @@ fn splitters_resize_and_reset_via_keyboard_in_views_and_modals() {
     ts.dispatch(Action::FocusPane(PaneId::CommitChangesTree));
     let _ = ts.render(120, 30);
     let initial_commit_ratio = ts.state().splitters.ratio(SplitterId::CommitMainHorizontal);
-    ts.send_key(KeyCode::Left, KeyModifiers::ALT | KeyModifiers::SHIFT);
+    ts.send_key(KeyCode::Char('<'), KeyModifiers::NONE);
     let narrowed_commit_ratio = ts.state().splitters.ratio(SplitterId::CommitMainHorizontal);
     assert!(narrowed_commit_ratio < initial_commit_ratio);
-    ts.send_key(KeyCode::Char('0'), KeyModifiers::ALT);
+    ts.send_key(KeyCode::Char('='), KeyModifiers::NONE);
     let reset_commit_ratio = ts.state().splitters.ratio(SplitterId::CommitMainHorizontal);
     assert!((reset_commit_ratio - initial_commit_ratio).abs() < 0.01);
 
-    // Reflog modal splitters (`Alt+Shift+Arrows` & `Alt+0`)
+    // Reflog modal splitters (`>` / `=`)
     ts.dispatch(Action::OpenReflog("HEAD".into()));
     let _ = ts.render(120, 30);
     assert!(ts.state().modal_stack.reflog().is_some());
     let initial_reflog_h = ts.state().splitters.ratio(SplitterId::ReflogHorizontal);
-    ts.send_key(KeyCode::Right, KeyModifiers::ALT | KeyModifiers::SHIFT);
+    ts.send_key(KeyCode::Char('>'), KeyModifiers::NONE);
     assert!(ts.state().splitters.ratio(SplitterId::ReflogHorizontal) > initial_reflog_h);
-    ts.send_key(KeyCode::Char('0'), KeyModifiers::ALT);
+    ts.send_key(KeyCode::Char('='), KeyModifiers::NONE);
     assert!(
         (ts.state().splitters.ratio(SplitterId::ReflogHorizontal) - initial_reflog_h).abs() < 0.01
     );
     ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
 
-    // File History modal splitters (`Alt+Shift+Arrows` & `Alt+0`)
+    // File History modal splitters (`<` / `=`)
     ts.dispatch(Action::OpenFileHistory {
         path: "README.md".into(),
         start_oid: None,
@@ -2397,14 +2469,14 @@ fn splitters_resize_and_reset_via_keyboard_in_views_and_modals() {
         .state()
         .splitters
         .ratio(SplitterId::FileHistoryHorizontal);
-    ts.send_key(KeyCode::Left, KeyModifiers::ALT | KeyModifiers::SHIFT);
+    ts.send_key(KeyCode::Char('<'), KeyModifiers::NONE);
     assert!(
         ts.state()
             .splitters
             .ratio(SplitterId::FileHistoryHorizontal)
             < initial_fh_h
     );
-    ts.send_key(KeyCode::Char('0'), KeyModifiers::ALT);
+    ts.send_key(KeyCode::Char('='), KeyModifiers::NONE);
     assert!(
         (ts.state()
             .splitters
@@ -2489,16 +2561,23 @@ fn review_fixes_keyboard_reachability_and_routing_work_end_to_end() {
 
     let mut ts = TestSession::with_snapshot(snapshot());
 
-    // 1. Splitter resize & reset work even while Log filter text box has focus.
+    // 1. Typing `-`, `+`, `=`, `<`, `>` in Log filter text box enters text without moving splitters;
+    //    `>` / `=` resize & reset once in FilterBarNav or LogCommitTable.
     ts.dispatch(Action::SwitchTab(WorkspaceTab::Log));
     ts.dispatch(Action::FocusPane(PaneId::LogCommitTable));
     let _ = ts.render(120, 30);
     ts.send_key(KeyCode::Char('/'), KeyModifiers::NONE);
     assert!(ts.state().log.filter.editing_text);
     let before = ts.state().splitters.ratio(SplitterId::LogRightHorizontal);
-    ts.send_key(KeyCode::Right, KeyModifiers::ALT | KeyModifiers::SHIFT);
+    ts.type_str("foo-bar=1+2<3>");
+    assert_eq!(ts.state().log.filter.spec.text.query, "foo-bar=1+2<3>");
+    assert!((ts.state().splitters.ratio(SplitterId::LogRightHorizontal) - before).abs() < 0.01);
+    ts.send_key(KeyCode::Tab, KeyModifiers::NONE);
+    assert!(!ts.state().log.filter.editing_text);
+    assert!(ts.state().log.filter.bar_focus.is_some());
+    ts.send_key(KeyCode::Char('>'), KeyModifiers::NONE);
     assert!(ts.state().splitters.ratio(SplitterId::LogRightHorizontal) > before);
-    ts.send_key(KeyCode::Char('0'), KeyModifiers::ALT);
+    ts.send_key(KeyCode::Char('='), KeyModifiers::NONE);
     assert!((ts.state().splitters.ratio(SplitterId::LogRightHorizontal) - before).abs() < 0.01);
     ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
 
@@ -2528,8 +2607,8 @@ fn review_fixes_keyboard_reachability_and_routing_work_end_to_end() {
     ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
     ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
 
-    // 4. Commit view: `f` toggles diff preview collapse, `Alt+t` triggers Stash All, and
-    //    OngoingContinue / OngoingSkip / OngoingAbort become applicable when rebasing.
+    // 4. Commit view: `f` toggles diff preview collapse, StashAllChanges works via catalog/`.`,
+    //    and OngoingContinue / OngoingSkip / OngoingAbort become applicable when rebasing.
     ts.dispatch(Action::SwitchTab(WorkspaceTab::Commit));
     ts.dispatch(Action::FocusPane(PaneId::CommitChangesTree));
     let _ = ts.render(120, 30);
@@ -2540,7 +2619,9 @@ fn review_fixes_keyboard_reachability_and_routing_work_end_to_end() {
     assert_eq!(ts.state().stage_workbench.diff_collapsed(), was_collapsed);
 
     let _ = ts.take_requests();
-    ts.send_key(KeyCode::Char('t'), KeyModifiers::ALT);
+    ts.dispatch_many(
+        crate::keymap::catalog::execute_action(&KeyAction::StashAllChanges, ts.state()).unwrap(),
+    );
     assert!(
         ts.take_requests().iter().any(|(r, _)| {
             matches!(
@@ -2550,7 +2631,7 @@ fn review_fixes_keyboard_reachability_and_routing_work_end_to_end() {
                 }
             )
         }),
-        "StashAll (`Alt+t`) must dispatch GitOp::StashPush"
+        "StashAllChanges must dispatch GitOp::StashPush"
     );
 
     let mut rebase_snap = snapshot();
@@ -2597,4 +2678,695 @@ fn review_fixes_keyboard_reachability_and_routing_work_end_to_end() {
         has_ongoing_menu,
         "Commit `.` menu must include ongoing '{expected_ongoing}' submenu"
     );
+}
+
+#[test]
+fn default_keymap_enforces_three_tier_zero_chord_invariants() {
+    use crate::config::{KeymapConfig, KeymapPreset, KeymapScope};
+    use crate::keymap::catalog;
+    use crossterm::event::KeyCode;
+
+    // 1 & 3. Default and Jetbrains presets have zero multi-key chords and no local uppercase
+    // single letters outside the explicit navigation-pair whitelist (`G`, `N`).
+    for preset in [KeymapPreset::Default, KeymapPreset::Jetbrains] {
+        let cfg = KeymapConfig::for_preset(preset.clone());
+        for scope in KeymapScope::ALL {
+            for b in cfg.bindings_for(scope) {
+                if !b.run.is_active() {
+                    continue;
+                }
+                let seq = b.parsed_seq().unwrap_or_else(|| {
+                    panic!("invalid sequence {:?} in {preset:?}/{scope:?}", b.on)
+                });
+                assert_eq!(
+                    seq.strokes.len(),
+                    1,
+                    "preset {preset:?} scope {scope:?} must not contain multi-key chords: {:?} -> {:?}",
+                    b.on,
+                    b.run
+                );
+                let stroke = &seq.strokes[0];
+                if KeymapScope::WORKSPACE_SCOPES.contains(&scope)
+                    && scope != KeymapScope::Global
+                    && !stroke.ctrl
+                    && !stroke.alt
+                    && let KeyCode::Char(c) = stroke.code
+                    && c.is_ascii_uppercase()
+                {
+                    assert!(
+                        matches!(c, 'G' | 'N'),
+                        "non-global scope {scope:?} in {preset:?} must not bind uppercase '{c}' (bound to {:?})",
+                        b.run
+                    );
+                }
+            }
+        }
+    }
+
+    // 2. Default [global] single-key unmodified/shift-only uppercase letters are exactly B/F/L/P/U/R/O/W/C.
+    let default_cfg = KeymapConfig::for_preset(KeymapPreset::Default);
+    let mut global_uppers: Vec<(char, KeyAction)> = default_cfg
+        .bindings_for(KeymapScope::Global)
+        .iter()
+        .filter(|b| b.run.is_active())
+        .filter_map(|b| {
+            let s = &b.parsed_seq()?.strokes[0];
+            if !s.ctrl
+                && !s.alt
+                && let KeyCode::Char(c) = s.code
+                && c.is_ascii_uppercase()
+            {
+                Some((c, b.run.clone()))
+            } else {
+                None
+            }
+        })
+        .collect();
+    global_uppers.sort_by_key(|(c, _)| *c);
+    let mut expected_uppers = vec![
+        ('B', KeyAction::ToggleBranchesPopup),
+        ('C', KeyAction::ResolveConflicts),
+        ('F', KeyAction::GitFetch),
+        ('L', KeyAction::GitPull),
+        ('O', KeyAction::SwitchRepository),
+        ('P', KeyAction::GitPush),
+        ('R', KeyAction::Refresh),
+        ('U', KeyAction::UpdateProject),
+        ('W', KeyAction::Worktrees),
+    ];
+    expected_uppers.sort_by_key(|(c, _)| *c);
+    assert_eq!(global_uppers, expected_uppers);
+
+    // 4. Default uses terminal-safe modifiers across workspace scopes (no Ctrl+Shift, Alt+Shift, Ctrl+Alt,
+    //    Ctrl+Enter, Alt+Enter, Ctrl+M, Ctrl+I, Ctrl+`, Ctrl+~, or Alt+letter/Alt+digit).
+    for scope in KeymapScope::WORKSPACE_SCOPES {
+        for b in default_cfg.bindings_for(scope) {
+            if !b.run.is_active() {
+                continue;
+            }
+            let s = &b.parsed_seq().unwrap().strokes[0];
+            assert!(
+                !(s.ctrl && s.shift),
+                "Default {scope:?} must not use Ctrl+Shift: {:?} -> {:?}",
+                b.on,
+                b.run
+            );
+            assert!(
+                !(s.alt && s.shift),
+                "Default {scope:?} must not use Alt+Shift: {:?} -> {:?}",
+                b.on,
+                b.run
+            );
+            assert!(
+                !(s.ctrl && s.alt),
+                "Default {scope:?} must not use Ctrl+Alt: {:?} -> {:?}",
+                b.on,
+                b.run
+            );
+            if s.ctrl {
+                assert!(
+                    !matches!(
+                        s.code,
+                        KeyCode::Enter | KeyCode::Char('m' | 'M' | 'i' | 'I' | '`' | '~')
+                    ),
+                    "Default {scope:?} uses terminal-conflicting Ctrl binding {:?} -> {:?}",
+                    b.on,
+                    b.run
+                );
+            }
+            if s.alt {
+                assert!(
+                    matches!(s.code, KeyCode::Left | KeyCode::Right),
+                    "Default {scope:?} must not use Alt+Enter/letter/digit {:?} -> {:?}",
+                    b.on,
+                    b.run
+                );
+            }
+        }
+    }
+
+    // 5. All unbound Log, Bisect, Global dialog, and Commit option actions remain registered in `?` command palette.
+    let adv = catalog::advanced_tool_actions(&default_cfg);
+    for action in [
+        KeyAction::GitPullDialog,
+        KeyAction::GitRebaseDialog,
+        KeyAction::ConfigureRemotes,
+        KeyAction::BisectGood,
+        KeyAction::BisectBad,
+        KeyAction::BisectSkip,
+        KeyAction::BisectReset,
+        KeyAction::ToggleSignoff,
+        KeyAction::ToggleHooks,
+        KeyAction::ToggleAllowEmpty,
+        KeyAction::ToggleAuthor,
+        KeyAction::StashAllChanges,
+        KeyAction::ApplyPatchClipboard,
+        KeyAction::FilterBranch,
+        KeyAction::FilterUser,
+        KeyAction::FilterDate,
+        KeyAction::FilterPaths,
+        KeyAction::ClearLogFilters,
+        KeyAction::CollapseLinearBranch,
+        KeyAction::ExpandLinearBranch,
+        KeyAction::CollapseAllLinearBranches,
+        KeyAction::ExpandAllLinearBranches,
+        KeyAction::ToggleLinearBek,
+        KeyAction::ToggleNoMerges,
+        KeyAction::ToggleOnlyAffectedChanges,
+        KeyAction::ToggleBranchCompareTreeDiff,
+    ] {
+        assert!(
+            adv.contains(&action),
+            "{action:?} must stay reachable in catalog::advanced_tool_actions()"
+        );
+    }
+}
+
+#[test]
+fn unbound_workspace_command_auto_surfaces_in_advanced_tool_actions() {
+    let mut cfg = KeymapConfig::for_preset(KeymapPreset::Default);
+    // Initially `git_fetch` (global) and `toggle_amend` (commit) are bound, so they are NOT in advanced tools.
+    let base_adv = crate::keymap::catalog::advanced_tool_actions(&cfg);
+    assert!(!base_adv.contains(&KeyAction::GitFetch));
+    assert!(!base_adv.contains(&KeyAction::ToggleAmend));
+
+    let ov: KeymapConfigOverlay = toml::from_str(
+        r#"
+[global]
+prepend_keymap = [
+    { on = "F", run = "noop" },
+]
+
+[commit]
+prepend_keymap = [
+    { on = "a", run = "noop" },
+]
+"#,
+    )
+    .expect("valid overlay");
+    cfg.merge_overlay(&ov);
+
+    let adv = crate::keymap::catalog::advanced_tool_actions(&cfg);
+    assert!(
+        adv.contains(&KeyAction::GitFetch),
+        "unbound GitFetch must automatically appear in advanced_tool_actions"
+    );
+    assert!(
+        adv.contains(&KeyAction::ToggleAmend),
+        "unbound ToggleAmend must automatically appear in advanced_tool_actions"
+    );
+
+    let mut ts = TestSession::with_snapshot(snapshot());
+    ts.state_mut().config.keymap = cfg;
+    let rows = build_help_rows(ts.state(), "");
+    assert!(rows.iter().any(|r| matches!(
+        r,
+        HelpRow::Entry {
+            run: Some(KeyAction::GitFetch),
+            ..
+        }
+    )));
+    assert!(rows.iter().any(|r| matches!(
+        r,
+        HelpRow::Entry {
+            run: Some(KeyAction::ToggleAmend),
+            ..
+        }
+    )));
+}
+
+#[test]
+fn custom_toml_remaps_all_workspace_modal_and_dialog_scopes_without_rust_changes() {
+    let mut cfg = KeymapConfig::for_preset(KeymapPreset::Default);
+    let ov: KeymapConfigOverlay = toml::from_str(
+        r#"
+[global]
+prepend_keymap = [
+    { on = "<C-c>", run = "noop" },
+    { on = "<A-q>", run = "force_quit" },
+    { on = "<Enter>", run = "noop" },
+    { on = "<F7>", run = "confirm" },
+    { on = "<Esc>", run = "noop" },
+    { on = "<F8>", run = "cancel" },
+    { on = "<F9>", run = "resize_pane_left" },
+]
+
+[notification]
+prepend_keymap = [
+    { on = "<A-z>", run = "noop" },
+    { on = "<A-x>", run = "noop" },
+    { on = "<F10>", run = "notification_activate" },
+    { on = "<F11>", run = "notification_dismiss" },
+]
+
+[text_input]
+prepend_keymap = [
+    { on = "<C-u>", run = "noop" },
+    { on = "<A-x>", run = "text_clear_line" },
+]
+
+[filter_bar]
+prepend_keymap = [
+    { on = "<A-r>", run = "noop" },
+    { on = "<A-g>", run = "filter_toggle_regex" },
+]
+
+[modal]
+prepend_keymap = [
+    { on = "q", run = "noop" },
+    { on = "x", run = "modal_close" },
+    { on = "<Esc>", run = "noop" },
+    { on = "<F8>", run = "cancel" },
+]
+
+[worktrees]
+prepend_keymap = [
+    { on = "n", run = "noop" },
+    { on = "z", run = "worktree_new" },
+]
+
+[remotes]
+prepend_keymap = [
+    { on = "a", run = "noop" },
+    { on = "z", run = "remote_add" },
+]
+
+[file_history]
+prepend_keymap = [
+    { on = "f", run = "noop" },
+    { on = "t", run = "fh_toggle_follow" },
+]
+
+[annotate]
+prepend_keymap = [
+    { on = "C", run = "noop" },
+    { on = "K", run = "annotate_cycle_color_mode" },
+]
+
+[reflog]
+prepend_keymap = [
+    { on = "m", run = "noop" },
+    { on = "M", run = "reflog_load_more" },
+]
+
+[tree_browser]
+prepend_keymap = [
+    { on = "e", run = "noop" },
+    { on = "X", run = "tree_export" },
+]
+
+[conflict]
+prepend_keymap = [
+    { on = "b", run = "noop" },
+    { on = "U", run = "conflict_toggle_base" },
+]
+
+[dialog]
+prepend_keymap = [
+    { on = "<A-c>", run = "noop" },
+    { on = "<A-o>", run = "dialog_opt_checkout" },
+]
+
+[rebase_todo]
+prepend_keymap = [
+    { on = "f", run = "noop" },
+    { on = "Z", run = "rebase_fixup" },
+]
+"#,
+    )
+    .expect("valid custom overlay");
+    cfg.merge_overlay(&ov);
+    for scope in crate::config::KeymapScope::ALL {
+        for b in cfg.bindings_for(scope) {
+            assert!(
+                !matches!(b.run, KeyAction::Unknown(_)),
+                "unexpected Unknown action in {scope:?}: {:?}",
+                b.run
+            );
+        }
+    }
+
+    let mut ts = TestSession::with_snapshot(snapshot());
+    ts.state_mut().config.keymap = cfg;
+    ts.dispatch(Action::SwitchTab(WorkspaceTab::Log));
+    ts.dispatch(Action::FocusPane(PaneId::LogCommitTable));
+
+    // 1. `[global]`: force_quit, confirm, cancel.
+    assert!(
+        route_terminal_event(
+            &Event::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)),
+            ts.state(),
+        )
+        .is_empty()
+    );
+    assert!(matches!(
+        route_terminal_event(
+            &Event::Key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::ALT)),
+            ts.state(),
+        )
+        .as_slice(),
+        [Action::Quit]
+    ));
+    assert!(
+        route_terminal_event(
+            &Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            ts.state(),
+        )
+        .is_empty()
+    );
+    assert!(matches!(
+        route_terminal_event(
+            &Event::Key(KeyEvent::new(KeyCode::F(7), KeyModifiers::NONE)),
+            ts.state(),
+        )
+        .as_slice(),
+        [Action::FocusPane(PaneId::LogChangesTree)]
+    ));
+    ts.dispatch(Action::FocusPane(PaneId::LogChangesTree));
+    assert!(
+        route_terminal_event(
+            &Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)),
+            ts.state(),
+        )
+        .is_empty()
+    );
+    assert!(matches!(
+        route_terminal_event(
+            &Event::Key(KeyEvent::new(KeyCode::F(8), KeyModifiers::NONE)),
+            ts.state(),
+        )
+        .as_slice(),
+        [Action::FocusPane(PaneId::LogCommitTable)]
+    ));
+    ts.dispatch(Action::FocusPane(PaneId::LogCommitTable));
+
+    // 2. `[notification]` + dynamic notification header hints.
+    ts.state_mut().notification = Some(crate::app::Notification {
+        text: "Completed".into(),
+        is_error: false,
+        action: Some(("Open".into(), vec![Action::RefreshAll])),
+    });
+    let notif_screen = screen_text(&ts.render(120, 30));
+    assert!(notif_screen.contains("F10"), "{notif_screen}");
+    assert!(notif_screen.contains("F11"), "{notif_screen}");
+    assert!(
+        route_terminal_event(
+            &Event::Key(KeyEvent::new(KeyCode::Char('z'), KeyModifiers::ALT)),
+            ts.state(),
+        )
+        .is_empty()
+    );
+    assert!(matches!(
+        route_terminal_event(
+            &Event::Key(KeyEvent::new(KeyCode::F(10), KeyModifiers::NONE)),
+            ts.state(),
+        )
+        .as_slice(),
+        [Action::NotificationActivate]
+    ));
+    assert!(matches!(
+        route_terminal_event(
+            &Event::Key(KeyEvent::new(KeyCode::F(11), KeyModifiers::NONE)),
+            ts.state(),
+        )
+        .as_slice(),
+        [Action::NotificationDismiss]
+    ));
+    ts.dispatch(Action::NotificationDismiss);
+
+    // 3. `[filter_bar]` + dynamic filter editing hints.
+    let regex_hint = crate::keymap::catalog::filter_editing_hints(ts.state())
+        .into_iter()
+        .find(|h| h.label == ts.state().i18n.t("view.footer.pill.regex"))
+        .expect("regex hint");
+    assert_eq!(regex_hint.key, "Alt+G");
+    ts.state_mut().log.filter.editing_text = true;
+    ts.send_key(KeyCode::Char('r'), KeyModifiers::ALT);
+    assert!(!ts.state().log.filter.spec.text.regex);
+    ts.send_key(KeyCode::Char('g'), KeyModifiers::ALT);
+    assert!(ts.state().log.filter.spec.text.regex);
+    ts.state_mut().log.filter.editing_text = false;
+
+    // 4. `[worktrees]` + `[modal]`.
+    ts.dispatch(Action::OpenWorktrees);
+    assert!(
+        route_terminal_event(
+            &Event::Key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE)),
+            ts.state(),
+        )
+        .is_empty()
+    );
+    let wt_new = route_terminal_event(
+        &Event::Key(KeyEvent::new(KeyCode::Char('z'), KeyModifiers::NONE)),
+        ts.state(),
+    );
+    assert!(matches!(wt_new.as_slice(), [Action::OpenDialog(_)]));
+    assert!(
+        route_terminal_event(
+            &Event::Key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE)),
+            ts.state(),
+        )
+        .is_empty()
+    );
+    assert!(matches!(
+        route_terminal_event(
+            &Event::Key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE)),
+            ts.state(),
+        )
+        .as_slice(),
+        [Action::PopModal]
+    ));
+    assert!(matches!(
+        route_terminal_event(
+            &Event::Key(KeyEvent::new(KeyCode::F(8), KeyModifiers::NONE)),
+            ts.state(),
+        )
+        .as_slice(),
+        [Action::PopModal]
+    ));
+    ts.dispatch(Action::PopModal);
+
+    // 5. `[remotes]`.
+    ts.dispatch(Action::OpenRemotes);
+    assert!(
+        route_terminal_event(
+            &Event::Key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE)),
+            ts.state(),
+        )
+        .is_empty()
+    );
+    assert!(matches!(
+        route_terminal_event(
+            &Event::Key(KeyEvent::new(KeyCode::Char('z'), KeyModifiers::NONE)),
+            ts.state(),
+        )
+        .as_slice(),
+        [Action::OpenDialog(_)]
+    ));
+    ts.dispatch(Action::PopModal);
+
+    // 6. `[file_history]` + `[global]` `resize_pane_left`.
+    ts.dispatch(Action::OpenFileHistory {
+        path: "README.md".into(),
+        start_oid: None,
+        follow_renames: true,
+        line_range: None,
+    });
+    let _ = ts.render(120, 30);
+    let fh_ratio_before = ts
+        .state()
+        .splitters
+        .ratio(jbgit_core::SplitterId::FileHistoryHorizontal);
+    ts.send_key(KeyCode::F(9), KeyModifiers::NONE);
+    assert!(
+        ts.state()
+            .splitters
+            .ratio(jbgit_core::SplitterId::FileHistoryHorizontal)
+            < fh_ratio_before
+    );
+    ts.send_key(KeyCode::Char('f'), KeyModifiers::NONE);
+    assert!(
+        ts.state()
+            .modal_stack
+            .file_history()
+            .expect("fh open")
+            .key
+            .follow_renames
+    );
+    ts.send_key(KeyCode::Char('t'), KeyModifiers::NONE);
+    assert!(
+        !ts.state()
+            .modal_stack
+            .file_history()
+            .expect("fh open")
+            .key
+            .follow_renames
+    );
+    ts.dispatch(Action::PopModal);
+
+    // 7. `[annotate]`.
+    ts.dispatch(Action::OpenAnnotate {
+        path: "README.md".into(),
+        rev: None,
+    });
+    let initial_color = ts
+        .state()
+        .modal_stack
+        .annotate()
+        .expect("annotate open")
+        .color_mode;
+    ts.send_key(KeyCode::Char('C'), KeyModifiers::SHIFT);
+    assert_eq!(
+        ts.state()
+            .modal_stack
+            .annotate()
+            .expect("annotate open")
+            .color_mode,
+        initial_color
+    );
+    ts.send_key(KeyCode::Char('K'), KeyModifiers::SHIFT);
+    assert_ne!(
+        ts.state()
+            .modal_stack
+            .annotate()
+            .expect("annotate open")
+            .color_mode,
+        initial_color
+    );
+    ts.dispatch(Action::PopModal);
+
+    // 8. `[reflog]`.
+    ts.dispatch(Action::OpenReflog("HEAD".into()));
+    assert!(
+        route_terminal_event(
+            &Event::Key(KeyEvent::new(KeyCode::Char('m'), KeyModifiers::NONE)),
+            ts.state(),
+        )
+        .is_empty()
+    );
+    assert!(matches!(
+        route_terminal_event(
+            &Event::Key(KeyEvent::new(KeyCode::Char('M'), KeyModifiers::SHIFT)),
+            ts.state(),
+        )
+        .as_slice(),
+        [Action::ReflogLoadMore]
+    ));
+    ts.dispatch(Action::PopModal);
+
+    // 9. `[tree_browser]`.
+    ts.dispatch(Action::OpenTreeBrowser { oid: oid(10) });
+    if let Some(tb) = ts.state_mut().modal_stack.tree_browser_mut() {
+        tb.rows = vec![crate::tree_browser::TreeRow {
+            entry: jbgit_core::TreeEntry {
+                path: "README.md".into(),
+                name: "README.md".into(),
+                kind: jbgit_core::TreeEntryKind::Blob,
+                mode: 0o100644,
+                size: Some(4),
+                oid: oid(2),
+                symlink_target: None,
+            },
+            depth: 0,
+        }];
+        tb.selected = 0;
+    }
+    assert!(
+        route_terminal_event(
+            &Event::Key(KeyEvent::new(KeyCode::Char('e'), KeyModifiers::NONE)),
+            ts.state(),
+        )
+        .is_empty()
+    );
+    assert!(matches!(
+        route_terminal_event(
+            &Event::Key(KeyEvent::new(KeyCode::Char('X'), KeyModifiers::SHIFT)),
+            ts.state(),
+        )
+        .as_slice(),
+        [Action::OpenDialog(_)]
+    ));
+    ts.dispatch(Action::PopModal);
+
+    // 10. `[conflict]`.
+    let doc = jbgit_core::ConflictDocument::from_three_way(
+        "conflict.txt",
+        "a\n<<<<<<< HEAD\nb\n=======\nc\n>>>>>>> feat\n",
+        Some("a\nbase\n"),
+        Some("a\nb\n"),
+        Some("a\nc\n"),
+        Default::default(),
+    );
+    ts.state_mut()
+        .modal_stack
+        .push(ModalLayer::ConflictResolver(Box::new(
+            crate::app::ConflictMergeState {
+                path: "conflict.txt".into(),
+                doc: Some(doc),
+                ..Default::default()
+            },
+        )));
+    ts.send_key(KeyCode::Char('b'), KeyModifiers::NONE);
+    assert!(matches!(
+        ts.state().modal_stack.last(),
+        Some(ModalLayer::ConflictResolver(cm)) if !cm.show_base
+    ));
+    ts.send_key(KeyCode::Char('U'), KeyModifiers::SHIFT);
+    assert!(matches!(
+        ts.state().modal_stack.last(),
+        Some(ModalLayer::ConflictResolver(cm)) if cm.show_base
+    ));
+    ts.dispatch(Action::PopModal);
+
+    // 11. `[dialog]` + `[text_input]`.
+    ts.dispatch(Action::OpenDialog(Box::new(Dialog::NewBranch(
+        crate::dialogs::NewBranchDialog::new("New Branch", "Name:", "HEAD", "feat", vec![], false),
+    ))));
+    ts.send_key(KeyCode::Char('u'), KeyModifiers::CONTROL);
+    ts.send_key(KeyCode::Char('c'), KeyModifiers::ALT);
+    let Some(ModalLayer::Dialog(d)) = ts.state().modal_stack.last() else {
+        panic!("expected NewBranch dialog");
+    };
+    let Dialog::NewBranch(nb) = d.as_ref() else {
+        panic!("expected NewBranch");
+    };
+    assert_eq!(nb.value, "feat");
+    assert!(nb.checkout);
+
+    ts.send_key(KeyCode::Char('x'), KeyModifiers::ALT);
+    ts.send_key(KeyCode::Char('o'), KeyModifiers::ALT);
+    let Some(ModalLayer::Dialog(d)) = ts.state().modal_stack.last() else {
+        panic!("expected NewBranch dialog");
+    };
+    let Dialog::NewBranch(nb) = d.as_ref() else {
+        panic!("expected NewBranch");
+    };
+    assert!(nb.value.is_empty(), "`Alt+x` must trigger text_clear_line");
+    assert!(!nb.checkout, "`Alt+o` must toggle dialog_toggle_checkout");
+    ts.dispatch(Action::PopModal);
+
+    // 12. `[rebase_todo]`.
+    let dlg = crate::dialogs::RebaseTodoDialog::new(
+        Some(oid(9)),
+        vec![jbgit_core::TodoEntry::pick(oid(10), "c10")],
+        vec!["c10".into()],
+    );
+    ts.dispatch(Action::OpenDialog(Box::new(Dialog::RebaseTodo(dlg))));
+    ts.send_key(KeyCode::Char('f'), KeyModifiers::NONE);
+    let Some(ModalLayer::Dialog(d)) = ts.state().modal_stack.last() else {
+        panic!("expected RebaseTodo");
+    };
+    let Dialog::RebaseTodo(rt) = d.as_ref() else {
+        panic!("expected RebaseTodo");
+    };
+    assert_eq!(rt.entries[0].action, jbgit_core::TodoAction::Pick);
+
+    ts.send_key(KeyCode::Char('Z'), KeyModifiers::SHIFT);
+    let Some(ModalLayer::Dialog(d)) = ts.state().modal_stack.last() else {
+        panic!("expected RebaseTodo");
+    };
+    let Dialog::RebaseTodo(rt) = d.as_ref() else {
+        panic!("expected RebaseTodo");
+    };
+    assert_eq!(rt.entries[0].action, jbgit_core::TodoAction::Fixup);
 }

@@ -1457,7 +1457,6 @@ fn console_output_detail_navigation_keys_work() {
     ts.send_key(KeyCode::Char('G'), KeyModifiers::SHIFT);
     assert_eq!(ts.state().console.output_scroll(), max_scroll);
     ts.send_key(KeyCode::Char('g'), KeyModifiers::NONE);
-    ts.send_key(KeyCode::Char('g'), KeyModifiers::NONE);
     assert_eq!(ts.state().console.output_scroll(), 0);
 
     ts.send_key(KeyCode::End, KeyModifiers::NONE);
@@ -1465,23 +1464,11 @@ fn console_output_detail_navigation_keys_work() {
     ts.send_key(KeyCode::Home, KeyModifiers::NONE);
     assert_eq!(ts.state().console.output_scroll(), 0);
 
-    let unbind_gb: crate::config::KeymapConfigOverlay =
-        toml::from_str("[global]\nprepend_keymap = [{ on = [\"g\", \"b\"], run = \"noop\" }]\n")
-            .unwrap();
-    ts.state_mut().config.keymap.merge_overlay(&unbind_gb);
+    let unbind_g: crate::config::KeymapConfigOverlay =
+        toml::from_str("[console]\nprepend_keymap = [{ on = [\"g\"], run = \"noop\" }]\n").unwrap();
+    ts.state_mut().config.keymap.merge_overlay(&unbind_g);
     ts.send_key(KeyCode::End, KeyModifiers::NONE);
     assert_eq!(ts.state().console.output_scroll(), max_scroll);
-    ts.send_key(KeyCode::Char('g'), KeyModifiers::NONE);
-    ts.send_key(KeyCode::Char('g'), KeyModifiers::NONE);
-    assert_eq!(ts.state().console.output_scroll(), 0);
-
-    let unbind_gg: crate::config::KeymapConfigOverlay =
-        toml::from_str("[console]\nprepend_keymap = [{ on = [\"g\", \"g\"], run = \"noop\" }]\n")
-            .unwrap();
-    ts.state_mut().config.keymap.merge_overlay(&unbind_gg);
-    ts.send_key(KeyCode::End, KeyModifiers::NONE);
-    assert_eq!(ts.state().console.output_scroll(), max_scroll);
-    ts.send_key(KeyCode::Char('g'), KeyModifiers::NONE);
     ts.send_key(KeyCode::Char('g'), KeyModifiers::NONE);
     assert_eq!(ts.state().console.output_scroll(), max_scroll);
 }
@@ -2738,8 +2725,8 @@ fn conflict_queue_three_way_auto_merge_inline_edit_auto_advance_and_continue_pro
         epoch: 1,
     });
 
-    // 1. Trigger Resolve Conflicts via <Alt-c> with 2 conflicted files -> opens ConflictQueue.
-    ts.send_key(KeyCode::Char('c'), KeyModifiers::ALT);
+    // 1. Trigger Resolve Conflicts via `C` with 2 conflicted files -> opens ConflictQueue.
+    ts.send_key(KeyCode::Char('C'), KeyModifiers::SHIFT);
     assert!(ts.state().modal_stack.conflict_queue().is_some());
     let q_txt = screen_text(&ts.render(140, 30));
     assert!(q_txt.contains("src/a.rs"), "{q_txt}");

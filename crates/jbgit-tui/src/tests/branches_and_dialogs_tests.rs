@@ -20,14 +20,22 @@ use super::{TestSession, find_item, local, oid, row_text, screen_text, snapshot,
 fn branches_popup_fuzzy_search_highlights_and_opens_branch_actions() {
     let mut ts = TestSession::with_snapshot(snapshot());
     ts.dispatch(Action::SwitchTab(WorkspaceTab::Commit));
-    // `B` opens the global Branches popup everywhere; `Ctrl+`` also works everywhere.
+    // `B` opens the global Branches popup everywhere (`Ctrl+`` also works in JetBrains preset).
     ts.send_key(KeyCode::Char('B'), KeyModifiers::SHIFT);
     assert!(matches!(
         ts.state().modal_stack.last(),
         Some(ModalLayer::BranchesPopup { .. })
     ));
     ts.dispatch(Action::PopModal);
+    ts.state_mut().config.keymap =
+        crate::config::KeymapConfig::for_preset(crate::config::KeymapPreset::Jetbrains);
     ts.send_key(KeyCode::Char('`'), KeyModifiers::CONTROL);
+    assert!(matches!(
+        ts.state().modal_stack.last(),
+        Some(ModalLayer::BranchesPopup { .. })
+    ));
+    ts.state_mut().config.keymap =
+        crate::config::KeymapConfig::for_preset(crate::config::KeymapPreset::Default);
 
     // Grouped view: Recent → Local (folders) → Remote.
     let rows = build_popup_rows(ts.state(), "");

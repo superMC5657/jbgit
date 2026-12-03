@@ -915,7 +915,6 @@ fn file_history_modal_end_to_end_renames_compare_navigation_and_scroll() {
     );
 
     ts.send_key(KeyCode::Char('g'), KeyModifiers::NONE);
-    ts.send_key(KeyCode::Char('g'), KeyModifiers::NONE);
     assert_eq!(ts.state().modal_stack.file_history().unwrap().selected, 0);
     ts.send_key(KeyCode::Down, KeyModifiers::NONE);
     let (row0_x, row0_y) = ts
@@ -1007,7 +1006,6 @@ fn file_history_modal_end_to_end_renames_compare_navigation_and_scroll() {
             .offset(),
         max_scroll.saturating_sub(1)
     );
-    ts.send_key(KeyCode::Char('g'), KeyModifiers::NONE);
     ts.send_key(KeyCode::Char('g'), KeyModifiers::NONE);
     assert_eq!(
         ts.state()
@@ -1117,7 +1115,8 @@ fn file_history_modal_end_to_end_renames_compare_navigation_and_scroll() {
     });
     ts.send_key(KeyCode::Char('g'), KeyModifiers::NONE);
     assert!(ts.state().modal_stack.file_history().is_some());
-    ts.advance_by(crate::log_view::FILE_HISTORY_G_WINDOW);
+    assert_eq!(ts.state().modal_stack.file_history().unwrap().selected, 0);
+    ts.send_key(KeyCode::Enter, KeyModifiers::NONE);
     assert!(ts.state().modal_stack.file_history().is_none());
     assert!(ts.state().modal_stack.is_empty());
     assert_eq!(ts.state().active_tab, WorkspaceTab::Log);

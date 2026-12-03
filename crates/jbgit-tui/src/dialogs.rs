@@ -14,7 +14,9 @@ use jbgit_core::{
 use jbgit_engine::askpass::Secret;
 
 use crate::app::{Action, ScrollViewport};
+use crate::config::{KeymapConfig, KeymapScope};
 use crate::i18n::I18n;
+use crate::keymap::KeyAction;
 
 /// Appends `text` to a single-line input buffer, replacing its entire contents first
 /// when `selected_all` is set (`Ctrl+a`).
@@ -2420,21 +2422,25 @@ pub enum DialogKey {
 fn edit_single_line_key(
     value: &mut String,
     selected_all: &mut bool,
-    code: KeyCode,
-    ctrl: bool,
-    alt: bool,
+    key: &KeyEvent,
+    matched: Option<&KeyAction>,
     plain: bool,
 ) -> Option<DialogKey> {
-    match code {
-        KeyCode::Char('a' | 'A') if ctrl && !alt => {
+    match matched {
+        Some(KeyAction::TextSelectAll) => {
             *selected_all = !value.is_empty();
             Some(DialogKey::Redraw)
         }
-        KeyCode::Left | KeyCode::Right | KeyCode::Home | KeyCode::End if *selected_all => {
+        Some(
+            KeyAction::TextMoveLeft
+            | KeyAction::TextMoveRight
+            | KeyAction::TextMoveHome
+            | KeyAction::TextMoveEnd,
+        ) if *selected_all => {
             *selected_all = false;
             Some(DialogKey::Redraw)
         }
-        KeyCode::Backspace => {
+        Some(KeyAction::TextBackspace) => {
             if *selected_all {
                 value.clear();
                 *selected_all = false;
@@ -2443,35 +2449,49 @@ fn edit_single_line_key(
             }
             Some(DialogKey::Redraw)
         }
-        KeyCode::Delete => {
+        Some(KeyAction::TextDelete) => {
             if *selected_all {
                 value.clear();
                 *selected_all = false;
             }
             Some(DialogKey::Redraw)
         }
-        KeyCode::Char('u' | 'U') if ctrl && !alt => {
+        Some(KeyAction::TextClearLine) => {
             value.clear();
             *selected_all = false;
             Some(DialogKey::Redraw)
         }
-        KeyCode::Char(c) if plain && !c.is_control() => {
-            if *selected_all {
-                value.clear();
-                *selected_all = false;
+        _ => match key.code {
+            KeyCode::Char(c) if plain && !c.is_control() => {
+                if *selected_all {
+                    value.clear();
+                    *selected_all = false;
+                }
+                value.push(c);
+                Some(DialogKey::Redraw)
             }
-            value.push(c);
-            Some(DialogKey::Redraw)
-        }
-        _ => None,
+            _ => None,
+        },
     }
 }
 
-pub fn route_dialog_key(dialog: &mut Dialog, key: &KeyEvent, i18n: &I18n) -> DialogKey {
+pub fn route_dialog_key(
+    dialog: &mut Dialog,
+    key: &KeyEvent,
+    i18n: &I18n,
+    keymap: &KeymapConfig,
+) -> DialogKey {
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     let alt = key.modifiers.contains(KeyModifiers::ALT);
     let plain = !ctrl && !alt;
-    if key.code == KeyCode::Esc {
+    let is_plain_char = plain && matches!(key.code, KeyCode::Char(_));
+
+    if keymap
+        .match_key_in_scopes(&[KeymapScope::TextInput, KeymapScope::Modal], key, |a| {
+            matches!(a, KeyAction::TextCancel | KeyAction::Cancel)
+        })
+        .is_some()
+    {
         if let Dialog::RebaseTodo(d) = dialog
             && d.show_diff
         {
@@ -2480,595 +2500,971 @@ pub fn route_dialog_key(dialog: &mut Dialog, key: &KeyEvent, i18n: &I18n) -> Dia
         }
         return DialogKey::Cancel;
     }
+
     match dialog {
-        Dialog::Credential(d) => match key.code {
-            KeyCode::Enter => DialogKey::Confirm,
-            KeyCode::Char('a' | 'A') if ctrl && !alt => {
-                d.selected_all = !d.value.is_empty();
-                DialogKey::Redraw
-            }
-            KeyCode::Left | KeyCode::Right | KeyCode::Home | KeyCode::End if d.selected_all => {
-                d.selected_all = false;
-                DialogKey::Redraw
-            }
-            KeyCode::Backspace => {
-                if d.selected_all {
-                    d.clear();
-                } else {
-                    d.value.pop();
+        Dialog::Credential(d) => {
+            let matched = keymap.match_key_in_scopes(
+                &[KeymapScope::TextInput, KeymapScope::Modal],
+                key,
+                |a| match a {
+                    KeyAction::Confirm | KeyAction::TextConfirm => !is_plain_char,
+                    KeyAction::TextComplete
+                    | KeyAction::TextToggleMask
+                    | KeyAction::FocusNext
+                    | KeyAction::FocusPrev => d.masked && !is_plain_char,
+                    KeyAction::TextSelectAll
+                    | KeyAction::TextMoveLeft
+                    | KeyAction::TextMoveRight
+                    | KeyAction::TextMoveHome
+                    | KeyAction::TextMoveEnd
+                    | KeyAction::TextBackspace
+                    | KeyAction::TextDelete
+                    | KeyAction::TextClearLine => !is_plain_char,
+                    _ => false,
+                },
+            );
+            match matched {
+                Some(KeyAction::Confirm | KeyAction::TextConfirm) => DialogKey::Confirm,
+                Some(
+                    KeyAction::TextComplete
+                    | KeyAction::TextToggleMask
+                    | KeyAction::FocusNext
+                    | KeyAction::FocusPrev,
+                ) if d.masked => {
+                    d.revealed = !d.revealed;
+                    DialogKey::Redraw
                 }
-                DialogKey::Redraw
-            }
-            KeyCode::Delete => {
-                if d.selected_all {
-                    d.clear();
+                Some(KeyAction::TextSelectAll) => {
+                    d.selected_all = !d.value.is_empty();
+                    DialogKey::Redraw
                 }
-                DialogKey::Redraw
-            }
-            KeyCode::Char('u' | 'U') if ctrl && !alt => {
-                d.clear();
-                DialogKey::Redraw
-            }
-            KeyCode::Tab | KeyCode::BackTab if d.masked => {
-                d.revealed = !d.revealed;
-                DialogKey::Redraw
-            }
-            KeyCode::Char(c) if plain && !c.is_control() => {
-                if d.selected_all {
-                    d.clear();
-                }
-                d.value.push(c);
-                DialogKey::Redraw
-            }
-            _ => DialogKey::None,
-        },
-        Dialog::Identity(d) => match key.code {
-            KeyCode::Enter => {
-                if d.focused == IdentityField::Name
-                    && !d.name.trim().is_empty()
-                    && d.email.trim().is_empty()
-                {
-                    d.focused = IdentityField::Email;
+                Some(
+                    KeyAction::TextMoveLeft
+                    | KeyAction::TextMoveRight
+                    | KeyAction::TextMoveHome
+                    | KeyAction::TextMoveEnd,
+                ) if d.selected_all => {
                     d.selected_all = false;
                     DialogKey::Redraw
-                } else {
-                    DialogKey::Confirm
+                }
+                Some(KeyAction::TextBackspace) => {
+                    if d.selected_all {
+                        d.clear();
+                    } else {
+                        d.value.pop();
+                    }
+                    DialogKey::Redraw
+                }
+                Some(KeyAction::TextDelete) => {
+                    if d.selected_all {
+                        d.clear();
+                    }
+                    DialogKey::Redraw
+                }
+                Some(KeyAction::TextClearLine) => {
+                    d.clear();
+                    DialogKey::Redraw
+                }
+                _ => match key.code {
+                    KeyCode::Char(c) if plain && !c.is_control() => {
+                        if d.selected_all {
+                            d.clear();
+                        }
+                        d.value.push(c);
+                        DialogKey::Redraw
+                    }
+                    _ => DialogKey::None,
+                },
+            }
+        }
+        Dialog::Identity(d) => {
+            let on_global = d.focused == IdentityField::Global;
+            let matched = keymap.match_key_in_scopes(
+                &[
+                    KeymapScope::Dialog,
+                    KeymapScope::TextInput,
+                    KeymapScope::Modal,
+                ],
+                key,
+                |a| match a {
+                    KeyAction::ModalToggle => {
+                        on_global && (!is_plain_char || matches!(key.code, KeyCode::Char(' ')))
+                    }
+                    KeyAction::Confirm
+                    | KeyAction::TextConfirm
+                    | KeyAction::TextComplete
+                    | KeyAction::FocusNext
+                    | KeyAction::TextToggleMask
+                    | KeyAction::FocusPrev
+                    | KeyAction::TextMoveDown
+                    | KeyAction::CursorDown
+                    | KeyAction::TextMoveUp
+                    | KeyAction::CursorUp
+                    | KeyAction::TextSelectAll
+                    | KeyAction::TextMoveLeft
+                    | KeyAction::TextMoveRight
+                    | KeyAction::TextMoveHome
+                    | KeyAction::TextMoveEnd
+                    | KeyAction::TextBackspace
+                    | KeyAction::TextDelete
+                    | KeyAction::TextClearLine => !is_plain_char,
+                    _ => false,
+                },
+            );
+            match matched {
+                Some(KeyAction::Confirm | KeyAction::TextConfirm) => {
+                    if d.focused == IdentityField::Name
+                        && !d.name.trim().is_empty()
+                        && d.email.trim().is_empty()
+                    {
+                        d.focused = IdentityField::Email;
+                        d.selected_all = false;
+                        DialogKey::Redraw
+                    } else {
+                        DialogKey::Confirm
+                    }
+                }
+                Some(KeyAction::TextComplete | KeyAction::FocusNext) => {
+                    d.focused = d.focused.next();
+                    d.selected_all = false;
+                    DialogKey::Redraw
+                }
+                Some(KeyAction::TextToggleMask | KeyAction::FocusPrev) => {
+                    d.focused = d.focused.prev();
+                    d.selected_all = false;
+                    DialogKey::Redraw
+                }
+                Some(KeyAction::TextMoveDown | KeyAction::CursorDown) => {
+                    d.focused = d.focused.step_clamped(1);
+                    d.selected_all = false;
+                    DialogKey::Redraw
+                }
+                Some(KeyAction::TextMoveUp | KeyAction::CursorUp) => {
+                    d.focused = d.focused.step_clamped(-1);
+                    d.selected_all = false;
+                    DialogKey::Redraw
+                }
+                Some(KeyAction::ModalToggle) if on_global => {
+                    d.global = !d.global;
+                    DialogKey::Redraw
+                }
+                _ => {
+                    let target = match d.focused {
+                        IdentityField::Name => Some(&mut d.name),
+                        IdentityField::Email => Some(&mut d.email),
+                        IdentityField::Global => None,
+                    };
+                    if let Some(buf) = target {
+                        edit_single_line_key(buf, &mut d.selected_all, key, matched, plain)
+                            .unwrap_or(DialogKey::None)
+                    } else {
+                        DialogKey::None
+                    }
                 }
             }
-            KeyCode::Tab => {
-                d.focused = d.focused.next();
-                d.selected_all = false;
-                DialogKey::Redraw
+        }
+        Dialog::NewBranch(d) => {
+            let on_name = d.focused == NewBranchField::Name;
+            let matched = keymap.match_key_in_scopes(
+                &[
+                    KeymapScope::Dialog,
+                    KeymapScope::TextInput,
+                    KeymapScope::Modal,
+                ],
+                key,
+                |a| match a {
+                    KeyAction::ModalToggle => {
+                        !on_name && (!is_plain_char || matches!(key.code, KeyCode::Char(' ')))
+                    }
+                    KeyAction::Confirm
+                    | KeyAction::TextConfirm
+                    | KeyAction::TextComplete
+                    | KeyAction::FocusNext
+                    | KeyAction::TextToggleMask
+                    | KeyAction::FocusPrev
+                    | KeyAction::TextMoveDown
+                    | KeyAction::CursorDown
+                    | KeyAction::TextMoveUp
+                    | KeyAction::CursorUp
+                    | KeyAction::DialogOptCheckout
+                    | KeyAction::DialogOptOverwrite
+                    | KeyAction::DialogOptTrack
+                    | KeyAction::DialogToggleSecondary => !is_plain_char,
+                    KeyAction::TextSelectAll
+                    | KeyAction::TextMoveLeft
+                    | KeyAction::TextMoveRight
+                    | KeyAction::TextMoveHome
+                    | KeyAction::TextMoveEnd
+                    | KeyAction::TextBackspace
+                    | KeyAction::TextDelete
+                    | KeyAction::TextClearLine => on_name && !is_plain_char,
+                    _ => false,
+                },
+            );
+            match matched {
+                Some(KeyAction::Confirm | KeyAction::TextConfirm) => DialogKey::Confirm,
+                Some(KeyAction::TextComplete | KeyAction::FocusNext) => {
+                    d.focused = d.focused.next();
+                    d.selected_all = false;
+                    DialogKey::Redraw
+                }
+                Some(KeyAction::TextToggleMask | KeyAction::FocusPrev) => {
+                    d.focused = d.focused.prev();
+                    d.selected_all = false;
+                    DialogKey::Redraw
+                }
+                Some(KeyAction::TextMoveDown | KeyAction::CursorDown) => {
+                    d.focused = d.focused.step_clamped(1);
+                    d.selected_all = false;
+                    DialogKey::Redraw
+                }
+                Some(KeyAction::TextMoveUp | KeyAction::CursorUp) => {
+                    d.focused = d.focused.step_clamped(-1);
+                    d.selected_all = false;
+                    DialogKey::Redraw
+                }
+                Some(KeyAction::TextSelectAll) if on_name => {
+                    d.selected_all = !d.value.is_empty();
+                    DialogKey::Redraw
+                }
+                Some(
+                    KeyAction::TextMoveLeft
+                    | KeyAction::TextMoveRight
+                    | KeyAction::TextMoveHome
+                    | KeyAction::TextMoveEnd,
+                ) if on_name && d.selected_all => {
+                    d.selected_all = false;
+                    DialogKey::Redraw
+                }
+                Some(KeyAction::DialogOptCheckout) => {
+                    d.checkout = !d.checkout;
+                    DialogKey::Redraw
+                }
+                Some(KeyAction::DialogOptOverwrite) => {
+                    d.overwrite = !d.overwrite;
+                    DialogKey::Redraw
+                }
+                Some(KeyAction::DialogOptTrack) => {
+                    d.track = !d.track;
+                    DialogKey::Redraw
+                }
+                Some(KeyAction::DialogToggleSecondary) => {
+                    d.auto_sanitize = !d.auto_sanitize;
+                    DialogKey::Redraw
+                }
+                Some(KeyAction::ModalToggle) if !on_name => {
+                    match d.focused {
+                        NewBranchField::Checkout => d.checkout = !d.checkout,
+                        NewBranchField::Overwrite => d.overwrite = !d.overwrite,
+                        NewBranchField::Track => d.track = !d.track,
+                        NewBranchField::AutoSanitize => d.auto_sanitize = !d.auto_sanitize,
+                        NewBranchField::Name => {}
+                    }
+                    DialogKey::Redraw
+                }
+                Some(KeyAction::TextBackspace) if on_name => {
+                    if d.selected_all {
+                        d.value.clear();
+                        d.selected_all = false;
+                    } else {
+                        d.value.pop();
+                    }
+                    DialogKey::Redraw
+                }
+                Some(KeyAction::TextDelete) if on_name => {
+                    if d.selected_all {
+                        d.value.clear();
+                        d.selected_all = false;
+                    }
+                    DialogKey::Redraw
+                }
+                Some(KeyAction::TextClearLine) if on_name => {
+                    d.value.clear();
+                    d.selected_all = false;
+                    DialogKey::Redraw
+                }
+                _ => match key.code {
+                    KeyCode::Char(c) if plain && !c.is_control() && on_name => {
+                        d.push_str(&c.to_string());
+                        DialogKey::Redraw
+                    }
+                    _ => DialogKey::None,
+                },
             }
-            KeyCode::BackTab => {
-                d.focused = d.focused.prev();
-                d.selected_all = false;
-                DialogKey::Redraw
-            }
-            KeyCode::Down => {
-                d.focused = d.focused.step_clamped(1);
-                d.selected_all = false;
-                DialogKey::Redraw
-            }
-            KeyCode::Up => {
-                d.focused = d.focused.step_clamped(-1);
-                d.selected_all = false;
-                DialogKey::Redraw
-            }
-            KeyCode::Char(' ') if d.focused == IdentityField::Global => {
-                d.global = !d.global;
-                DialogKey::Redraw
-            }
-            code => {
-                let target = match d.focused {
-                    IdentityField::Name => Some(&mut d.name),
-                    IdentityField::Email => Some(&mut d.email),
-                    IdentityField::Global => None,
-                };
-                if let Some(buf) = target {
-                    edit_single_line_key(buf, &mut d.selected_all, code, ctrl, alt, plain)
+        }
+        Dialog::StashPush(d) => {
+            let on_msg = d.focused == StashPushField::Message;
+            let matched = keymap.match_key_in_scopes(
+                &[
+                    KeymapScope::Dialog,
+                    KeymapScope::TextInput,
+                    KeymapScope::Modal,
+                ],
+                key,
+                |a| match a {
+                    KeyAction::ModalToggle => {
+                        !on_msg && (!is_plain_char || matches!(key.code, KeyCode::Char(' ')))
+                    }
+                    KeyAction::DialogToggleSecondary => {
+                        !d.selected_paths.is_empty() && !is_plain_char
+                    }
+                    KeyAction::Confirm
+                    | KeyAction::TextConfirm
+                    | KeyAction::TextComplete
+                    | KeyAction::FocusNext
+                    | KeyAction::TextToggleMask
+                    | KeyAction::FocusPrev
+                    | KeyAction::TextMoveDown
+                    | KeyAction::CursorDown
+                    | KeyAction::TextMoveUp
+                    | KeyAction::CursorUp
+                    | KeyAction::DialogOptUntracked
+                    | KeyAction::DialogOptKeepIndex => !is_plain_char,
+                    KeyAction::TextSelectAll
+                    | KeyAction::TextMoveLeft
+                    | KeyAction::TextMoveRight
+                    | KeyAction::TextMoveHome
+                    | KeyAction::TextMoveEnd
+                    | KeyAction::TextBackspace
+                    | KeyAction::TextDelete
+                    | KeyAction::TextClearLine => on_msg && !is_plain_char,
+                    _ => false,
+                },
+            );
+            match matched {
+                Some(KeyAction::Confirm | KeyAction::TextConfirm) => DialogKey::Confirm,
+                Some(KeyAction::TextComplete | KeyAction::FocusNext) => {
+                    d.move_focus(1, true);
+                    DialogKey::Redraw
+                }
+                Some(KeyAction::TextToggleMask | KeyAction::FocusPrev) => {
+                    d.move_focus(-1, true);
+                    DialogKey::Redraw
+                }
+                Some(KeyAction::TextMoveDown | KeyAction::CursorDown) => {
+                    d.move_focus(1, false);
+                    DialogKey::Redraw
+                }
+                Some(KeyAction::TextMoveUp | KeyAction::CursorUp) => {
+                    d.move_focus(-1, false);
+                    DialogKey::Redraw
+                }
+                Some(KeyAction::DialogOptUntracked) => {
+                    d.include_untracked = !d.include_untracked;
+                    DialogKey::Redraw
+                }
+                Some(KeyAction::DialogOptKeepIndex) => {
+                    d.keep_index = !d.keep_index;
+                    DialogKey::Redraw
+                }
+                Some(KeyAction::DialogToggleSecondary) if !d.selected_paths.is_empty() => {
+                    d.only_selected = !d.only_selected;
+                    DialogKey::Redraw
+                }
+                Some(KeyAction::ModalToggle) if !on_msg => {
+                    match d.focused {
+                        StashPushField::IncludeUntracked => {
+                            d.include_untracked = !d.include_untracked
+                        }
+                        StashPushField::KeepIndex => d.keep_index = !d.keep_index,
+                        StashPushField::OnlySelected => d.only_selected = !d.only_selected,
+                        StashPushField::Message => {}
+                    }
+                    DialogKey::Redraw
+                }
+                _ if on_msg => {
+                    edit_single_line_key(&mut d.message, &mut d.selected_all, key, matched, plain)
                         .unwrap_or(DialogKey::None)
-                } else {
-                    DialogKey::None
                 }
+                _ => DialogKey::None,
             }
-        },
-        Dialog::NewBranch(d) => match key.code {
-            KeyCode::Enter => DialogKey::Confirm,
-            KeyCode::Tab => {
-                d.focused = d.focused.next();
-                d.selected_all = false;
-                DialogKey::Redraw
-            }
-            KeyCode::BackTab => {
-                d.focused = d.focused.prev();
-                d.selected_all = false;
-                DialogKey::Redraw
-            }
-            KeyCode::Down => {
-                d.focused = d.focused.step_clamped(1);
-                d.selected_all = false;
-                DialogKey::Redraw
-            }
-            KeyCode::Up => {
-                d.focused = d.focused.step_clamped(-1);
-                d.selected_all = false;
-                DialogKey::Redraw
-            }
-            KeyCode::Char('a' | 'A') if ctrl && !alt && d.focused == NewBranchField::Name => {
-                d.selected_all = !d.value.is_empty();
-                DialogKey::Redraw
-            }
-            KeyCode::Left | KeyCode::Right | KeyCode::Home | KeyCode::End
-                if d.focused == NewBranchField::Name && d.selected_all =>
-            {
-                d.selected_all = false;
-                DialogKey::Redraw
-            }
-            KeyCode::Char('c') if alt => {
-                d.checkout = !d.checkout;
-                DialogKey::Redraw
-            }
-            KeyCode::Char('o') if alt => {
-                d.overwrite = !d.overwrite;
-                DialogKey::Redraw
-            }
-            KeyCode::Char('t') if alt => {
-                d.track = !d.track;
-                DialogKey::Redraw
-            }
-            KeyCode::Char('s') if alt => {
-                d.auto_sanitize = !d.auto_sanitize;
-                DialogKey::Redraw
-            }
-            KeyCode::Char(' ') if plain && d.focused != NewBranchField::Name => {
-                match d.focused {
-                    NewBranchField::Checkout => d.checkout = !d.checkout,
-                    NewBranchField::Overwrite => d.overwrite = !d.overwrite,
-                    NewBranchField::Track => d.track = !d.track,
-                    NewBranchField::AutoSanitize => d.auto_sanitize = !d.auto_sanitize,
-                    NewBranchField::Name => {}
+        }
+        Dialog::Input(d) => {
+            let can_complete = matches!(d.validation, InputValidation::ExistingFile { .. })
+                || matches!(d.intent, InputIntent::ExportTreeBlob { .. });
+            let matched = keymap.match_key_in_scopes(
+                &[
+                    KeymapScope::Dialog,
+                    KeymapScope::TextInput,
+                    KeymapScope::Modal,
+                ],
+                key,
+                |a| match a {
+                    KeyAction::Confirm
+                    | KeyAction::TextConfirm
+                    | KeyAction::DialogToggleSecondary
+                    | KeyAction::TextComplete
+                    | KeyAction::FocusNext
+                    | KeyAction::TextToggleMask
+                    | KeyAction::FocusPrev
+                    | KeyAction::TextMoveDown
+                    | KeyAction::CursorDown
+                    | KeyAction::TextMoveUp
+                    | KeyAction::CursorUp
+                    | KeyAction::TextSelectAll
+                    | KeyAction::TextMoveLeft
+                    | KeyAction::TextMoveRight
+                    | KeyAction::TextMoveHome
+                    | KeyAction::TextMoveEnd
+                    | KeyAction::TextBackspace
+                    | KeyAction::TextDelete
+                    | KeyAction::TextClearLine => !is_plain_char,
+                    _ => false,
+                },
+            );
+            match matched {
+                Some(KeyAction::Confirm | KeyAction::TextConfirm) => DialogKey::Confirm,
+                Some(KeyAction::DialogToggleSecondary) => {
+                    if let Some((_, on)) = d.secondary_checkbox.as_mut() {
+                        *on = !*on;
+                    }
+                    DialogKey::Redraw
                 }
-                DialogKey::Redraw
-            }
-            KeyCode::Backspace if d.focused == NewBranchField::Name => {
-                if d.selected_all {
-                    d.value.clear();
-                    d.selected_all = false;
-                } else {
-                    d.value.pop();
+                Some(KeyAction::TextComplete | KeyAction::FocusNext) if can_complete => {
+                    let base = match (&d.validation, &d.intent) {
+                        (InputValidation::ExistingFile { base }, _) => Some(base),
+                        (_, InputIntent::ExportTreeBlob { base, .. }) => Some(base),
+                        _ => None,
+                    };
+                    if let Some(base) = base
+                        && let Some(next) = crate::patch_view::complete_path(base, &d.value)
+                    {
+                        d.value = next;
+                        d.selected_all = false;
+                    }
+                    DialogKey::Redraw
                 }
-                DialogKey::Redraw
-            }
-            KeyCode::Delete if d.focused == NewBranchField::Name => {
-                if d.selected_all {
-                    d.value.clear();
-                    d.selected_all = false;
+                Some(
+                    KeyAction::TextComplete
+                    | KeyAction::FocusNext
+                    | KeyAction::TextToggleMask
+                    | KeyAction::FocusPrev
+                    | KeyAction::TextMoveDown
+                    | KeyAction::CursorDown
+                    | KeyAction::TextMoveUp
+                    | KeyAction::CursorUp,
+                ) => {
+                    if let Some((_, on)) = d.checkbox.as_mut() {
+                        *on = !*on;
+                    }
+                    DialogKey::Redraw
                 }
-                DialogKey::Redraw
+                _ => edit_single_line_key(&mut d.value, &mut d.selected_all, key, matched, plain)
+                    .unwrap_or(DialogKey::None),
             }
-            KeyCode::Char('u' | 'U') if ctrl && !alt && d.focused == NewBranchField::Name => {
-                d.value.clear();
-                d.selected_all = false;
-                DialogKey::Redraw
-            }
-            KeyCode::Char(c) if plain && !c.is_control() && d.focused == NewBranchField::Name => {
-                d.push_str(&c.to_string());
-                DialogKey::Redraw
-            }
-            _ => DialogKey::None,
-        },
-        Dialog::StashPush(d) => match key.code {
-            KeyCode::Enter => DialogKey::Confirm,
-            KeyCode::Tab => {
-                d.move_focus(1, true);
-                DialogKey::Redraw
-            }
-            KeyCode::BackTab => {
-                d.move_focus(-1, true);
-                DialogKey::Redraw
-            }
-            KeyCode::Down => {
-                d.move_focus(1, false);
-                DialogKey::Redraw
-            }
-            KeyCode::Up => {
-                d.move_focus(-1, false);
-                DialogKey::Redraw
-            }
-            KeyCode::Char('u') if alt => {
-                d.include_untracked = !d.include_untracked;
-                DialogKey::Redraw
-            }
-            KeyCode::Char('k') if alt => {
-                d.keep_index = !d.keep_index;
-                DialogKey::Redraw
-            }
-            KeyCode::Char('s') if alt && !d.selected_paths.is_empty() => {
-                d.only_selected = !d.only_selected;
-                DialogKey::Redraw
-            }
-            KeyCode::Char(' ') if plain && d.focused != StashPushField::Message => {
-                match d.focused {
-                    StashPushField::IncludeUntracked => d.include_untracked = !d.include_untracked,
-                    StashPushField::KeepIndex => d.keep_index = !d.keep_index,
-                    StashPushField::OnlySelected => d.only_selected = !d.only_selected,
-                    StashPushField::Message => {}
-                }
-                DialogKey::Redraw
-            }
-            code if d.focused == StashPushField::Message => {
-                edit_single_line_key(&mut d.message, &mut d.selected_all, code, ctrl, alt, plain)
-                    .unwrap_or(DialogKey::None)
-            }
-            _ => DialogKey::None,
-        },
-        Dialog::Input(d) => match key.code {
-            KeyCode::Enter => DialogKey::Confirm,
-            KeyCode::Char('s') if ctrl || alt => {
-                if let Some((_, on)) = d.secondary_checkbox.as_mut() {
-                    *on = !*on;
-                }
-                DialogKey::Redraw
-            }
-            KeyCode::Tab
-                if matches!(d.validation, InputValidation::ExistingFile { .. })
-                    || matches!(d.intent, InputIntent::ExportTreeBlob { .. }) =>
-            {
-                let base = match (&d.validation, &d.intent) {
-                    (InputValidation::ExistingFile { base }, _) => Some(base),
-                    (_, InputIntent::ExportTreeBlob { base, .. }) => Some(base),
-                    _ => None,
-                };
-                if let Some(base) = base
-                    && let Some(next) = crate::patch_view::complete_path(base, &d.value)
-                {
-                    d.value = next;
-                    d.selected_all = false;
-                }
-                DialogKey::Redraw
-            }
-            KeyCode::Tab | KeyCode::BackTab | KeyCode::Down | KeyCode::Up => {
-                if let Some((_, on)) = d.checkbox.as_mut() {
-                    *on = !*on;
-                }
-                DialogKey::Redraw
-            }
-            code => edit_single_line_key(&mut d.value, &mut d.selected_all, code, ctrl, alt, plain)
-                .unwrap_or(DialogKey::None),
-        },
+        }
         Dialog::Choice(d) => {
             let len = d.options.len().max(1);
-            match key.code {
-                KeyCode::Enter => DialogKey::Confirm,
-                KeyCode::Up => {
+            let matched =
+                keymap.match_key_in_scopes(&[KeymapScope::Dialog, KeymapScope::Modal], key, |a| {
+                    match a {
+                        KeyAction::ModalToggle => {
+                            d.checkbox.is_some()
+                                && (!is_plain_char || matches!(key.code, KeyCode::Char(' ')))
+                        }
+                        KeyAction::Confirm
+                        | KeyAction::CursorUp
+                        | KeyAction::CursorDown
+                        | KeyAction::NavLeft
+                        | KeyAction::FocusPrev
+                        | KeyAction::NavRight
+                        | KeyAction::FocusNext => !is_plain_char,
+                        _ => false,
+                    }
+                });
+            match matched {
+                Some(KeyAction::Confirm) => DialogKey::Confirm,
+                Some(KeyAction::CursorUp) => {
                     d.selected = crate::nav::step_index(d.selected, len, -1, false);
                     DialogKey::Redraw
                 }
-                KeyCode::Down => {
+                Some(KeyAction::CursorDown) => {
                     d.selected = crate::nav::step_index(d.selected, len, 1, false);
                     DialogKey::Redraw
                 }
-                KeyCode::Left | KeyCode::BackTab => {
+                Some(KeyAction::NavLeft | KeyAction::FocusPrev) => {
                     d.selected = crate::nav::step_index(d.selected, len, -1, true);
                     DialogKey::Redraw
                 }
-                KeyCode::Right | KeyCode::Tab => {
+                Some(KeyAction::NavRight | KeyAction::FocusNext) => {
                     d.selected = crate::nav::step_index(d.selected, len, 1, true);
                     DialogKey::Redraw
                 }
-                KeyCode::Char(' ') if plain && d.checkbox.is_some() => {
+                Some(KeyAction::ModalToggle) if d.checkbox.is_some() => {
                     if let Some(cb) = d.checkbox.as_mut() {
                         cb.checked = !cb.checked;
                     }
                     DialogKey::Redraw
                 }
-                KeyCode::Char(c) if plain => {
-                    let c = c.to_ascii_lowercase();
-                    match d
-                        .options
-                        .iter()
-                        .position(|o| o.mnemonic.is_some_and(|m| m.to_ascii_lowercase() == c))
+                _ => {
+                    if let KeyCode::Char(c) = key.code
+                        && plain
                     {
-                        Some(idx) if d.radio => {
+                        let ch = c.to_ascii_lowercase();
+                        if let Some(idx) = d
+                            .options
+                            .iter()
+                            .position(|o| o.mnemonic.is_some_and(|m| m.to_ascii_lowercase() == ch))
+                        {
                             d.selected = idx;
-                            DialogKey::Redraw
+                            return if d.radio {
+                                DialogKey::Redraw
+                            } else {
+                                DialogKey::Confirm
+                            };
                         }
-                        Some(idx) => {
-                            d.selected = idx;
-                            DialogKey::Confirm
+                    }
+                    if !d.radio && d.options.len() == 2 {
+                        match keymap.match_key_in_scopes(&[KeymapScope::Dialog], key, |a| {
+                            matches!(a, KeyAction::DialogConfirmYes | KeyAction::DialogConfirmNo)
+                        }) {
+                            Some(KeyAction::DialogConfirmYes) => {
+                                d.selected = 0;
+                                DialogKey::Confirm
+                            }
+                            Some(KeyAction::DialogConfirmNo) => DialogKey::Cancel,
+                            _ => DialogKey::None,
                         }
-                        None if !d.radio && d.options.len() == 2 && c == 'y' => {
-                            d.selected = 0;
-                            DialogKey::Confirm
-                        }
-                        None if !d.radio && d.options.len() == 2 && matches!(c, 'n' | 'q') => {
-                            DialogKey::Cancel
-                        }
-                        None => DialogKey::None,
+                    } else {
+                        DialogKey::None
                     }
                 }
-                _ => DialogKey::None,
             }
         }
-        Dialog::Message(d) => match key.code {
-            KeyCode::Enter if ctrl || alt => DialogKey::Confirm,
-            KeyCode::Char('s') if ctrl => DialogKey::Confirm,
-            KeyCode::Char('a') if ctrl && !alt => {
-                d.select_all();
-                DialogKey::Redraw
+        Dialog::Message(d) => {
+            let matched = keymap.match_key_in_scopes(
+                &[
+                    KeymapScope::Dialog,
+                    KeymapScope::TextInput,
+                    KeymapScope::Modal,
+                ],
+                key,
+                |a| match a {
+                    KeyAction::TextSubmit
+                    | KeyAction::TextNewline
+                    | KeyAction::DialogToggleSecondary
+                    | KeyAction::TextSelectAll
+                    | KeyAction::TextClearLine
+                    | KeyAction::TextMoveLeft
+                    | KeyAction::TextMoveRight
+                    | KeyAction::TextMoveUp
+                    | KeyAction::TextMoveDown
+                    | KeyAction::TextMoveHome
+                    | KeyAction::TextMoveEnd
+                    | KeyAction::TextConfirm
+                    | KeyAction::TextBackspace
+                    | KeyAction::TextDelete => !is_plain_char,
+                    _ => false,
+                },
+            );
+            match matched {
+                Some(
+                    KeyAction::TextSubmit
+                    | KeyAction::TextNewline
+                    | KeyAction::DialogToggleSecondary,
+                ) => DialogKey::Confirm,
+                Some(KeyAction::TextSelectAll) => {
+                    d.select_all();
+                    DialogKey::Redraw
+                }
+                Some(KeyAction::TextClearLine) => {
+                    d.clear();
+                    DialogKey::Redraw
+                }
+                Some(KeyAction::TextMoveLeft) => {
+                    d.move_left();
+                    DialogKey::Redraw
+                }
+                Some(KeyAction::TextMoveRight) => {
+                    d.move_right();
+                    DialogKey::Redraw
+                }
+                Some(KeyAction::TextMoveUp) => {
+                    d.move_up();
+                    DialogKey::Redraw
+                }
+                Some(KeyAction::TextMoveDown) => {
+                    d.move_down();
+                    DialogKey::Redraw
+                }
+                Some(KeyAction::TextMoveHome) => {
+                    d.move_home();
+                    DialogKey::Redraw
+                }
+                Some(KeyAction::TextMoveEnd) => {
+                    d.move_end();
+                    DialogKey::Redraw
+                }
+                Some(KeyAction::TextConfirm) => {
+                    d.insert_char('\n');
+                    DialogKey::Redraw
+                }
+                Some(KeyAction::TextBackspace) => {
+                    d.backspace();
+                    DialogKey::Redraw
+                }
+                Some(KeyAction::TextDelete) => {
+                    d.delete_forward();
+                    DialogKey::Redraw
+                }
+                _ => match key.code {
+                    KeyCode::Char(c) if plain && !c.is_control() => {
+                        d.insert_char(c);
+                        DialogKey::Redraw
+                    }
+                    _ => DialogKey::None,
+                },
             }
-            KeyCode::Char('u') if ctrl && !alt => {
-                d.clear();
-                DialogKey::Redraw
-            }
-            KeyCode::Left => {
-                d.move_left();
-                DialogKey::Redraw
-            }
-            KeyCode::Right => {
-                d.move_right();
-                DialogKey::Redraw
-            }
-            KeyCode::Up => {
-                d.move_up();
-                DialogKey::Redraw
-            }
-            KeyCode::Down => {
-                d.move_down();
-                DialogKey::Redraw
-            }
-            KeyCode::Home => {
-                d.move_home();
-                DialogKey::Redraw
-            }
-            KeyCode::End => {
-                d.move_end();
-                DialogKey::Redraw
-            }
-            KeyCode::Enter => {
-                d.insert_char('\n');
-                DialogKey::Redraw
-            }
-            KeyCode::Backspace => {
-                d.backspace();
-                DialogKey::Redraw
-            }
-            KeyCode::Delete => {
-                d.delete_forward();
-                DialogKey::Redraw
-            }
-            KeyCode::Char(c) if plain && !c.is_control() => {
-                d.insert_char(c);
-                DialogKey::Redraw
-            }
-            _ => DialogKey::None,
-        },
+        }
         Dialog::Merge(d) => {
             let editing = d.editing_message();
-            match key.code {
-                KeyCode::Enter if editing && alt => {
+            let matched = keymap.match_key_in_scopes(
+                &[
+                    KeymapScope::Dialog,
+                    KeymapScope::TextInput,
+                    KeymapScope::Modal,
+                ],
+                key,
+                |a| match a {
+                    KeyAction::TextNewline
+                    | KeyAction::TextBackspace
+                    | KeyAction::TextSelectAll
+                    | KeyAction::TextClearLine => editing && !is_plain_char,
+                    KeyAction::NavLeft | KeyAction::NavRight => !editing && !is_plain_char,
+                    KeyAction::ModalToggle => {
+                        !editing && (!is_plain_char || matches!(key.code, KeyCode::Char(' ')))
+                    }
+                    KeyAction::Confirm
+                    | KeyAction::TextConfirm
+                    | KeyAction::TextMoveUp
+                    | KeyAction::CursorUp
+                    | KeyAction::TextMoveDown
+                    | KeyAction::CursorDown
+                    | KeyAction::TextToggleMask
+                    | KeyAction::FocusPrev
+                    | KeyAction::TextComplete
+                    | KeyAction::FocusNext => !is_plain_char,
+                    _ => false,
+                },
+            );
+            match matched {
+                Some(KeyAction::TextNewline) if editing => {
                     d.push_message("\n");
                     DialogKey::Redraw
                 }
-                KeyCode::Enter => DialogKey::Confirm,
-                KeyCode::Up => {
+                Some(KeyAction::Confirm | KeyAction::TextConfirm) => DialogKey::Confirm,
+                Some(KeyAction::TextMoveUp | KeyAction::CursorUp) => {
                     d.move_selection(-1, false);
                     DialogKey::Redraw
                 }
-                KeyCode::Down => {
+                Some(KeyAction::TextMoveDown | KeyAction::CursorDown) => {
                     d.move_selection(1, false);
                     DialogKey::Redraw
                 }
-                KeyCode::BackTab => {
+                Some(KeyAction::TextToggleMask | KeyAction::FocusPrev) => {
                     d.move_selection(-1, true);
                     DialogKey::Redraw
                 }
-                KeyCode::Tab => {
+                Some(KeyAction::TextComplete | KeyAction::FocusNext) => {
                     d.move_selection(1, true);
                     DialogKey::Redraw
                 }
-                KeyCode::Backspace if editing => {
+                Some(KeyAction::TextBackspace) if editing => {
                     d.pop_message();
                     DialogKey::Redraw
                 }
-                KeyCode::Char('a') if editing && ctrl => {
+                Some(KeyAction::TextSelectAll) if editing => {
                     d.selected_all = !d.message_text().is_empty();
                     DialogKey::Redraw
                 }
-                KeyCode::Char('u') if editing && ctrl => {
+                Some(KeyAction::TextClearLine) if editing => {
                     d.options.message = None;
                     d.selected_all = false;
                     DialogKey::Redraw
                 }
-                KeyCode::Char(c) if editing && plain && !c.is_control() => {
-                    d.push_message(&c.to_string());
-                    DialogKey::Redraw
-                }
-                KeyCode::Left if !editing => {
+                Some(KeyAction::NavLeft) if !editing => {
                     d.toggle(d.row(), false);
                     DialogKey::Redraw
                 }
-                KeyCode::Right if !editing => {
+                Some(KeyAction::NavRight | KeyAction::ModalToggle) if !editing => {
                     d.toggle(d.row(), true);
                     DialogKey::Redraw
                 }
-                KeyCode::Char(' ') if !editing => {
-                    d.toggle(d.row(), true);
-                    DialogKey::Redraw
-                }
-                KeyCode::Char(c) if plain => {
-                    let c = c.to_ascii_lowercase();
-                    match MergeDialogRow::ALL.iter().position(|r| r.mnemonic() == c) {
-                        Some(idx) => {
-                            d.selected = idx;
-                            d.selected_all = false;
-                            let row = d.row();
-                            if row != MergeDialogRow::Message {
-                                d.toggle(row, true);
-                            }
-                            DialogKey::Redraw
-                        }
-                        None => DialogKey::None,
+                _ => match key.code {
+                    KeyCode::Char(c) if editing && plain && !c.is_control() => {
+                        d.push_message(&c.to_string());
+                        DialogKey::Redraw
                     }
-                }
-                _ => DialogKey::None,
+                    KeyCode::Char(c) if !editing && plain => {
+                        let c = c.to_ascii_lowercase();
+                        match MergeDialogRow::ALL.iter().position(|r| r.mnemonic() == c) {
+                            Some(idx) => {
+                                d.selected = idx;
+                                d.selected_all = false;
+                                let row = d.row();
+                                if row != MergeDialogRow::Message {
+                                    d.toggle(row, true);
+                                }
+                                DialogKey::Redraw
+                            }
+                            None => DialogKey::None,
+                        }
+                    }
+                    _ => DialogKey::None,
+                },
             }
         }
         Dialog::Pull(d) => {
             let editing = d.editing_branch();
-            match key.code {
-                KeyCode::Enter => DialogKey::Confirm,
-                KeyCode::F(5) => DialogKey::Actions(vec![Action::PullDialogFetch]),
-                KeyCode::Char('r') if ctrl => DialogKey::Actions(vec![Action::PullDialogFetch]),
-                KeyCode::Up => {
+            let matched = keymap.match_key_in_scopes(
+                &[
+                    KeymapScope::Dialog,
+                    KeymapScope::TextInput,
+                    KeymapScope::Modal,
+                ],
+                key,
+                |a| match a {
+                    KeyAction::TextBackspace
+                    | KeyAction::TextSelectAll
+                    | KeyAction::TextClearLine => editing && !is_plain_char,
+                    KeyAction::ModalToggle => {
+                        !editing && (!is_plain_char || matches!(key.code, KeyCode::Char(' ')))
+                    }
+                    KeyAction::Confirm
+                    | KeyAction::TextConfirm
+                    | KeyAction::DialogFetch
+                    | KeyAction::TextMoveUp
+                    | KeyAction::CursorUp
+                    | KeyAction::TextMoveDown
+                    | KeyAction::CursorDown
+                    | KeyAction::TextToggleMask
+                    | KeyAction::FocusPrev
+                    | KeyAction::TextComplete
+                    | KeyAction::FocusNext
+                    | KeyAction::TextMoveLeft
+                    | KeyAction::NavLeft
+                    | KeyAction::TextMoveRight
+                    | KeyAction::NavRight => !is_plain_char,
+                    _ => false,
+                },
+            );
+            match matched {
+                Some(KeyAction::Confirm | KeyAction::TextConfirm) => DialogKey::Confirm,
+                Some(KeyAction::DialogFetch) => DialogKey::Actions(vec![Action::PullDialogFetch]),
+                Some(KeyAction::TextMoveUp | KeyAction::CursorUp) => {
                     d.move_selection(-1, false);
                     DialogKey::Redraw
                 }
-                KeyCode::Down => {
+                Some(KeyAction::TextMoveDown | KeyAction::CursorDown) => {
                     d.move_selection(1, false);
                     DialogKey::Redraw
                 }
-                KeyCode::BackTab => {
+                Some(KeyAction::TextToggleMask | KeyAction::FocusPrev) => {
                     d.move_selection(-1, true);
                     DialogKey::Redraw
                 }
-                KeyCode::Tab => {
+                Some(KeyAction::TextComplete | KeyAction::FocusNext) => {
                     d.move_selection(1, true);
                     DialogKey::Redraw
                 }
-                KeyCode::Left => {
+                Some(KeyAction::TextMoveLeft | KeyAction::NavLeft) => {
                     d.toggle(d.row(), false);
                     DialogKey::Redraw
                 }
-                KeyCode::Right => {
+                Some(KeyAction::TextMoveRight | KeyAction::NavRight) => {
                     d.toggle(d.row(), true);
                     DialogKey::Redraw
                 }
-                KeyCode::Backspace if editing => {
+                Some(KeyAction::TextBackspace) if editing => {
                     d.pop_branch();
                     DialogKey::Redraw
                 }
-                KeyCode::Char('a') if editing && ctrl => {
+                Some(KeyAction::TextSelectAll) if editing => {
                     d.selected_all = !d.branch_text().is_empty();
                     DialogKey::Redraw
                 }
-                KeyCode::Char('u') if editing && ctrl => {
+                Some(KeyAction::TextClearLine) if editing => {
                     d.options.branch = None;
                     d.selected_all = false;
                     DialogKey::Redraw
                 }
-                KeyCode::Char(c) if editing && plain && !c.is_control() => {
-                    d.push_branch(&c.to_string());
-                    DialogKey::Redraw
-                }
-                KeyCode::Char(' ') if !editing => {
+                Some(KeyAction::ModalToggle) if !editing => {
                     d.toggle(d.row(), true);
                     DialogKey::Redraw
                 }
-                KeyCode::Char(c) if plain => {
-                    let c = c.to_ascii_lowercase();
-                    match PullDialogRow::ALL.iter().position(|r| r.mnemonic() == c) {
-                        Some(idx) => {
-                            d.selected = idx;
-                            d.selected_all = false;
-                            let row = d.row();
-                            if row != PullDialogRow::Branch {
-                                d.toggle(row, true);
-                            }
-                            DialogKey::Redraw
-                        }
-                        None => DialogKey::None,
+                _ => match key.code {
+                    KeyCode::Char(c) if editing && plain && !c.is_control() => {
+                        d.push_branch(&c.to_string());
+                        DialogKey::Redraw
                     }
-                }
-                _ => DialogKey::None,
+                    KeyCode::Char(c) if !editing && plain => {
+                        let c = c.to_ascii_lowercase();
+                        match PullDialogRow::ALL.iter().position(|r| r.mnemonic() == c) {
+                            Some(idx) => {
+                                d.selected = idx;
+                                d.selected_all = false;
+                                let row = d.row();
+                                if row != PullDialogRow::Branch {
+                                    d.toggle(row, true);
+                                }
+                                DialogKey::Redraw
+                            }
+                            None => DialogKey::None,
+                        }
+                    }
+                    _ => DialogKey::None,
+                },
             }
         }
         Dialog::Rebase(d) => {
             let editing = d.editing_text();
-            match key.code {
-                KeyCode::Enter => DialogKey::Confirm,
-                KeyCode::Up => {
+            let matched = keymap.match_key_in_scopes(
+                &[
+                    KeymapScope::Dialog,
+                    KeymapScope::TextInput,
+                    KeymapScope::Modal,
+                ],
+                key,
+                |a| match a {
+                    KeyAction::TextBackspace
+                    | KeyAction::TextSelectAll
+                    | KeyAction::TextClearLine => editing && !is_plain_char,
+                    KeyAction::ModalToggle => {
+                        !editing && (!is_plain_char || matches!(key.code, KeyCode::Char(' ')))
+                    }
+                    KeyAction::Confirm
+                    | KeyAction::TextConfirm
+                    | KeyAction::TextMoveUp
+                    | KeyAction::CursorUp
+                    | KeyAction::TextMoveDown
+                    | KeyAction::CursorDown
+                    | KeyAction::TextToggleMask
+                    | KeyAction::FocusPrev
+                    | KeyAction::TextComplete
+                    | KeyAction::FocusNext
+                    | KeyAction::TextMoveLeft
+                    | KeyAction::NavLeft
+                    | KeyAction::TextMoveRight
+                    | KeyAction::NavRight => !is_plain_char,
+                    _ => false,
+                },
+            );
+            match matched {
+                Some(KeyAction::Confirm | KeyAction::TextConfirm) => DialogKey::Confirm,
+                Some(KeyAction::TextMoveUp | KeyAction::CursorUp) => {
                     d.move_selection(-1, false);
                     DialogKey::Redraw
                 }
-                KeyCode::Down => {
+                Some(KeyAction::TextMoveDown | KeyAction::CursorDown) => {
                     d.move_selection(1, false);
                     DialogKey::Redraw
                 }
-                KeyCode::BackTab => {
+                Some(KeyAction::TextToggleMask | KeyAction::FocusPrev) => {
                     d.move_selection(-1, true);
                     DialogKey::Redraw
                 }
-                KeyCode::Tab => {
+                Some(KeyAction::TextComplete | KeyAction::FocusNext) => {
                     d.move_selection(1, true);
                     DialogKey::Redraw
                 }
-                KeyCode::Left => {
+                Some(KeyAction::TextMoveLeft | KeyAction::NavLeft) => {
                     d.toggle(d.row(), false);
                     DialogKey::Redraw
                 }
-                KeyCode::Right => {
+                Some(KeyAction::TextMoveRight | KeyAction::NavRight) => {
                     d.toggle(d.row(), true);
                     DialogKey::Redraw
                 }
-                KeyCode::Backspace if editing => {
+                Some(KeyAction::TextBackspace) if editing => {
                     d.pop_text();
                     DialogKey::Redraw
                 }
-                KeyCode::Char('a') if editing && ctrl => {
+                Some(KeyAction::TextSelectAll) if editing => {
                     d.selected_all = !d.current_text().is_empty();
                     DialogKey::Redraw
                 }
-                KeyCode::Char('u') if editing && ctrl => {
+                Some(KeyAction::TextClearLine) if editing => {
                     d.clear_text();
                     DialogKey::Redraw
                 }
-                KeyCode::Char(c) if editing && plain && !c.is_control() => {
-                    d.push_text(&c.to_string());
-                    DialogKey::Redraw
-                }
-                KeyCode::Char(' ') if !editing => {
+                Some(KeyAction::ModalToggle) if !editing => {
                     if !d.row().is_text() {
                         d.toggle(d.row(), true);
                     }
                     DialogKey::Redraw
                 }
-                KeyCode::Char(c) if plain && !editing => {
-                    let c = c.to_ascii_lowercase();
-                    match RebaseDialogRow::ALL.iter().position(|r| r.mnemonic() == c) {
-                        Some(idx) => {
-                            d.selected = idx;
-                            d.selected_all = false;
-                            let row = d.row();
-                            if !row.is_text() {
-                                d.toggle(row, true);
-                            }
-                            DialogKey::Redraw
-                        }
-                        None => DialogKey::None,
+                _ => match key.code {
+                    KeyCode::Char(c) if editing && plain && !c.is_control() => {
+                        d.push_text(&c.to_string());
+                        DialogKey::Redraw
                     }
-                }
-                _ => DialogKey::None,
+                    KeyCode::Char(c) if plain && !editing => {
+                        let c = c.to_ascii_lowercase();
+                        match RebaseDialogRow::ALL.iter().position(|r| r.mnemonic() == c) {
+                            Some(idx) => {
+                                d.selected = idx;
+                                d.selected_all = false;
+                                let row = d.row();
+                                if !row.is_text() {
+                                    d.toggle(row, true);
+                                }
+                                DialogKey::Redraw
+                            }
+                            None => DialogKey::None,
+                        }
+                    }
+                    _ => DialogKey::None,
+                },
             }
         }
         Dialog::CreatePatch(d) => {
             let editing = d.editing_path();
-            match key.code {
-                KeyCode::Enter => DialogKey::Confirm,
-                KeyCode::Up => {
+            let matched = keymap.match_key_in_scopes(
+                &[
+                    KeymapScope::Dialog,
+                    KeymapScope::TextInput,
+                    KeymapScope::Modal,
+                ],
+                key,
+                |a| match a {
+                    KeyAction::TextBackspace
+                    | KeyAction::TextSelectAll
+                    | KeyAction::TextClearLine => editing && !is_plain_char,
+                    KeyAction::DialogPatchToFile
+                    | KeyAction::DialogPatchToClipboard
+                    | KeyAction::DialogPatchReverse => !editing,
+                    KeyAction::ModalToggle => {
+                        !editing && (!is_plain_char || matches!(key.code, KeyCode::Char(' ')))
+                    }
+                    KeyAction::NavLeft | KeyAction::NavRight => !editing && !is_plain_char,
+                    KeyAction::Confirm
+                    | KeyAction::TextConfirm
+                    | KeyAction::TextMoveUp
+                    | KeyAction::CursorUp
+                    | KeyAction::TextMoveDown
+                    | KeyAction::CursorDown
+                    | KeyAction::TextToggleMask
+                    | KeyAction::FocusPrev
+                    | KeyAction::TextComplete
+                    | KeyAction::FocusNext => !is_plain_char,
+                    _ => false,
+                },
+            );
+            match matched {
+                Some(KeyAction::Confirm | KeyAction::TextConfirm) => DialogKey::Confirm,
+                Some(KeyAction::TextMoveUp | KeyAction::CursorUp) => {
                     d.move_selection(-1, false);
                     DialogKey::Redraw
                 }
-                KeyCode::Down => {
+                Some(KeyAction::TextMoveDown | KeyAction::CursorDown) => {
                     d.move_selection(1, false);
                     DialogKey::Redraw
                 }
-                KeyCode::BackTab => {
+                Some(KeyAction::TextToggleMask | KeyAction::FocusPrev) => {
                     d.move_selection(-1, true);
                     DialogKey::Redraw
                 }
-                KeyCode::Tab if editing => {
+                Some(KeyAction::TextComplete | KeyAction::FocusNext) if editing => {
                     if let Some(next) = crate::patch_view::complete_path(&d.base, &d.path) {
                         d.set_path(next);
                     } else {
@@ -3076,152 +3472,194 @@ pub fn route_dialog_key(dialog: &mut Dialog, key: &KeyEvent, i18n: &I18n) -> Dia
                     }
                     DialogKey::Redraw
                 }
-                KeyCode::Tab => {
+                Some(KeyAction::TextComplete | KeyAction::FocusNext) => {
                     d.move_selection(1, true);
                     DialogKey::Redraw
                 }
-                KeyCode::Backspace if editing => {
+                Some(KeyAction::TextBackspace) if editing => {
                     d.pop_path();
                     DialogKey::Redraw
                 }
-                KeyCode::Char('a') if editing && ctrl => {
+                Some(KeyAction::TextSelectAll) if editing => {
                     d.select_all_path();
                     DialogKey::Redraw
                 }
-                KeyCode::Char('u') if editing && ctrl => {
+                Some(KeyAction::TextClearLine) if editing => {
                     d.clear_path();
                     DialogKey::Redraw
                 }
-                KeyCode::Char(c) if editing && plain && !c.is_control() => {
-                    d.push_path_char(c);
-                    DialogKey::Redraw
-                }
-                KeyCode::Left | KeyCode::Right | KeyCode::Char(' ') if !editing => {
+                Some(KeyAction::NavLeft | KeyAction::NavRight | KeyAction::ModalToggle)
+                    if !editing =>
+                {
                     d.toggle(d.row());
                     DialogKey::Redraw
                 }
-                KeyCode::Char('f') if !editing && plain => {
+                Some(KeyAction::DialogPatchToFile) if !editing => {
                     d.to_clipboard = false;
                     DialogKey::Redraw
                 }
-                KeyCode::Char('c') if !editing && plain => {
+                Some(KeyAction::DialogPatchToClipboard) if !editing => {
                     d.to_clipboard = true;
                     DialogKey::Redraw
                 }
-                KeyCode::Char('r') if !editing && plain => {
+                Some(KeyAction::DialogPatchReverse) if !editing => {
                     d.reverse = !d.reverse;
+                    DialogKey::Redraw
+                }
+                _ => match key.code {
+                    KeyCode::Char(c) if editing && plain && !c.is_control() => {
+                        d.push_path_char(c);
+                        DialogKey::Redraw
+                    }
+                    _ => DialogKey::None,
+                },
+            }
+        }
+        Dialog::RebaseTodo(d) if d.show_diff => {
+            let matched = keymap.match_key_in_scopes(
+                &[KeymapScope::RebaseTodo, KeymapScope::Modal],
+                key,
+                |a| {
+                    matches!(
+                        a,
+                        KeyAction::RebaseToggleNoVerify
+                            | KeyAction::RebaseToggleDiff
+                            | KeyAction::CursorUp
+                            | KeyAction::CursorDown
+                            | KeyAction::PageUp
+                            | KeyAction::PageDown
+                            | KeyAction::NavLeft
+                            | KeyAction::PrevFile
+                            | KeyAction::NavRight
+                            | KeyAction::NextFile
+                    )
+                },
+            );
+            match matched {
+                Some(KeyAction::RebaseToggleNoVerify) => {
+                    d.no_verify = !d.no_verify;
+                    DialogKey::Redraw
+                }
+                Some(KeyAction::RebaseToggleDiff) => {
+                    d.show_diff = false;
+                    DialogKey::Redraw
+                }
+                Some(KeyAction::CursorUp) => {
+                    d.diff_scroll.scroll_by(-1, usize::MAX);
+                    DialogKey::Redraw
+                }
+                Some(KeyAction::CursorDown) => {
+                    d.diff_scroll.scroll_by(1, usize::MAX);
+                    DialogKey::Redraw
+                }
+                Some(KeyAction::PageUp) => {
+                    let step = d.diff_scroll.page_step(10);
+                    d.diff_scroll.scroll_by(-step, usize::MAX);
+                    DialogKey::Redraw
+                }
+                Some(KeyAction::PageDown) => {
+                    let step = d.diff_scroll.page_step(10);
+                    d.diff_scroll.scroll_by(step, usize::MAX);
+                    DialogKey::Redraw
+                }
+                Some(KeyAction::NavLeft | KeyAction::PrevFile) => {
+                    d.selected_file = d.selected_file.saturating_sub(1);
+                    d.diff_scroll.reset();
+                    d.diff_requested = None;
+                    DialogKey::Redraw
+                }
+                Some(KeyAction::NavRight | KeyAction::NextFile) => {
+                    d.selected_file = d.selected_file.saturating_add(1);
+                    d.diff_scroll.reset();
+                    d.diff_requested = None;
                     DialogKey::Redraw
                 }
                 _ => DialogKey::None,
             }
         }
-        Dialog::RebaseTodo(d) if d.show_diff => match key.code {
-            KeyCode::Char('V') => {
-                d.no_verify = !d.no_verify;
-                DialogKey::Redraw
-            }
-            KeyCode::Char('d') if plain || ctrl => {
-                d.show_diff = false;
-                DialogKey::Redraw
-            }
-            KeyCode::Up | KeyCode::Char('k') if plain => {
-                d.diff_scroll.scroll_by(-1, usize::MAX);
-                DialogKey::Redraw
-            }
-            KeyCode::Down | KeyCode::Char('j') if plain => {
-                d.diff_scroll.scroll_by(1, usize::MAX);
-                DialogKey::Redraw
-            }
-            KeyCode::PageUp => {
-                let step = d.diff_scroll.page_step(10);
-                d.diff_scroll.scroll_by(-step, usize::MAX);
-                DialogKey::Redraw
-            }
-            KeyCode::PageDown => {
-                let step = d.diff_scroll.page_step(10);
-                d.diff_scroll.scroll_by(step, usize::MAX);
-                DialogKey::Redraw
-            }
-            KeyCode::Left | KeyCode::Char('[') if plain => {
-                d.selected_file = d.selected_file.saturating_sub(1);
-                d.diff_scroll.reset();
-                d.diff_requested = None;
-                DialogKey::Redraw
-            }
-            KeyCode::Right | KeyCode::Char(']') if plain => {
-                d.selected_file = d.selected_file.saturating_add(1);
-                d.diff_scroll.reset();
-                d.diff_requested = None;
-                DialogKey::Redraw
-            }
-            _ => DialogKey::None,
-        },
-        Dialog::RebaseTodo(d) => match key.code {
-            KeyCode::Enter => DialogKey::Confirm,
-            KeyCode::Up if alt || key.modifiers.contains(KeyModifiers::SHIFT) => {
-                d.move_selected(-1);
-                DialogKey::Redraw
-            }
-            KeyCode::Down if alt || key.modifiers.contains(KeyModifiers::SHIFT) => {
-                d.move_selected(1);
-                DialogKey::Redraw
-            }
-            KeyCode::Char('K') => {
-                d.move_selected(-1);
-                DialogKey::Redraw
-            }
-            KeyCode::Char('J') => {
-                d.move_selected(1);
-                DialogKey::Redraw
-            }
-            KeyCode::Up | KeyCode::Char('k') => {
-                d.select_entry(d.selected.saturating_sub(1));
-                DialogKey::Redraw
-            }
-            KeyCode::Down | KeyCode::Char('j') => {
-                d.select_entry(d.selected.saturating_add(1));
-                DialogKey::Redraw
-            }
-            KeyCode::Char('[') if plain => {
-                d.selected_file = d.selected_file.saturating_sub(1);
-                DialogKey::Redraw
-            }
-            KeyCode::Char(']') if plain => {
-                d.selected_file = d.selected_file.saturating_add(1);
-                DialogKey::Redraw
-            }
-            KeyCode::Char('V') => {
-                d.no_verify = !d.no_verify;
-                DialogKey::Redraw
-            }
-            KeyCode::Char('d') if plain || ctrl => {
-                if d.selected_commit_oid().is_some() {
-                    d.show_diff = true;
-                    d.diff_scroll.reset();
-                    d.diff_requested = None;
+        Dialog::RebaseTodo(d) => {
+            let matched = keymap.match_key_in_scopes(
+                &[KeymapScope::RebaseTodo, KeymapScope::Modal],
+                key,
+                |a| {
+                    matches!(
+                        a,
+                        KeyAction::Confirm
+                            | KeyAction::RebaseMoveUp
+                            | KeyAction::RebaseMoveDown
+                            | KeyAction::CursorUp
+                            | KeyAction::CursorDown
+                            | KeyAction::PrevFile
+                            | KeyAction::NextFile
+                            | KeyAction::RebaseToggleNoVerify
+                            | KeyAction::RebaseToggleDiff
+                            | KeyAction::RebaseDrop
+                            | KeyAction::RebaseCycleAction
+                            | KeyAction::RebasePick
+                            | KeyAction::RebaseReword
+                            | KeyAction::RebaseEdit
+                            | KeyAction::RebaseSquash
+                            | KeyAction::RebaseFixup
+                    )
+                },
+            );
+            match matched {
+                Some(KeyAction::Confirm) => DialogKey::Confirm,
+                Some(KeyAction::RebaseMoveUp) => {
+                    d.move_selected(-1);
                     DialogKey::Redraw
-                } else {
-                    DialogKey::None
                 }
-            }
-            KeyCode::Delete | KeyCode::Backspace => {
-                if let Some(e) = d.entries.get_mut(d.selected)
-                    && e.action.is_editable()
-                {
-                    e.action = TodoAction::Drop;
+                Some(KeyAction::RebaseMoveDown) => {
+                    d.move_selected(1);
+                    DialogKey::Redraw
                 }
-                DialogKey::Redraw
-            }
-            KeyCode::Char(' ') => {
-                if let Some(e) = d.entries.get_mut(d.selected)
-                    && e.action.is_editable()
-                {
-                    e.action = e.action.next();
+                Some(KeyAction::CursorUp) => {
+                    d.select_entry(d.selected.saturating_sub(1));
+                    DialogKey::Redraw
                 }
-                DialogKey::Redraw
-            }
-            KeyCode::Char(c) if plain => match TodoAction::from_key(c) {
-                Some(TodoAction::Reword) => {
+                Some(KeyAction::CursorDown) => {
+                    d.select_entry(d.selected.saturating_add(1));
+                    DialogKey::Redraw
+                }
+                Some(KeyAction::PrevFile) => {
+                    d.selected_file = d.selected_file.saturating_sub(1);
+                    DialogKey::Redraw
+                }
+                Some(KeyAction::NextFile) => {
+                    d.selected_file = d.selected_file.saturating_add(1);
+                    DialogKey::Redraw
+                }
+                Some(KeyAction::RebaseToggleNoVerify) => {
+                    d.no_verify = !d.no_verify;
+                    DialogKey::Redraw
+                }
+                Some(KeyAction::RebaseToggleDiff) => {
+                    if d.selected_commit_oid().is_some() {
+                        d.show_diff = true;
+                        d.diff_scroll.reset();
+                        d.diff_requested = None;
+                        DialogKey::Redraw
+                    } else {
+                        DialogKey::None
+                    }
+                }
+                Some(KeyAction::RebaseDrop) => {
+                    if let Some(e) = d.entries.get_mut(d.selected)
+                        && e.action.is_editable()
+                    {
+                        e.action = TodoAction::Drop;
+                    }
+                    DialogKey::Redraw
+                }
+                Some(KeyAction::RebaseCycleAction) => {
+                    if let Some(e) = d.entries.get_mut(d.selected)
+                        && e.action.is_editable()
+                    {
+                        e.action = e.action.next();
+                    }
+                    DialogKey::Redraw
+                }
+                Some(KeyAction::RebaseReword) => {
                     let idx = d.selected;
                     if let Some(e) = d.entries.get_mut(idx)
                         && e.action.is_editable()
@@ -3245,18 +3683,29 @@ pub fn route_dialog_key(dialog: &mut Dialog, key: &KeyEvent, i18n: &I18n) -> Dia
                     }
                     DialogKey::None
                 }
-                Some(action) => {
+                Some(
+                    a @ (KeyAction::RebasePick
+                    | KeyAction::RebaseEdit
+                    | KeyAction::RebaseSquash
+                    | KeyAction::RebaseFixup),
+                ) => {
+                    let todo = match a {
+                        KeyAction::RebasePick => TodoAction::Pick,
+                        KeyAction::RebaseEdit => TodoAction::Edit,
+                        KeyAction::RebaseSquash => TodoAction::Squash,
+                        KeyAction::RebaseFixup => TodoAction::Fixup,
+                        _ => unreachable!(),
+                    };
                     if let Some(e) = d.entries.get_mut(d.selected)
                         && e.action.is_editable()
                     {
-                        e.action = action;
+                        e.action = todo;
                     }
                     DialogKey::Redraw
                 }
-                None => DialogKey::None,
-            },
-            _ => DialogKey::None,
-        },
+                _ => DialogKey::None,
+            }
+        }
     }
 }
 

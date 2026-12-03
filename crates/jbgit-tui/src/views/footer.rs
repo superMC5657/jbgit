@@ -183,11 +183,26 @@ fn render_notification_footer(
     };
     let action = n.action.as_ref().map(|(l, _)| format!(" [{l}] "));
     let dismiss = " ✕ ";
-    let hint = state.i18n.t(if n.action.is_some() {
-        "view.header.notification_hint"
+    let km = &state.config.keymap;
+    let dismiss_key = km.hint_key(
+        &[KeymapScope::Notification],
+        &KeyAction::NotificationDismiss,
+    );
+    let hint = if n.action.is_some() {
+        let action_key = km.hint_key(
+            &[KeymapScope::Notification],
+            &KeyAction::NotificationActivate,
+        );
+        state.i18n.t_fmt(
+            "view.header.notification_hint",
+            &[("action_key", &action_key), ("dismiss_key", &dismiss_key)],
+        )
     } else {
-        "view.header.notification_dismiss_hint"
-    });
+        state.i18n.t_fmt(
+            "view.header.notification_dismiss_hint",
+            &[("dismiss_key", &dismiss_key)],
+        )
+    };
     let right_w = action.as_ref().map_or(0, |a| a.width() + 1) + dismiss.width() + 1 + hint.width();
     let text = truncate_to_width(
         &format!(" {icon} {}", n.text),
