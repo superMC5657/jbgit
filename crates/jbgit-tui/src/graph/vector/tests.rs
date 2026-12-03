@@ -1394,9 +1394,12 @@ mod app_level {
         let (_, out) = draw(&mut state, w, h);
         assert_eq!(count(&out, b"\x1bP"), 1);
 
-        // BranchesPopup (Ctrl+backtick) over the graph column.
-        key(&mut state, KeyCode::Char('`'), KeyModifiers::CONTROL);
-        assert!(!state.modal_stack.is_empty());
+        // BranchesPopup (B) over the graph column.
+        key(&mut state, KeyCode::Char('B'), KeyModifiers::SHIFT);
+        assert!(matches!(
+            state.modal_stack.last(),
+            Some(ModalLayer::BranchesPopup { .. })
+        ));
         let (buf, out) = draw(&mut state, w, h);
         let reference = draw_grid(&mut state, w, h);
         let covered = graph
