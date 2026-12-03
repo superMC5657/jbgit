@@ -220,6 +220,7 @@ fn render_stash_preview(
             many_changes_count: None,
             path_filter_active: false,
             show_only_affected: false,
+            presentation_key: None,
         },
         ctx,
     );

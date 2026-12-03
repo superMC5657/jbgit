@@ -8,7 +8,6 @@ use jbgit_core::{
 
 use crate::app::ScrollViewport;
 use crate::diff_session::{DiffCacheStore, DiffSession};
-use crate::log_view::FILE_HISTORY_G_WINDOW;
 use crate::syntax::HighlightedFile;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,7 +63,6 @@ pub struct AnnotateState {
     pub visual_anchor: Option<usize>,
     pub scroll: ScrollViewport,
     pub nav_back: Vec<AnnotateNavFrame>,
-    pub pending_g: Option<Instant>,
     pub goto_line_input: Option<String>,
     pub pending_focus_line: Option<u32>,
     pub show_diff: bool,
@@ -111,7 +109,6 @@ impl AnnotateState {
             visual_anchor: None,
             scroll: ScrollViewport::new(),
             nav_back: Vec::new(),
-            pending_g: None,
             goto_line_input: None,
             pending_focus_line: None,
             show_diff: false,
@@ -348,13 +345,7 @@ impl AnnotateState {
     }
 
     pub fn next_deadline(&self) -> Option<Instant> {
-        [
-            self.diff.next_deadline(),
-            self.pending_g.map(|t| t + FILE_HISTORY_G_WINDOW),
-        ]
-        .into_iter()
-        .flatten()
-        .min()
+        self.diff.next_deadline()
     }
 }
 

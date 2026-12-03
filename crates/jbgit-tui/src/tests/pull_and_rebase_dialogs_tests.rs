@@ -14,7 +14,7 @@ use jbgit_core::{
 use jbgit_engine::{EngineEvent, TaskRequest};
 
 use crate::app::{Action, ContextMenuEntryKind, ModalLayer};
-use crate::config::{KeymapConfig, KeymapPreset, KeymapScope};
+use crate::config::{KeymapConfig, KeymapPreset};
 use crate::dialogs::{Dialog, PullDialog, RebaseDialog, RebaseTodoDialog};
 use crate::keymap::KeyAction;
 use crate::menus::{branch_menu_items, log_commit_menu_items};
@@ -172,8 +172,10 @@ fn pull_dialog_blocks_conflicts_fetches_completes_and_remembers_choices() {
         "{saved}"
     );
 
-    // Re-opening via global shortcut `<A-l>` restores remembered flags.
-    ts.send_key(KeyCode::Char('l'), KeyModifiers::ALT);
+    // Re-opening via command catalog restores remembered flags.
+    ts.dispatch_many(
+        crate::keymap::catalog::execute_action(&KeyAction::GitPullDialog, ts.state()).unwrap(),
+    );
     let reopened = pull_dialog(&ts);
     assert!(reopened.options.rebase);
     assert!(reopened.options.no_verify);
@@ -253,8 +255,10 @@ fn rebase_dialog_validates_version_root_onto_and_remembers_choices() {
         "{saved}"
     );
 
-    // Re-open via `<A-e>` restores flags and leaves onto empty until entered.
-    ts.send_key(KeyCode::Char('e'), KeyModifiers::ALT);
+    // Re-open via command catalog restores flags and leaves onto empty until entered.
+    ts.dispatch_many(
+        crate::keymap::catalog::execute_action(&KeyAction::GitRebaseDialog, ts.state()).unwrap(),
+    );
     let reopened = rebase_dialog(&ts);
     assert!(reopened.options.update_refs);
     assert!(reopened.options.autosquash);
@@ -534,46 +538,40 @@ fn interactive_rebase_dialog_edit_update_ref_file_preview_diff_and_edit_pause_gu
 }
 
 #[test]
-fn pull_and_rebase_dialog_shortcuts_have_zero_conflicts_across_all_presets() {
+fn pull_and_rebase_dialog_actions_are_reachable_in_palette_across_all_presets() {
+    let adv = crate::keymap::catalog::advanced_tool_actions(&KeymapConfig::for_preset(
+        KeymapPreset::Default,
+    ));
+    assert!(adv.contains(&KeyAction::GitPullDialog));
+    assert!(adv.contains(&KeyAction::GitRebaseDialog));
     for preset in [
         KeymapPreset::Default,
         KeymapPreset::Jetbrains,
         KeymapPreset::Vim,
     ] {
-        let cfg = KeymapConfig::for_preset(preset.clone());
-        let pull_key = cfg.primary_key_for(&[KeymapScope::Global], &KeyAction::GitPullDialog);
-        let rebase_key = cfg.primary_key_for(&[KeymapScope::Global], &KeyAction::GitRebaseDialog);
-        assert_eq!(pull_key.as_deref(), Some("g p"), "preset {preset:?}");
-        assert_eq!(rebase_key.as_deref(), Some("g e"), "preset {preset:?}");
-
-        // Verify neither <A-l> nor <A-e> is shadowed in any scope.
-        for scope in KeymapScope::ALL {
-            for b in cfg.bindings_for(scope) {
-                if !b.run.is_active() {
-                    continue;
+        let mut ts = TestSession::with_snapshot(snapshot());
+        ts.state_mut().config.keymap = KeymapConfig::for_preset(preset.clone());
+        let pull_rows = crate::keymap::build_help_rows(ts.state(), "pull");
+        assert!(
+            pull_rows.iter().any(|r| matches!(
+                r,
+                crate::keymap::HelpRow::Entry {
+                    run: Some(KeyAction::GitPullDialog),
+                    ..
                 }
-                let disp = b.display_key().unwrap_or("");
-                if disp == "Alt+L" {
-                    assert_eq!(
-                        b.run,
-                        KeyAction::GitPullDialog,
-                        "Alt+L shadowed by {:?} in {:?}/{:?}",
-                        b.run,
-                        preset,
-                        scope
-                    );
+            )),
+            "preset {preset:?}: missing GitPullDialog in `?` palette"
+        );
+        let rebase_rows = crate::keymap::build_help_rows(ts.state(), "rebase");
+        assert!(
+            rebase_rows.iter().any(|r| matches!(
+                r,
+                crate::keymap::HelpRow::Entry {
+                    run: Some(KeyAction::GitRebaseDialog),
+                    ..
                 }
-                if disp == "Alt+E" {
-                    assert_eq!(
-                        b.run,
-                        KeyAction::GitRebaseDialog,
-                        "Alt+E shadowed by {:?} in {:?}/{:?}",
-                        b.run,
-                        preset,
-                        scope
-                    );
-                }
-            }
-        }
+            )),
+            "preset {preset:?}: missing GitRebaseDialog in `?` palette"
+        );
     }
 }

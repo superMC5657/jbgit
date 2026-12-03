@@ -208,14 +208,96 @@ pub fn render_annotate_modal(
         render_detail_strip(frame, detail_rect, ann, ctx, z + 2);
     }
 
+    let km = &state.config.keymap;
+    let ann_scopes = [
+        crate::config::KeymapScope::Annotate,
+        crate::config::KeymapScope::Modal,
+    ];
+    let nav_keys = km.hint_keys_joined(
+        &[crate::config::KeymapScope::Modal],
+        &[
+            crate::keymap::KeyAction::CursorDown,
+            crate::keymap::KeyAction::CursorUp,
+        ],
+        "/",
+    );
+    let top_bottom_keys = km.hint_keys_joined(
+        &ann_scopes,
+        &[
+            crate::keymap::KeyAction::GotoTop,
+            crate::keymap::KeyAction::GotoBottom,
+        ],
+        "/",
+    );
+    let goto_key = km.hint_key(&ann_scopes, &crate::keymap::KeyAction::AnnotateGotoLine);
+    let sel_hist_key = km.hint_key(
+        &ann_scopes,
+        &crate::keymap::KeyAction::AnnotateSelectionHistory,
+    );
+    let prev_rev_key = km.hint_key(&ann_scopes, &crate::keymap::KeyAction::AnnotatePreviousRev);
+    let close_key = km.hint_key(&ann_scopes, &crate::keymap::KeyAction::Cancel);
     let hint = if ann.visual_anchor.is_some() {
-        ctx.t("view.annotate.footer_hint_visual")
+        state.i18n.t_fmt(
+            "view.annotate.footer_hint_visual",
+            &[
+                ("nav", &nav_keys),
+                ("sel_hist", &sel_hist_key),
+                ("prev_rev", &prev_rev_key),
+                (
+                    "copy",
+                    &km.hint_key(&ann_scopes, &crate::keymap::KeyAction::CopyHash),
+                ),
+                ("close", &close_key),
+            ],
+        )
     } else {
-        ctx.t("view.annotate.footer_hint")
+        let flags_keys = km.hint_keys_joined(
+            &ann_scopes,
+            &[
+                crate::keymap::KeyAction::AnnotateIgnoreWhitespace,
+                crate::keymap::KeyAction::AnnotateDetectMoves,
+            ],
+            "/",
+        );
+        state.i18n.t_fmt(
+            "view.annotate.footer_hint",
+            &[
+                ("nav", &nav_keys),
+                ("top_bottom", &top_bottom_keys),
+                ("goto", &goto_key),
+                (
+                    "visual",
+                    &km.hint_key(&ann_scopes, &crate::keymap::KeyAction::ToggleVisual),
+                ),
+                ("sel_hist", &sel_hist_key),
+                ("prev_rev", &prev_rev_key),
+                (
+                    "back",
+                    &km.hint_key(&ann_scopes, &crate::keymap::KeyAction::AnnotateNavBack),
+                ),
+                (
+                    "diff",
+                    &km.hint_key(&ann_scopes, &crate::keymap::KeyAction::AnnotateToggleDiff),
+                ),
+                ("flags", &flags_keys),
+                (
+                    "locate",
+                    &km.hint_key(&ann_scopes, &crate::keymap::KeyAction::Confirm),
+                ),
+                (
+                    "menu",
+                    &km.hint_key(
+                        &[crate::config::KeymapScope::Global],
+                        &crate::keymap::KeyAction::ContextMenu,
+                    ),
+                ),
+                ("close", &close_key),
+            ],
+        )
     };
     frame.render_widget(
         Paragraph::new(Span::styled(
-            truncate_to_width(hint, footer_rect.width as usize),
+            truncate_to_width(&hint, footer_rect.width as usize),
             Style::default().fg(ctx.theme.fg_muted),
         ))
         .style(Style::default().bg(ctx.theme.bg_panel)),

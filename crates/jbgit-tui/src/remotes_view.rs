@@ -2,7 +2,7 @@
 //! configured remotes with their fetch / push URLs (credentials masked) and
 //! offers add / rename / edit URL / remove / fetch on the selected remote.
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::KeyEvent;
 use jbgit_core::{GitOp, RemoteInfo, RepoSnapshot};
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -144,24 +144,52 @@ pub fn remote_command(state: &AppState, cmd: RemoteCommand) -> Vec<Action> {
 
 /// Keyboard routing while the Remotes modal is the topmost layer.
 pub fn route_remotes_key(key: &KeyEvent, state: &AppState) -> Vec<Action> {
-    if key
-        .modifiers
-        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
-    {
-        return Vec::new();
-    }
-    match key.code {
-        KeyCode::Esc | KeyCode::Char('q') => vec![Action::PopModal],
-        KeyCode::Up | KeyCode::Char('k') => vec![Action::RemotesMove(-1)],
-        KeyCode::Down | KeyCode::Char('j') => vec![Action::RemotesMove(1)],
-        KeyCode::Home | KeyCode::Char('g') => vec![Action::RemotesSelect(0)],
-        KeyCode::End | KeyCode::Char('G') => vec![Action::RemotesSelect(usize::MAX)],
-        KeyCode::Char('a' | 'n') | KeyCode::Insert => remote_command(state, RemoteCommand::Add),
-        KeyCode::Char('r') | KeyCode::F(2) => remote_command(state, RemoteCommand::Rename),
-        KeyCode::Char('e') | KeyCode::Enter => remote_command(state, RemoteCommand::EditFetchUrl),
-        KeyCode::Char('p') => remote_command(state, RemoteCommand::EditPushUrl),
-        KeyCode::Char('d') | KeyCode::Delete => remote_command(state, RemoteCommand::Remove),
-        KeyCode::Char('f') => remote_command(state, RemoteCommand::Fetch),
+    let matched = state.config.keymap.match_key_in_scopes(
+        &[
+            crate::config::KeymapScope::Remotes,
+            crate::config::KeymapScope::Modal,
+        ],
+        key,
+        |a| {
+            matches!(
+                a,
+                crate::keymap::KeyAction::Cancel
+                    | crate::keymap::KeyAction::ModalClose
+                    | crate::keymap::KeyAction::CursorUp
+                    | crate::keymap::KeyAction::CursorDown
+                    | crate::keymap::KeyAction::GotoTop
+                    | crate::keymap::KeyAction::GotoBottom
+                    | crate::keymap::KeyAction::RemoteAdd
+                    | crate::keymap::KeyAction::RemoteRename
+                    | crate::keymap::KeyAction::RemoteEditUrl
+                    | crate::keymap::KeyAction::RemoteEditPushUrl
+                    | crate::keymap::KeyAction::RemoteRemove
+                    | crate::keymap::KeyAction::GitFetch
+            )
+        },
+    );
+    match matched {
+        Some(crate::keymap::KeyAction::Cancel | crate::keymap::KeyAction::ModalClose) => {
+            vec![Action::PopModal]
+        }
+        Some(crate::keymap::KeyAction::CursorUp) => vec![Action::RemotesMove(-1)],
+        Some(crate::keymap::KeyAction::CursorDown) => vec![Action::RemotesMove(1)],
+        Some(crate::keymap::KeyAction::GotoTop) => vec![Action::RemotesSelect(0)],
+        Some(crate::keymap::KeyAction::GotoBottom) => vec![Action::RemotesSelect(usize::MAX)],
+        Some(crate::keymap::KeyAction::RemoteAdd) => remote_command(state, RemoteCommand::Add),
+        Some(crate::keymap::KeyAction::RemoteRename) => {
+            remote_command(state, RemoteCommand::Rename)
+        }
+        Some(crate::keymap::KeyAction::RemoteEditUrl) => {
+            remote_command(state, RemoteCommand::EditFetchUrl)
+        }
+        Some(crate::keymap::KeyAction::RemoteEditPushUrl) => {
+            remote_command(state, RemoteCommand::EditPushUrl)
+        }
+        Some(crate::keymap::KeyAction::RemoteRemove) => {
+            remote_command(state, RemoteCommand::Remove)
+        }
+        Some(crate::keymap::KeyAction::GitFetch) => remote_command(state, RemoteCommand::Fetch),
         _ => Vec::new(),
     }
 }
@@ -324,7 +352,64 @@ pub fn render_remotes_modal(
         }
     }
 
-    let hint = ctx.t("view.remotes.hint").to_string();
+    let km = &state.config.keymap;
+    let hint = state.i18n.t_fmt(
+        "view.remotes.hint",
+        &[
+            (
+                "add",
+                &km.hint_key(
+                    &[crate::config::KeymapScope::Remotes],
+                    &crate::keymap::KeyAction::RemoteAdd,
+                ),
+            ),
+            (
+                "rename",
+                &km.hint_key(
+                    &[crate::config::KeymapScope::Remotes],
+                    &crate::keymap::KeyAction::RemoteRename,
+                ),
+            ),
+            (
+                "edit_url",
+                &km.hint_key(
+                    &[crate::config::KeymapScope::Remotes],
+                    &crate::keymap::KeyAction::RemoteEditUrl,
+                ),
+            ),
+            (
+                "push_url",
+                &km.hint_key(
+                    &[crate::config::KeymapScope::Remotes],
+                    &crate::keymap::KeyAction::RemoteEditPushUrl,
+                ),
+            ),
+            (
+                "remove",
+                &km.hint_key(
+                    &[crate::config::KeymapScope::Remotes],
+                    &crate::keymap::KeyAction::RemoteRemove,
+                ),
+            ),
+            (
+                "fetch",
+                &km.hint_key(
+                    &[crate::config::KeymapScope::Remotes],
+                    &crate::keymap::KeyAction::GitFetch,
+                ),
+            ),
+            (
+                "close",
+                &km.hint_key(
+                    &[
+                        crate::config::KeymapScope::Modal,
+                        crate::config::KeymapScope::Remotes,
+                    ],
+                    &crate::keymap::KeyAction::Cancel,
+                ),
+            ),
+        ],
+    );
     frame.render_widget(
         Paragraph::new(Span::styled(
             truncate_to_width(&format!(" {hint}"), w),

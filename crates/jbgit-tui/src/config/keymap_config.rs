@@ -58,10 +58,29 @@ pub enum KeymapScope {
     Diff,
     Stash,
     Console,
+    Notification,
+    TextInput,
+    FilterBar,
+    Modal,
+    FileHistory,
+    Annotate,
+    Reflog,
+    TreeBrowser,
+    ApplyPatch,
+    Conflict,
+    BranchesPopup,
+    BranchCleanup,
+    Worktrees,
+    Remotes,
+    RepoSwitcher,
+    PushDialog,
+    Dialog,
+    RebaseTodo,
+    Menu,
 }
 
 impl KeymapScope {
-    pub const ALL: [Self; 8] = [
+    pub const WORKSPACE_SCOPES: [Self; 8] = [
         Self::Global,
         Self::Log,
         Self::LogChanges,
@@ -70,6 +89,58 @@ impl KeymapScope {
         Self::Diff,
         Self::Stash,
         Self::Console,
+    ];
+
+    pub const MODAL_SCOPES: [Self; 19] = [
+        Self::Notification,
+        Self::TextInput,
+        Self::FilterBar,
+        Self::Modal,
+        Self::FileHistory,
+        Self::Annotate,
+        Self::Reflog,
+        Self::TreeBrowser,
+        Self::ApplyPatch,
+        Self::Conflict,
+        Self::BranchesPopup,
+        Self::BranchCleanup,
+        Self::Worktrees,
+        Self::Remotes,
+        Self::RepoSwitcher,
+        Self::PushDialog,
+        Self::Dialog,
+        Self::RebaseTodo,
+        Self::Menu,
+    ];
+
+    pub const ALL: [Self; 27] = [
+        Self::Global,
+        Self::Log,
+        Self::LogChanges,
+        Self::Commit,
+        Self::Branch,
+        Self::Diff,
+        Self::Stash,
+        Self::Console,
+        Self::Notification,
+        Self::TextInput,
+        Self::FilterBar,
+        Self::Modal,
+        Self::FileHistory,
+        Self::Annotate,
+        Self::Reflog,
+        Self::TreeBrowser,
+        Self::ApplyPatch,
+        Self::Conflict,
+        Self::BranchesPopup,
+        Self::BranchCleanup,
+        Self::Worktrees,
+        Self::Remotes,
+        Self::RepoSwitcher,
+        Self::PushDialog,
+        Self::Dialog,
+        Self::RebaseTodo,
+        Self::Menu,
     ];
 }
 
@@ -118,6 +189,44 @@ pub struct KeymapConfig {
     pub stash: KeyBindingsList,
     #[serde(default)]
     pub console: KeyBindingsList,
+    #[serde(default)]
+    pub notification: KeyBindingsList,
+    #[serde(default)]
+    pub text_input: KeyBindingsList,
+    #[serde(default)]
+    pub filter_bar: KeyBindingsList,
+    #[serde(default)]
+    pub modal: KeyBindingsList,
+    #[serde(default)]
+    pub file_history: KeyBindingsList,
+    #[serde(default)]
+    pub annotate: KeyBindingsList,
+    #[serde(default)]
+    pub reflog: KeyBindingsList,
+    #[serde(default)]
+    pub tree_browser: KeyBindingsList,
+    #[serde(default)]
+    pub apply_patch: KeyBindingsList,
+    #[serde(default)]
+    pub conflict: KeyBindingsList,
+    #[serde(default)]
+    pub branches_popup: KeyBindingsList,
+    #[serde(default)]
+    pub branch_cleanup: KeyBindingsList,
+    #[serde(default)]
+    pub worktrees: KeyBindingsList,
+    #[serde(default)]
+    pub remotes: KeyBindingsList,
+    #[serde(default)]
+    pub repo_switcher: KeyBindingsList,
+    #[serde(default)]
+    pub push_dialog: KeyBindingsList,
+    #[serde(default)]
+    pub dialog: KeyBindingsList,
+    #[serde(default)]
+    pub rebase_todo: KeyBindingsList,
+    #[serde(default)]
+    pub menu: KeyBindingsList,
 }
 
 impl Default for KeymapConfig {
@@ -134,6 +243,25 @@ impl Default for KeymapConfig {
             diff: KeyBindingsList::default(),
             stash: KeyBindingsList::default(),
             console: KeyBindingsList::default(),
+            notification: KeyBindingsList::default(),
+            text_input: KeyBindingsList::default(),
+            filter_bar: KeyBindingsList::default(),
+            modal: KeyBindingsList::default(),
+            file_history: KeyBindingsList::default(),
+            annotate: KeyBindingsList::default(),
+            reflog: KeyBindingsList::default(),
+            tree_browser: KeyBindingsList::default(),
+            apply_patch: KeyBindingsList::default(),
+            conflict: KeyBindingsList::default(),
+            branches_popup: KeyBindingsList::default(),
+            branch_cleanup: KeyBindingsList::default(),
+            worktrees: KeyBindingsList::default(),
+            remotes: KeyBindingsList::default(),
+            repo_switcher: KeyBindingsList::default(),
+            push_dialog: KeyBindingsList::default(),
+            dialog: KeyBindingsList::default(),
+            rebase_todo: KeyBindingsList::default(),
+            menu: KeyBindingsList::default(),
         }
     }
 }
@@ -234,6 +362,25 @@ pub struct KeymapConfigOverlay {
     pub diff: Option<KeyBindingsList>,
     pub stash: Option<KeyBindingsList>,
     pub console: Option<KeyBindingsList>,
+    pub notification: Option<KeyBindingsList>,
+    pub text_input: Option<KeyBindingsList>,
+    pub filter_bar: Option<KeyBindingsList>,
+    pub modal: Option<KeyBindingsList>,
+    pub file_history: Option<KeyBindingsList>,
+    pub annotate: Option<KeyBindingsList>,
+    pub reflog: Option<KeyBindingsList>,
+    pub tree_browser: Option<KeyBindingsList>,
+    pub apply_patch: Option<KeyBindingsList>,
+    pub conflict: Option<KeyBindingsList>,
+    pub branches_popup: Option<KeyBindingsList>,
+    pub branch_cleanup: Option<KeyBindingsList>,
+    pub worktrees: Option<KeyBindingsList>,
+    pub remotes: Option<KeyBindingsList>,
+    pub repo_switcher: Option<KeyBindingsList>,
+    pub push_dialog: Option<KeyBindingsList>,
+    pub dialog: Option<KeyBindingsList>,
+    pub rebase_todo: Option<KeyBindingsList>,
+    pub menu: Option<KeyBindingsList>,
 }
 
 impl KeymapConfigOverlay {
@@ -247,6 +394,25 @@ impl KeymapConfigOverlay {
             KeymapScope::Diff => self.diff.as_ref(),
             KeymapScope::Stash => self.stash.as_ref(),
             KeymapScope::Console => self.console.as_ref(),
+            KeymapScope::Notification => self.notification.as_ref(),
+            KeymapScope::TextInput => self.text_input.as_ref(),
+            KeymapScope::FilterBar => self.filter_bar.as_ref(),
+            KeymapScope::Modal => self.modal.as_ref(),
+            KeymapScope::FileHistory => self.file_history.as_ref(),
+            KeymapScope::Annotate => self.annotate.as_ref(),
+            KeymapScope::Reflog => self.reflog.as_ref(),
+            KeymapScope::TreeBrowser => self.tree_browser.as_ref(),
+            KeymapScope::ApplyPatch => self.apply_patch.as_ref(),
+            KeymapScope::Conflict => self.conflict.as_ref(),
+            KeymapScope::BranchesPopup => self.branches_popup.as_ref(),
+            KeymapScope::BranchCleanup => self.branch_cleanup.as_ref(),
+            KeymapScope::Worktrees => self.worktrees.as_ref(),
+            KeymapScope::Remotes => self.remotes.as_ref(),
+            KeymapScope::RepoSwitcher => self.repo_switcher.as_ref(),
+            KeymapScope::PushDialog => self.push_dialog.as_ref(),
+            KeymapScope::Dialog => self.dialog.as_ref(),
+            KeymapScope::RebaseTodo => self.rebase_todo.as_ref(),
+            KeymapScope::Menu => self.menu.as_ref(),
         }
     }
 }
@@ -418,6 +584,25 @@ impl KeymapConfig {
             KeymapScope::Diff => &self.diff,
             KeymapScope::Stash => &self.stash,
             KeymapScope::Console => &self.console,
+            KeymapScope::Notification => &self.notification,
+            KeymapScope::TextInput => &self.text_input,
+            KeymapScope::FilterBar => &self.filter_bar,
+            KeymapScope::Modal => &self.modal,
+            KeymapScope::FileHistory => &self.file_history,
+            KeymapScope::Annotate => &self.annotate,
+            KeymapScope::Reflog => &self.reflog,
+            KeymapScope::TreeBrowser => &self.tree_browser,
+            KeymapScope::ApplyPatch => &self.apply_patch,
+            KeymapScope::Conflict => &self.conflict,
+            KeymapScope::BranchesPopup => &self.branches_popup,
+            KeymapScope::BranchCleanup => &self.branch_cleanup,
+            KeymapScope::Worktrees => &self.worktrees,
+            KeymapScope::Remotes => &self.remotes,
+            KeymapScope::RepoSwitcher => &self.repo_switcher,
+            KeymapScope::PushDialog => &self.push_dialog,
+            KeymapScope::Dialog => &self.dialog,
+            KeymapScope::RebaseTodo => &self.rebase_todo,
+            KeymapScope::Menu => &self.menu,
         }
     }
 
@@ -431,6 +616,25 @@ impl KeymapConfig {
             KeymapScope::Diff => &mut self.diff,
             KeymapScope::Stash => &mut self.stash,
             KeymapScope::Console => &mut self.console,
+            KeymapScope::Notification => &mut self.notification,
+            KeymapScope::TextInput => &mut self.text_input,
+            KeymapScope::FilterBar => &mut self.filter_bar,
+            KeymapScope::Modal => &mut self.modal,
+            KeymapScope::FileHistory => &mut self.file_history,
+            KeymapScope::Annotate => &mut self.annotate,
+            KeymapScope::Reflog => &mut self.reflog,
+            KeymapScope::TreeBrowser => &mut self.tree_browser,
+            KeymapScope::ApplyPatch => &mut self.apply_patch,
+            KeymapScope::Conflict => &mut self.conflict,
+            KeymapScope::BranchesPopup => &mut self.branches_popup,
+            KeymapScope::BranchCleanup => &mut self.branch_cleanup,
+            KeymapScope::Worktrees => &mut self.worktrees,
+            KeymapScope::Remotes => &mut self.remotes,
+            KeymapScope::RepoSwitcher => &mut self.repo_switcher,
+            KeymapScope::PushDialog => &mut self.push_dialog,
+            KeymapScope::Dialog => &mut self.dialog,
+            KeymapScope::RebaseTodo => &mut self.rebase_todo,
+            KeymapScope::Menu => &mut self.menu,
         }
     }
 
@@ -616,6 +820,102 @@ impl KeymapConfig {
             }
         }
         None
+    }
+
+    fn scan_scopes_for_key<'a, F>(
+        &'a self,
+        scopes: &[KeymapScope],
+        key: &crossterm::event::KeyEvent,
+        mut allow: F,
+    ) -> Option<Option<&'a KeyAction>>
+    where
+        F: FnMut(&KeyAction) -> bool,
+    {
+        for &scope in scopes {
+            for b in self.bindings_for(scope) {
+                let Some(seq) = b.parsed_seq() else {
+                    continue;
+                };
+                if seq.strokes.len() == 1 && seq.strokes[0].matches(key) {
+                    if !b.run.is_active() {
+                        return Some(None);
+                    }
+                    if allow(&b.run) {
+                        return Some(Some(&b.run));
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// Matches a single-stroke `KeyEvent` across `scopes` in priority order.
+    ///
+    /// A binding to `KeyAction::Noop` (unbinding) stops lookup immediately and
+    /// returns `None` rather than falling through to a lower-priority scope.
+    /// When a modified `Esc` (e.g. `Ctrl+Esc` / `Alt+Esc`) has no explicit match,
+    /// retries with bare `Esc` so `Esc` cancellation remains reliable across terminals.
+    pub fn match_key_in_scopes<'a, F>(
+        &'a self,
+        scopes: &[KeymapScope],
+        key: &crossterm::event::KeyEvent,
+        mut allow: F,
+    ) -> Option<&'a KeyAction>
+    where
+        F: FnMut(&KeyAction) -> bool,
+    {
+        if let Some(res) = self.scan_scopes_for_key(scopes, key, &mut allow) {
+            return res;
+        }
+        if key.code == crossterm::event::KeyCode::Esc && !key.modifiers.is_empty() {
+            let bare_esc = crossterm::event::KeyEvent::new(
+                crossterm::event::KeyCode::Esc,
+                crossterm::event::KeyModifiers::NONE,
+            );
+            if let Some(res) = self.scan_scopes_for_key(scopes, &bare_esc, allow) {
+                return res;
+            }
+        }
+        None
+    }
+
+    /// Returns `true` when `key` matches `target` across `scopes` without being
+    /// shadowed by an earlier active binding (or `noop`) in those scopes.
+    pub fn matches_action_in_scopes(
+        &self,
+        scopes: &[KeymapScope],
+        key: &crossterm::event::KeyEvent,
+        target: &KeyAction,
+    ) -> bool {
+        self.match_key_in_scopes(scopes, key, |_| true) == Some(target)
+    }
+
+    /// Returns the primary display key string for `action`, or `"—"` if unbound.
+    pub fn hint_key(&self, scopes: &[KeymapScope], action: &KeyAction) -> String {
+        self.primary_key_for(scopes, action)
+            .unwrap_or_else(|| "—".to_string())
+    }
+
+    /// Joins distinct primary display keys for `actions` with `sep`, falling back to `"—"`.
+    pub fn hint_keys_joined(
+        &self,
+        scopes: &[KeymapScope],
+        actions: &[KeyAction],
+        sep: &str,
+    ) -> String {
+        let mut keys: Vec<String> = Vec::new();
+        for action in actions {
+            if let Some(k) = self.primary_key_for(scopes, action)
+                && !keys.contains(&k)
+            {
+                keys.push(k);
+            }
+        }
+        if keys.is_empty() {
+            "—".to_string()
+        } else {
+            keys.join(sep)
+        }
     }
 }
 

@@ -34,10 +34,10 @@
 
 ## 一、交互设计概览
 
-jbgit 默认采用**四层金字塔零冲突键位（`preset = "default"`）**：**宇宙通用键**（`q`/`?`/`/`/`.`/`1`–`4`/`Tab`/`Enter`/`Esc`/`j`/`k`/`g g`/`G`）全界面恒定；**大写字母**保留给**全局仓库级动作**（`B/F/L/P/U/R/O/W/C`），不与任何面板冲突；**小写字母**专注当前面板局部操作；**`g` / `z` 前缀**配合 Which-Key 自动提示收口高级操作，并通过以下机制降低记忆门槛：
+jbgit 默认采用**三层零冲突单键体系（`preset = "default"`）**：**骨架通用键**（`q`/`?`/`/`/`.`/`1`–`4`/`Tab`/`Enter`/`Esc`/`j`/`k`/`g`/`G`）全界面恒定；**大写单键**保留给**全局仓库级动作**（`B/F/L/P/U/R/O/W/C`），不与任何面板冲突；**小写单键**专注当前面板局部操作（默认预设零多键和弦、无局部大写单键，低频高级操作收口至 `.` 上下文菜单、`p` 展示菜单与 `?` 命令面板），并通过以下机制降低记忆门槛：
 
 - **动态快捷键胶囊栏**：屏幕底部根据当前聚焦面板实时展示最常用快捷键（默认单行 4–8 项精简罗盘）。
-- **Which-Key 前缀提示卡**：按下多键序列前缀（如 `g`、`z`）后，自动弹出可用后续按键提示。
+- **自定义连续按键与 Which-Key 前缀提示卡**：底层仍支持在自定义 `keymaps/*.toml` 中绑定多键序列，按下序列前缀后会自动弹出可用后续按键提示。
 - **可搜索命令与快捷键面板 (`?`)**：在任意界面按 `?` 打开，支持模糊检索，按 `Enter` 可直接执行高亮命令。
 - **上下文操作菜单 (`.`)**：按 `.`、`<Shift-F10>` 或点击**鼠标右键**，随时打开当前选中提交、分支、文件或贮藏的完整操作菜单。
 - **鼠标支持**：支持点击切换标签页与面板焦点、滚动列表、拖拽面板分割线、点击筛选芯片（Branch / User / Date / Paths）以及右键菜单。
@@ -56,21 +56,19 @@ jbgit 默认采用**四层金字塔零冲突键位（`preset = "default"`）**�
 | `?` | 打开可搜索快捷键帮助 / 命令面板（按 `Enter` 可直接执行当前命令） |
 | `.` / `<Shift-F10>` / `<Menu>` / `鼠标右键` | 打开当前选中项的操作菜单 |
 | `R` / `<F5>` | 强制刷新 Git 仓库状态 |
-| `1` / `2` / `3` / `4`（或 `<Alt-1>` – `<Alt-4>`） | 按标签栏顺序切换视图：**Commit (`1`)** / **Log (`2`)** / **Stash (`3`)** / **Console (`4`)** |
+| `1` / `2` / `3` / `4` | 按标签栏顺序切换视图：**Commit (`1`)** / **Log (`2`)** / **Stash (`3`)** / **Console (`4`)** |
 | `<Tab>` / `<Shift-Tab>` | 在当前视图各面板之间循环切换焦点 |
-| `B` / `g b` / `` <Ctrl-`> `` / `<Ctrl-~>` / `<Alt-b>` *(非 Log 页)* | 呼出全局分支速查浮窗（`<Esc>` 关闭） |
+| `B` | 呼出全局分支速查浮窗（`<Esc>` 关闭；`jetbrains` 预设另保留 `` <Ctrl-`> `` / `<Ctrl-~>`） |
 | `F` / `L` / `P` | 远程同步：**Fetch (`F`)** / **快捷 Pull (`L`)** / **Push… (`P`)** |
-| `g p` / `g e`（兼容 `<Alt-l>` / `<Alt-e>`） | 打开 **Pull… 选项对话框 (`g p`)** / **标准 Rebase… 选项对话框 (`g e`)** |
-| `<Alt-Shift-g>` / `<Alt-Shift-b>` / `<Alt-Shift-s>` / `<Alt-Shift-r>` | *(Bisect 进行中)* 标记当前提交为 **Good** / **Bad** / **Skip** / **Reset** 结束二分查找 |
-| `U` / `<Alt-u>` | **Update Project**（三套预设一致）：贮藏本地改动 → `fetch --all --prune` → 当前分支按 `[update].mode` 合并或变基 upstream → 其他跟踪分支仅快进 → 可选同步更新已初始化子模块 → 恢复改动；若当前分支无上游或上游已删除 (`[gone]`) 会自动弹出跟踪分支选择器；完成通知 `<Alt-z>`「查看」打开只读 Range 筛选的 Log。头部分支胶囊中的 `↓N` 计数可点击打开模式选择（含子模块时提供 `Update Submodules` 复选框） |
-| `g m` / `<Alt-r>` | **Configure Remotes…**：远端列表（添加 / 重命名 / 编辑 URL / 删除 / 获取），详见[四、远端与凭据](#四远端与凭据-remotes--credentials) |
-| `O` / `<Alt-o>` / 点击头部仓库名 | **切换仓库**：最近仓库 / 当前仓库的 linked worktree / 已初始化子模块，模糊过滤，`<Ctrl-o>` 输入任意路径；详见[五、切换仓库与 Worktree](#五切换仓库与-worktree-repositories--working-trees) |
-| `W` / `<Alt-w>` | **Working Trees…**：Worktree 列表（打开 / 新建 / 锁定 / 删除 / 清理；需 git ≥ 2.17） |
-| `C` / `<Alt-c>` | **解决合并冲突 (`Resolve Conflicts…`)** |
-| `<Ctrl-Alt-n>` | 从当前 HEAD 新建分支 |
+| `U` | **Update Project**（三套预设一致）：贮藏本地改动 → `fetch --all --prune` → 当前分支按 `[update].mode` 合并或变基 upstream → 其他跟踪分支仅快进 → 可选同步更新已初始化子模块 → 恢复改动；若当前分支无上游或上游已删除 (`[gone]`) 会自动弹出跟踪分支选择器；完成通知 `<Alt-z>`「查看」打开只读 Range 筛选的 Log。头部分支胶囊中的 `↓N` 计数可点击打开模式选择（含子模块时提供 `Update Submodules` 复选框） |
+| `O` / 点击头部仓库名 | **切换仓库**：最近仓库 / 当前仓库的 linked worktree / 已初始化子模块，模糊过滤，`<Ctrl-o>` 输入任意路径；详见[五、切换仓库与 Worktree](#五切换仓库与-worktree-repositories--working-trees) |
+| `W` | **Working Trees…**：Worktree 列表（打开 / 新建 / 锁定 / 删除 / 清理；需 git ≥ 2.17） |
+| `C` | **解决合并冲突 (`Resolve Conflicts…`)** |
+| `<Ctrl-n>` | 从当前 HEAD 新建分支 |
 | `<Alt-z>` / `<Alt-x>` | 触发当前底部通知栏的快捷动作 / 关闭通知 |
-| `<Alt-Shift-←/→/↑/↓>` / `<Alt-0>` | 调整当前聚焦视图分割线比例 / 重置当前视图布局比例 |
+| `<` / `>` / `-` / `+` / `=` | 水平窄/宽、垂直上下调整当前聚焦视图分割线比例 / 重置当前视图布局比例（文本输入态外生效） |
 | `<F8>` / `<F12>` | 循环切换图谱渲染引擎（Auto / Vector / Cell） / 切换图标模式（Nerd Font / Unicode） |
+| `?` 命令面板 / `.` 菜单 | 低频全局对话框（`Pull…`、`Rebase…`、`Configure Remotes…`）与进行中 `Bisect` 标记（Good / Bad / Skip / Reset）收口至 `B` 浮窗、`.` 菜单及 `?` 命令面板 |
 
 ### 提交日志视图 (Log View)
 
@@ -80,31 +78,29 @@ jbgit 默认采用**四层金字塔零冲突键位（`preset = "default"`）**�
 | `<Shift-Up>` / `<Shift-Down>` / `<Shift-Click>` | 以锚点连续区间多选提交记录（`<Ctrl-Shift-Click>` 追加区间） |
 | `<Space>` / `<Ctrl-Click>` | *(提交表)* 勾选 / 取消勾选当前提交（支持非连续多选，选中项带 `◆` 标记，按 `<Esc>` 收起回到单选；超过 100 个提交时右侧变更区需按 `<Enter>` 或点击确认加载聚合变更） |
 | `<PageUp>` / `<PageDown>` | 整页翻滚提交列表 / 变更树 |
-| `g g` / `G`（或 `<Home>` / `<End>`） | 快速跳转至列表顶部 / 底部 |
+| `g` / `G`（或 `<Home>` / `<End>`） | 快速跳转至列表顶部 / 底部 |
 | `<Left>` / `<Right>` / `<Shift-Right>` | *(提交表)* 跳转至子提交 / 第 1 父提交 / 第 2 父提交（多父时弹出选择） |
 | `<Alt-Left>` / `<Alt-Right>` | *(提交表)* 导航历史后退 / 前进 |
 | `<Enter>` / `<Esc>` | 提交表 → 右侧变更树 → Diff 预览逐级进入，`<Esc>` 逐级返回 |
 | `/` / `<Ctrl-f>` / `<Ctrl-l>` | 聚焦分支与提交过滤输入框（搜索框内支持 `<Alt-r>` 正则、`<Alt-c>` 大小写敏感、`<Ctrl-u>` 清空；按 `<Tab>`/`<Shift-Tab>` 可沿过滤栏芯片依次导航，`<Enter>`/`<Space>` 激活、`<Del>` 清除、`Esc` 返回） |
-| `z B` / `z U` / `z D` / `z P` / `z x` / `z p` | 直接打开 Branch / User / Date / Paths 筛选器、清除全部筛选条件 (`z x`) 或打开展示选项菜单 (`z p`)（亦可经 `.` 菜单「筛选日志…」或 `?` 面板执行） |
-| `<Ctrl-b>` / `<Alt-b>` | 折叠 / 展开左侧分支树栏位 |
+| `p` | 打开 Log 视图展示选项菜单 (`Presentation`，包含 LinearBek、No-Merges、仅受影响变更、列显隐与线性折叠全部开关；筛选条件亦可在 `.` 菜单「筛选日志…」或 `?` 命令面板执行） |
+| `<Ctrl-b>` | 折叠 / 展开左侧分支树栏位 |
 | `c` | 检出 (Checkout) 选中的提交或分支 |
 | `n` | 在当前提交创建新分支 |
 | `y` / `e` | 复制选中提交哈希 (`y`，提交右键菜单 / 命令面板亦支持 **Copy Commit Message** 与 **Copy Row Summary**) / 最大化查看完整提交说明 (`e`) |
 | `<Ctrl-d>` | 版本差异对比（任意选中两个提交（含非连续）时自动按较旧 → 较新对比两者；单选时开关差异预览） |
 | `x` | *(双提交对比模式)* 交换对比方向（Base ↔ Target），亦可在变更树 / Diff 工具栏点击 `⇄ 交换` |
-| `z a` / `z t` | 切换「仅显示受影响变更」(`z a`) / 分支对比完整目录树差异 (`z t`) |
-| `f` / `<F4>` / `<Ctrl-Enter>` | *(变更树 / Diff)* 切换全屏差异预览 |
+| `f` / `<F4>` | *(变更树 / Diff)* 切换全屏差异预览 |
 | `{` / `}` | *(变更文件栏)* 在变更文件栏向上 / 向下切换当前查看的提交（焦点保持在变更文件栏；亦支持 Reflog 与 Push 对话框的变更文件栏） |
-| `y` / `p` / `l` / `v` / `e` / `E` | *(变更文件栏)* 复制相对路径 (`y`) / 复制补丁 (`p`) / 与本地对比 (`l`) / 按目录树分组 (`v`) / 全展开 (`e`) / 全折叠 (`E`) |
-| `h` / `b`（兼容 `<Alt-g>`） | *(变更树)* 查看选中文件或目录的完整历史 (`h`) / Git Blame 逐行追溯 (`b`/`<Alt-g>`) |
-| `g r` / `<Ctrl-g>` | 按提交哈希、分支名或 Tag 快速定位跳转 |
-| `g l` | 打开 Git Reflog 历史恢复视图 |
-| `m` / `<Alt-m>` | 为合并提交选择 / 切换父提交 |
+| `y` / `p` / `l` / `v` / `e` / `c` | *(变更文件栏)* 复制相对路径 (`y`) / 复制补丁 (`p`) / 与本地对比 (`l`) / 按目录树分组 (`v`) / 全展开 (`e`) / 全折叠 (`c`) |
+| `h` / `b` | *(变更树)* 查看选中文件或目录的完整历史 (`h`) / Git Blame 逐行追溯 (`b`) |
+| `o` / `<Ctrl-g>` | 按提交哈希、分支名或 Tag 快速定位跳转 |
+| `l` | 打开 Git Reflog 历史恢复视图 |
+| `m` | 为合并提交选择 / 切换父提交 |
 | `u` / `r`（或 `<F2>`） / `<Del>` | 撤回最近提交 (Uncommit) / 修改说明 (Reword) / 丢弃提交 (Drop) |
-| `g t` / `<Alt-t>` | *(提交表)* 按版本浏览仓库文件树（Browse Repository at Revision，见[第七章](#七应用创建-patch-与按版本浏览-applycreate-patch--browse-at-revision)）；`g r` 跳转弹窗中 `<Alt-Enter>` 同样打开 |
+| `t` | *(提交表)* 按版本浏览仓库文件树（Browse Repository at Revision，见[第七章](#七应用创建-patch-与按版本浏览-applycreate-patch--browse-at-revision)）；`o` 跳转弹窗中 `<Alt-Enter>` 同样打开 |
 | `s` | 表内速查定位提交（不隐藏不匹配行，`n`/`N` 步进） |
-| `z c` / `z o` / `z M` / `z R`（兼容 `<Ctrl-Shift-->` / `<Ctrl-Shift-=>`） | 折叠/展开选中线性分支 (`z c`/`z o`) / 全部折叠/全部展开 (`z M`/`z R`)，详见[第六章](#六提交图谱折叠线性分支-collapse-linear-branches) |
-| `z b` / `z m` | 切换 LinearBek 线性合并折叠视图 (`z b`) / 切换 No-Merges (`z m`) |
+| `p` / `?` | 打开 `[⚙ Presentation]` 菜单（含全部折叠/展开线性分支、LinearBek / No-Merges 开关）或经 `?` 命令面板执行，详见[第六章](#六提交图谱折叠线性分支-collapse-linear-branches) |
 
 ### 分支树面板 (Log Branches Pane)
 
@@ -115,8 +111,8 @@ jbgit 默认采用**四层金字塔零冲突键位（`preset = "default"`）**�
 | `<Space>` | 添加 / 取消收藏当前分支（置顶显示） |
 | `<Insert>` / `m` / `<Shift-↑>` / `<Shift-↓>` | 勾选 / 扩展多选分支（配合 `<Enter>` 进行多分支组合过滤，`<Esc>` 清空多选；`jetbrains` 预设开启直接打字速查时请使用 `<Insert>` / `.` 菜单） |
 | `<Enter>` | 按选中分支过滤提交日志 |
-| `J` | 跳转至选中分支对应的提交记录 |
-| `c` / `n` / `<Ctrl-Alt-n>` / `r`（或 `<F2>`） / `d`（或 `<Del>`） / `g l` | 检出 (`c`) / 新建分支 (`n`/`Ctrl+Alt+N`，支持实时空格→`_` 自动清洗、覆盖已有分支 `-B` 与 `--track` 追踪) / 重命名 (`r`/`F2`，可勾选同时取消上游追踪) / 删除分支或 Tag (`d`/`Del`，未合并分支确认框会列出未合并提交列表) / 查看 Reflog (`g l`) |
+| `o` | 跳转至选中分支对应的提交记录 |
+| `c` / `n` / `<Ctrl-n>` / `r`（或 `<F2>`） / `d`（或 `<Del>`） / `l` | 检出 (`c`) / 新建分支 (`n`/`Ctrl+N`，支持实时空格→`_` 自动清洗、覆盖已有分支 `-B` 与 `--track` 追踪) / 重命名 (`r`/`F2`，可勾选同时取消上游追踪) / 删除分支或 Tag (`d`/`Del`，未合并分支确认框会列出未合并提交列表) / 查看 Reflog (`l`) |
 | **本地/远程分支右键菜单** | `Set Upstream…` / `Unset Upstream`（本地分支显式管理上游追踪）、`Compare with…`（任意双分支对称对比：顶部对比条支持一键切换 `A..B` / `B..A` / `A...B` 方向与查看 `git diff A..B` 树差异）、`Checkout and Rebase onto Current`（远程分支检出/重置本地分支并变基到当前分支）、`Cleanup Branches…`（扫描已合并及 `[gone]` 分支并支持批量删除与一键恢复） |
 | **Tag 节点右键菜单** | 检出（游离 HEAD）、从 Tag 新建分支、对比/合并、推送单个 Tag、删除本地 Tag（若远端存在同名 Tag 可勾选同时删除；删除后支持通知栏 `<Alt-z>` 一键恢复）、删除远端 Tag |
 | **Remote 分组 / `<remote>` 节点右键菜单** | `Fetch '<remote>'`（仅获取该远端，`git fetch --prune <remote>`） / `Configure Remotes…` |
@@ -127,30 +123,29 @@ jbgit 默认采用**四层金字塔零冲突键位（`preset = "default"`）**�
 | :--- | :--- |
 | `直接打字` / `<Ctrl-u>` | Speed Search 模糊速查过滤分支与 Tag / 清空输入 |
 | `<Enter>` / `<Right>` | 打开选中分支的操作子菜单（检出、新建、重命名、删除、对比等） |
-| `<Ctrl-Alt-n>` | 从当前 HEAD 新建分支（跟随 `new_branch` 修饰键配置） |
+| `<Ctrl-n>` | 从当前 HEAD 新建分支（跟随 `new_branch` 修饰键配置） |
 | `<Alt-f>` / `<Alt-s>` / `<Esc>` | 执行远程 Fetch / 打开浮窗显示设置菜单 (`⚙`) / 关闭浮窗 |
 | 顶部 `↓ Update Project…` | 选择 `Follow Git config` / `Merge` / `Rebase` 后执行 Update Project（仅在非游离 HEAD 时显示） |
 | 顶部 `🧹 Cleanup Branches…` | 打开已合并分支批量清理窗口（支持切换基准分支 `HEAD`/`main`、识别 `[gone]` 上游、多选勾选批量删除并在删除后一键恢复） |
-| 顶部 `⚙ Configure Remotes…` | 打开远端管理窗口（同 `g m` / `<Alt-r>`） |
-| 顶部 `⎇ Working Trees…` | 打开 Worktree 管理窗口（同 `W` / `<Alt-w>`；git < 2.17 时不显示） |
+| 顶部 `⚙ Configure Remotes…` | 打开远端管理窗口 |
+| 顶部 `⎇ Working Trees…` | 打开 Worktree 管理窗口（同 `W`；git < 2.17 时不显示） |
 | 分支行右侧 `⎇ <worktree>` | 该分支已在其他 Worktree 检出：子菜单中 Checkout 置灰并说明原因，改为提供 `Open in Worktree '<name>'` |
 
 ### 提交工作台 (Commit View)
 
 | 快捷键 | 功能描述 |
 | :--- | :--- |
-| `g a` / `<Alt-p>` / `<Alt-Shift-p>` | 应用 Patch 文件（路径相对仓库根，`Tab` 补全） / 从剪贴板应用 Patch，见[第七章](#七应用创建-patch-与按版本浏览-applycreate-patch--browse-at-revision) |
+| `p` | 应用 Patch 文件（路径相对仓库根，`Tab` 补全；从剪贴板应用可在 `.` 菜单或 `?` 命令面板触发），见[第七章](#七应用创建-patch-与按版本浏览-applycreate-patch--browse-at-revision) |
 | `<Space>` | **暂存 / 取消暂存** 当前选中的文件或代码块 |
 | `<Enter>` / `<Left>` / `<Right>` | 折叠/展开目录容器，或在文件上聚焦右侧 Diff 预览 |
 | `c` | 聚焦提交说明编辑器（变更树与 Commit Diff 预览窗格均可直接按 `c`；编辑区内按 `<Esc>` 返回变更树） |
-| `<Ctrl-s>` / `<Ctrl-Enter>` / `<Alt-Enter>` | 执行提交（编辑区内 `<Ctrl-Alt-k>` 提交并推送） |
-| `a`（编辑区内 `<Alt-a>` / `<Alt-m>`） | 切换追加至上一提交 (`Amend`) 模式 |
-| `<Alt-s>` / `<Ctrl-m>` | 切换 Signed-off-by 签名 / 打开历史提交说明选择器 |
-| `<Alt-h>` / `<Alt-y>` / `<Alt-i>` / `<Alt-Shift-u>` | 切换 Git Hooks (`--no-verify`) / 允许空提交 (`--allow-empty`) / 开关并编辑作者覆写 (`--author`) / 撤回最近一次提交并回填提交说明（亦在 `.` 菜单「提交选项…」与 `?` 面板提供） |
-| `f` / `<Alt-t>` / `m` / `<Insert>` / `<Shift-↑>` / `<Shift-↓>` / `<Ctrl-a>` | 折叠或展开右侧差异预览 (`f`) / 贮藏全部更改 (`<Alt-t>`，亦在「视图选项…」与 `?` 面板) / 变更树非连续与连续多选 / 全选（`<Esc>` 清空多选） |
-| `d` / `<Del>` / `<Ctrl-Alt-z>` | 放弃选中文件或代码块的本地修改 (Discard Changes) |
-| `v` / `e` / `h` / `b`（兼容 `<Alt-g>`） | 按目录树分组 (`v`) / 外部编辑器 (`e`) / 文件历史 (`h`) / Git Blame 逐行追溯 (`b`/`<Alt-g>`) |
-| `<Ctrl-e>` / `<Alt-q>` / `<Ctrl-z>` / `<Ctrl-y>` / `<Ctrl-w>` | *(提交说明编辑器内)* 外部编辑器编辑说明 / 72 列正文自动重排 (`Reformat`，保留标题行、列表、代码块、Trailers 与注释行) / 撤销 / 重做（亦支持 `<Ctrl-Shift-z>`）/ 删词（亦支持 `<Alt-Backspace>`） |
+| `<Ctrl-s>` / `<Ctrl-p>` | 执行提交 (`<Ctrl-s>`) / 提交并推送 (`<Ctrl-p>`) |
+| `a` / `<Ctrl-r>` | 切换追加至上一提交 (`Amend`，`jetbrains` 预设另提供 `<Alt-m>`) / 打开历史提交说明选择器 (`<Ctrl-r>`) |
+| `u` / `f` | 撤回最近一次提交并回填提交说明 (`u`) / 折叠或展开右侧差异预览 (`f`)；`Signed-off-by`、`Hooks`、`Empty`、`Author`、`Stash All…` 均收口在 `.` 菜单「提交选项… / 视图选项…」与 `?` 命令面板 |
+| `m` / `<Insert>` / `<Shift-↑>` / `<Shift-↓>` / `<Ctrl-a>` | 变更树非连续与连续多选 / 全选（`<Esc>` 清空多选） |
+| `d` / `<Del>` | 放弃选中文件或代码块的本地修改 (Discard Changes) |
+| `v` / `e` / `h` / `b` | 按目录树分组 (`v`) / 外部编辑器 (`e`) / 文件历史 (`h`) / Git Blame 逐行追溯 (`b`) |
+| `<Ctrl-e>` / `<Alt-q>` / `<Ctrl-z>` / `<Ctrl-y>` / `<Ctrl-w>` | *(提交说明编辑器内)* 外部编辑器编辑说明 / 72 列正文自动重排 (`Reformat`，保留标题行、列表、代码块、Trailers 与注释行) / 撤销 / 重做 / 删词（亦支持 `<Alt-Backspace>`） |
 
 > 提示：
 > - **模板、合并消息与注释剥离**：支持自动载入 `commit.template` 以及 Merge/Squash/冲突恢复时的 `.git/MERGE_MSG` / `.git/SQUASH_MSG`；提交时无论 CLI (`--cleanup=strip`) 还是 `git2` 路径均按 `core.commentChar` 剥离注释行；正文超过 72 列的行会在编辑器内高亮提示，可按 `<Alt-q>` 或点击 `[72↺]` 一键重排。
@@ -163,7 +158,7 @@ jbgit 默认采用**四层金字塔零冲突键位（`preset = "default"`）**�
 
 | 快捷键 | 功能描述 |
 | :--- | :--- |
-| `j` / `k` / `<PageUp>` / `<PageDown>` / `g g` / `G`（或 `<Home>` / `<End>`） | 上下移动、翻页及跳转顶部 / 底部（含全屏 Diff 模式） |
+| `j` / `k` / `<PageUp>` / `<PageDown>` / `g` / `G`（或 `<Home>` / `<End>`） | 上下移动、翻页及跳转顶部 / 底部（含全屏 Diff 模式） |
 | `[` / `]` | 跳转至上一个 / 下一个 Hunk 代码块 |
 | `{` / `}` | 跳转至上一个 / 下一个变更文件 |
 | `s` | 切换单列统一对比 (Unified) / 双列并排对比 (Side-by-Side) |
@@ -172,9 +167,9 @@ jbgit 默认采用**四层金字塔零冲突键位（`preset = "default"`）**�
 | `o` | 循环切换上下文保留行数 (3 行 / 10 行 / 全量) |
 | `h` / `l` 或 `<Left>` / `<Right>` | 未开启软换行时按列水平滚动（`<Shift-Left>` / `<Shift-Right>` 大步进），标题栏显示 `Col +N` 指示；Tab 字符按真实 `tab_size` 列对齐展开 |
 | `/` · `n` / `N` · `<Esc>` | Diff 内联搜索：`/` 打开底部搜索栏（忽略大小写、实时统计 `[cur/total]` 并高亮命中片段），`Enter` 确认后用 `n` / `N` 跳转下一/上一命中并自动居中滚屏，`<Esc>` 优先关闭搜索 |
-| `p` / `m`（兼容 `<Alt-m>`） / `f`（或 `<F4>` / `<Ctrl-Enter>`） / `x` | *(Log Diff)* 切换停靠位置 (`p`) / 切换合并父提交 (`m`/`<Alt-m>`) / 全屏差异预览 (`f`/`F4`/`Esc`) / 交换对比方向 (`x`)；二进制文件自动展示 Old/New 字节体积变化与短 Blob OID 元数据卡片 |
+| `p` / `m` / `f`（或 `<F4>`） / `x` | *(Log Diff)* 切换停靠位置 (`p`) / 切换合并父提交 (`m`) / 全屏差异预览 (`f`/`F4`/`Esc`) / 交换对比方向 (`x`)；二进制文件自动展示 Old/New 字节体积变化与短 Blob OID 元数据卡片 |
 | `<Space>` / `v` / `d` / `u`（或 `<Ctrl-z>`） | *(Commit Diff)* 暂存/取消 (`Space`，`vim` 预设另提供 `s`/`u` 并用 `S` 切并排) · 行级可视选择 (`v`) · 回滚选区 (`d`/`Del`) · 撤销回滚 (`u`/`<Ctrl-z>`) |
-| `x` / `t` / `c` / `b` / `<Esc>` | *(Commit Diff)* 切换未暂存与已暂存侧 (`x`) · 三方检视 (`t`) · 聚焦提交说明 (`c`) · Blame 追溯 (`b`/`<Alt-g>`) · 退出可视选择或返回变更树 (`Esc`) |
+| `x` / `t` / `c` / `b` / `<Esc>` | *(Commit Diff)* 切换未暂存与已暂存侧 (`x`) · 三方检视 (`t`) · 聚焦提交说明 (`c`) · Blame 追溯 (`b`) · 退出可视选择或返回变更树 (`Esc`) |
 
 > 差异视图顶部会在发生文件权限/类型变更或符号链接变更时展示元数据头（如 `mode 100644 → 100755`、`symlink target (120000)`），并在文件末尾无换行符时显式展示 `\ No newline at end of file`。
 
@@ -185,7 +180,7 @@ jbgit 默认采用**四层金字塔零冲突键位（`preset = "default"`）**�
 | `<Enter>` / `<Right>` / `<Esc>` | 安全切换焦点至右侧差异预览（不会误操作应用贮藏），`<Esc>` 返回贮藏列表 |
 | `a` / `o` | 应用选中贮藏 (`a`) / 应用并弹出 (`o`)；右键菜单另提供 `--index` 还原暂存态（`Apply/Pop (Reinstate Index)`） |
 | `n` / `b` / `d` | 新建贮藏 (`n`，支持消息、`--include-untracked`、`--keep-index` 与仅选中文件；Stage 变更树右键 `Stash Changes…` 同理) / 从贮藏创建分支 (`b`) / 删除 (`d`/`Del`)；`清空全部 (Clear All)` 可经 `.` 菜单或 `?` 命令面板执行 |
-| `v` / `e` / `E` / `<Left>` / `<Right>` | *(右侧变更树)* 按目录分组 (`v`) / 全展开 (`e`) / 全折叠 (`E`) / 单项折叠展开；右键单文件支持 **Diff with Local** 与 **Apply Single File** (`git checkout stash@{n} -- <path>`) |
+| `v` / `e` / `c` / `<Left>` / `<Right>` | *(右侧变更树)* 按目录分组 (`v`) / 全展开 (`e`) / 全折叠 (`c`) / 单项折叠展开；右键单文件支持 **Diff with Local** 与 **Apply Single File** (`git checkout stash@{n} -- <path>`) |
 
 > 提交日志右键菜单中，Cherry-Pick 与 Revert 均提供普通提交与 **Without Committing (`-n`)** 两个选项；选中合并提交时自动弹出主线父提交选择（`-m 1` / `-m 2`）；遇到空 Cherry-Pick 时自动弹出 **Skip / Allow Empty / Abort** 恢复弹窗。
 
@@ -194,7 +189,7 @@ jbgit 默认采用**四层金字塔零冲突键位（`preset = "default"`）**�
 | 快捷键 | 功能描述 |
 | :--- | :--- |
 | `j` / `k` 或 `<Down>` / `<Up>` | 在命令列表切换命令，或在输出详情逐行滚动 |
-| `g g` / `G`（或 `<Home>` / `<End>`） | 快速跳转至顶部 / 底部 |
+| `g` / `G`（或 `<Home>` / `<End>`） | 快速跳转至顶部 / 底部 |
 | `<Ctrl-d>` / `<Ctrl-u>` / `<PageDown>` / `<PageUp>` | *(输出详情)* 半页 / 整页滚动输出日志（命令列表支持 `<PageUp>`/`<PageDown>` 翻 10 行） |
 | `<Enter>` / `<Esc>` | 进入右侧输出详情面板 / 返回左侧命令历史列表 |
 | `p` | *(命令列表)* 执行 `git status --short --branch` 状态探测（可通过 `git_status_probe` 重绑） |
@@ -206,7 +201,7 @@ jbgit 默认采用**四层金字塔零冲突键位（`preset = "default"`）**�
 | 快捷键 | 功能描述 |
 | :--- | :--- |
 | `<Tab>` / `<Shift-Tab>` | 在提交列表、全部影响文件（开启时）与差异预览之间切换焦点 |
-| `j` / `k` / `<PageUp>` / `<PageDown>` / `g g` / `G`（或 `<Home>` / `<End>`） | 上下移动、翻页及跳转顶部 / 底部 |
+| `j` / `k` / `<PageUp>` / `<PageDown>` / `g` / `G`（或 `<Home>` / `<End>`） | 上下移动、翻页及跳转顶部 / 底部 |
 | `<Shift-Up>` / `<Shift-Down>` / `<Space>` | 扩展多选两个提交，或按 `<Space>` 标记/取消任意两个非相邻提交进行对比 |
 | `/` | 提交列表聚焦时开启模糊搜索（匹配提交信息/作者/短哈希）；Diff 聚焦时开启 Diff 内搜索 |
 | `B` / `L` | 切换分支范围（当前 HEAD / 全部分支 `--all` / 指定本地分支；`--all` 自动禁用 `--follow`）/ 分页加载更多 (+500) |
@@ -217,11 +212,11 @@ jbgit 默认采用**四层金字塔零冲突键位（`preset = "default"`）**�
 | `S` / `w` / `W` / `z`（或 `<F4>`） | 切换并排对比 (`S`) / 循环上下文行数 (`w`) / 自动换行 (`W`) / 全屏差异预览 (`z`/`F4`) |
 | `<Esc>` | 依次关闭仓库版本预览、搜索栏、影响文件/详情面板、标记锚点、全屏 Diff 或文件历史浮窗 |
 
-**Git Blame 逐行追溯浮窗 (Annotate)**（在 Log / Commit 变更树或 Diff 预览按 `b` / `<Alt-g>`，或由上下文菜单 / File History 按 `b` 进入；内建 16 槽位 LRU 缓存，往返修订零重复执行 `git blame`，仓库刷新时自动失效）：
+**Git Blame 逐行追溯浮窗 (Annotate)**（在 Log / Commit 变更树或 Diff 预览按 `b`，或由上下文菜单 / File History 按 `b` 进入；内建 16 槽位 LRU 缓存，往返修订零重复执行 `git blame`，仓库刷新时自动失效）：
 
 | 快捷键 | 功能描述 |
 | :--- | :--- |
-| `j` / `k` / `<PageUp>` / `<PageDown>` / `g g` / `G` | 上下逐行浏览源码与边栏 / 跳转首尾行 |
+| `j` / `k` / `<PageUp>` / `<PageDown>` / `g` / `G` | 上下逐行浏览源码与边栏 / 跳转首尾行 |
 | `:` / `<Ctrl-g>` | 输入目标行号快速跳转（Go to Line） |
 | `v` / `V`（或 `<Shift-Up>` / `<Shift-Down>`） | 开关可视行选择并扩展行区间（在 Commit Diff 预览同样支持 `v` 选中块/行） |
 | `H` | 对当前光标行或可视选中行区间执行 `git log -L` 查看 **所选代码行历史 (Selection History)** |
@@ -288,12 +283,12 @@ jbgit 默认采用**四层金字塔零冲突键位（`preset = "default"`）**�
 - `--squash` / `--no-commit` 完成后自动切到 `[1 Commit]` 并以 `.git/SQUASH_MSG` / `MERGE_MSG` 预填提交说明。
 - `--ff-only` 因分叉失败时弹出「普通合并 / 变基到 '<rev>' / 取消」。
 
-**Pull… 选项对话框**（全局 `g p` / `<Alt-l>`、分支速查浮窗或当前分支菜单中的 `Pull…`；快捷 `L` 仍保持默认 `git pull --no-edit`）：
+**Pull… 选项对话框**（`B` 分支速查浮窗、当前分支菜单中的 `Pull…` 或 `?` 命令面板；快捷 `L` 仍保持默认 `git pull --no-edit`）：
 
 - 支持切换远端 (`Remote`)、编辑与 `←`/`→` 补全远端分支 (`Remote branch`)，按 `<Ctrl-r>` / `<F5>` 或点击 `[Fetch]` 在弹窗内即时拉取并刷新远端分支列表；
 - 支持 `--rebase`、`Fast-forward`（`default` / `--no-ff` / `--ff-only`）、`--squash`、`--no-commit`、`--no-verify`，自动校验互斥组合（`--rebase` ⟂ `--squash`/`--no-ff`/`--ff-only`/`--no-commit`，`--squash` ⟂ `--no-ff`/`--ff-only`）并实时预览命令；选项按仓库记忆至 `<common_dir>/jbgit-pull-options`。
 
-**标准 Rebase… 选项对话框**（全局 `g e` / `<Alt-e>`、分支速查浮窗或分支 / 远端分支 / Tag 菜单中的 `Rebase…`）：
+**标准 Rebase… 选项对话框**（`B` 分支速查浮窗、分支 / 远端分支 / Tag 菜单中的 `Rebase…` 或 `?` 命令面板）：
 
 - 支持配置 `Target / --onto`、可选 `Old base (upstream)`（填写后自动转为 `--onto <new> <old>`）、可选切换分支 (`Branch`)，以及 `--interactive`、`--rebase-merges`、`--update-refs`（自动校验 Git ≥ 2.38）、`--keep-empty`、`--autosquash`、`--root`（启用 `--root` 时禁用显式 `upstream`）；选项按仓库记忆至 `<common_dir>/jbgit-rebase-options`。
 
@@ -552,11 +547,11 @@ mode = "nerd_font"
 
 ### 5. `keymaps/<preset>.toml`：快捷键预设与增量覆盖
 
-通过 `jbgit.toml` 中的 `[keymap]` 与 `keymaps/<preset>.toml` 支持全局按键预设切换及分作用域（`[global]`、`[log]`、`[log_changes]`、`[branch]`、`[commit]`、`[diff]`、`[stash]`、`[console]`）增量定制：
+通过 `jbgit.toml` 中的 `[keymap]` 与 `keymaps/<preset>.toml` 支持全局按键预设切换及 **27 个作用域**的增量定制——不仅覆盖主工作区 8 个面板作用域（`[global]`、`[log]`、`[log_changes]`、`[branch]`、`[commit]`、`[diff]`、`[stash]`、`[console]`），还完整覆盖 19 个交互、文本输入、弹窗与辅助工具视图作用域（`[notification]`、`[text_input]`、`[filter_bar]`、`[modal]`、`[file_history]`、`[annotate]`、`[reflog]`、`[tree_browser]`、`[apply_patch]`、`[conflict]`、`[branches_popup]`、`[branch_cleanup]`、`[worktrees]`、`[remotes]`、`[repo_switcher]`、`[push_dialog]`、`[dialog]`、`[rebase_todo]`、`[menu]`）。包括确认/取消/退出、面板分屏缩放、文本行内编辑原语与全屏弹窗快捷键在内，均可通过 TOML 改键或 `run = "noop"` 解绑而无需修改 Rust 代码；底栏提示、通知栏提示及 `?` 命令面板均会自动同步展示实际键位（主工作区中未被任意按键绑定的动作还会自动归入 `?` 中的 `Tools & Diagnostics` 分区）。
 
 - **预设风格 (`preset`)**：
-  - `"default"`：四层金字塔零冲突推荐预设（完整底表位于 `keymaps/default.toml`）：大写字母专注全局仓库操作（`B/F/L/P/U/R/O/W/C`），小写字母专注局部面板操作，`g` / `z` 前缀配合 Which-Key 收口高级功能。
-  - `"jetbrains"`：贴近 IntelliJ IDEA 习惯（完整定义位于 `keymaps/jetbrains.toml`，自动开启 `tree_speed_search = true`，并补充 `<C-k>` 打开 Commit、`<C-S-k>` Push、`<C-t>` Pull、`<A-m>` Amend 等映射）。注意 `<C-t>` 保持绑定 Pull 以不改变已有习惯；Update Project 在三套预设中统一为 `U` / `<A-u>`，如需 IDEA 的 `Ctrl+T = Update Project`，可在 `[global]` 中 `prepend_keymap = [{ on = "<C-t>", run = "update_project" }]`。
+  - `"default"`：三层零冲突单键推荐预设（完整底表位于 `keymaps/default.toml`）：大写单键专注全局仓库操作（`B/F/L/P/U/R/O/W/C`），小写单键专注局部面板操作（零多键和弦、无局部大写单键，导航配对 `G`/`N` 除外），禁止与系统/终端冲突的高危修饰组合，低频功能由 `.` 菜单、`p` 展示菜单与 `?` 命令面板收口（用户仍可在自定义 TOML 中使用多键序列与 Which-Key）。
+  - `"jetbrains"`：贴近 IntelliJ IDEA 习惯（完整定义位于 `keymaps/jetbrains.toml`，自动开启 `tree_speed_search = true`，并补充 `<C-k>` 打开 Commit、`<C-S-k>` Push、`<C-t>` Pull、`` <C-`> ``/`<C-~>` 分支浮窗、`<A-m>` Amend、`<C-Enter>` 提交等映射）。注意 `<C-t>` 保持绑定 Pull 以不改变已有习惯；Update Project 在三套预设中统一为 `U`，如需 IDEA 的 `Ctrl+T = Update Project`，可在 `[global]` 中 `prepend_keymap = [{ on = "<C-t>", run = "update_project" }]`。
   - `"vim"`：Vim / Lazygit 风格（完整定义位于 `keymaps/vim.toml`，Log 中 `<C-d>`/`<C-u>` 半页翻滚、`d` 对比提交/开关差异，Diff 中 `s`/`u` 暂存/取消暂存、`S` 切换并排对比）。
   - **直接修改或自定义预设**：可编辑配置目录下的 `keymaps/default.toml`、`keymaps/jetbrains.toml`、`keymaps/vim.toml` 覆写内置预设（非 default 预设在磁盘存在对应 TOML 时以磁盘文件为准），也可新建 `keymaps/<自定义名称>.toml` 并在 `jbgit.toml` 的 `[keymap]` 中设置 `preset = "<自定义名称>"`（会在 `keymaps/default.toml` 之上叠加）。
 - **分支树直接打字搜索 (`tree_speed_search`)**：
@@ -606,14 +601,33 @@ prepend_keymap = [
 
 | 作用域 | 可用 `run` 动作标识符 |
 | :--- | :--- |
-| `global` | `quit`, `help`, `context_menu`, `refresh`, `tab_commit`, `tab_log`, `tab_branches`, `tab_stash`, `tab_console`, `focus_next`, `focus_prev`, `toggle_branches_popup`, `toggle_branches_pane`, `git_fetch`, `git_pull`, `git_pull_dialog`, `git_rebase_dialog`, `git_push`, `update_project`, `configure_remotes`, `switch_repository`, `clone_repository`, `worktrees`, `new_branch`, `resolve_conflicts`, `ongoing_continue`, `ongoing_skip`, `ongoing_abort`, `update_submodules`, `unshallow`, `bisect_good`, `bisect_bad`, `bisect_skip`, `bisect_reset`, `cycle_gpg_sign`, `goto_revision`, `palette`, `toggle_glyph_mode`, `cycle_graph_renderer`, `resize_pane_left`, `resize_pane_right`, `resize_pane_up`, `resize_pane_down`, `reset_pane_layout`, `noop` |
-| `log` | `cursor_down`, `cursor_up`, `goto_top`, `goto_bottom`, `page_down_half`, `page_up_half`, `nav_log_back`, `nav_log_forward`, `goto_revision`, `focus_filter`, `filter_branch`, `filter_user`, `filter_date`, `filter_paths`, `clear_log_filters`, `open_presentation_menu`, `toggle_branches_pane`, `toggle_log_row_selection`, `compare_or_diff`, `swap_compare_direction`, `toggle_branch_compare_tree_diff`, `toggle_only_affected_changes`, `zoom_diff`, `copy_hash`, `copy_commit_message`, `copy_row_summary`, `checkout`, `new_branch`, `uncommit`, `reword`, `drop_commit`, `choose_parent`, `toggle_group`, `file_history`, `annotate`, `collapse_linear_branch`, `expand_linear_branch`, `collapse_all_linear_branches`, `expand_all_linear_branches`, `browse_revision`, `toggle_no_merges`, `toggle_linear_bek`, `log_speed_search`, `maximize_commit_message`, `open_reflog`, `log_load_more` |
+| `global` | `quit`, `force_quit`, `help`, `context_menu`, `refresh`, `confirm`, `cancel`, `page_down`, `page_up`, `nav_left`, `nav_right`, `extend_selection_down`, `extend_selection_up`, `tab_commit`, `tab_log`, `tab_branches`, `tab_stash`, `tab_console`, `focus_next`, `focus_prev`, `toggle_branches_popup`, `toggle_branches_pane`, `git_fetch`, `git_pull`, `git_pull_dialog`, `git_rebase_dialog`, `git_push`, `update_project`, `configure_remotes`, `switch_repository`, `clone_repository`, `worktrees`, `new_branch`, `resolve_conflicts`, `ongoing_continue`, `ongoing_skip`, `ongoing_abort`, `update_submodules`, `unshallow`, `bisect_good`, `bisect_bad`, `bisect_skip`, `bisect_reset`, `cycle_gpg_sign`, `goto_revision`, `palette`, `toggle_glyph_mode`, `cycle_graph_renderer`, `resize_pane_left`, `resize_pane_right`, `resize_pane_up`, `resize_pane_down`, `reset_pane_layout`, `noop` |
+| `log` | `cursor_down`, `cursor_up`, `cursor_down_only`, `cursor_up_only`, `goto_top`, `goto_bottom`, `page_down_half`, `page_up_half`, `nav_log_back`, `nav_log_forward`, `goto_revision`, `goto_second_parent`, `focus_filter`, `filter_branch`, `filter_user`, `filter_date`, `filter_paths`, `clear_log_filters`, `open_presentation_menu`, `toggle_branches_pane`, `toggle_log_row_selection`, `compare_or_diff`, `swap_compare_direction`, `toggle_branch_compare_tree_diff`, `toggle_only_affected_changes`, `zoom_diff`, `copy_hash`, `copy_commit_message`, `copy_row_summary`, `checkout`, `new_branch`, `uncommit`, `reword`, `drop_commit`, `choose_parent`, `toggle_group`, `file_history`, `annotate`, `collapse_linear_branch`, `expand_linear_branch`, `collapse_all_linear_branches`, `expand_all_linear_branches`, `browse_revision`, `toggle_no_merges`, `toggle_linear_bek`, `log_speed_search`, `maximize_commit_message`, `open_reflog`, `log_load_more` |
 | `log_changes` | `prev_commit`, `next_commit`, `copy_file_path`, `copy_file_patch`, `compare_file_with_local`, `changes_expand_all`, `changes_collapse_all` |
 | `branch` | `branch_search`, `toggle_favorite`, `toggle_branch_row_selection`, `checkout`, `new_branch`, `rename_branch`, `delete_branch`, `navigate_branch`, `open_reflog` |
 | `commit` | `cursor_down`, `cursor_up`, `goto_top`, `goto_bottom`, `toggle_stage`, `stage_selection`, `unstage_selection`, `toggle_stage_row_selection`, `focus_commit_msg`, `edit_commit_message_external`, `commit`, `commit_and_push`, `toggle_amend`, `toggle_signoff`, `toggle_hooks`, `toggle_allow_empty`, `toggle_author`, `undo_last_commit`, `toggle_commit_diff`, `stash_all_changes`, `commit_history`, `select_all`, `discard_changes`, `toggle_group`, `changes_expand_all`, `changes_collapse_all`, `edit_file`, `file_history`, `annotate`, `apply_patch`, `apply_patch_clipboard` |
-| `diff` | `cursor_down`, `cursor_up`, `goto_top`, `goto_bottom`, `prev_hunk`, `next_hunk`, `prev_file`, `next_file`, `toggle_side_by_side`, `cycle_diff_context`, `cycle_diff_whitespace`, `toggle_diff_soft_wrap`, `diff_scroll_left`, `diff_scroll_right`, `diff_search`, `diff_search_next`, `diff_search_prev`, `cycle_diff_dock`, `choose_parent`, `zoom_diff`, `swap_compare_direction`, `toggle_stage`, `stage_selection`, `unstage_selection`, `toggle_visual`, `rollback_selection`, `undo_rollback`, `switch_diff_side`, `three_way_inspector` |
+| `diff` | `cursor_down`, `cursor_up`, `goto_top`, `goto_bottom`, `prev_hunk`, `next_hunk`, `prev_file`, `next_file`, `toggle_side_by_side`, `cycle_diff_context`, `cycle_diff_whitespace`, `toggle_diff_soft_wrap`, `diff_scroll_left`, `diff_scroll_right`, `diff_scroll_left_fast`, `diff_scroll_right_fast`, `diff_page_down`, `diff_search`, `diff_search_next`, `diff_search_prev`, `cycle_diff_dock`, `choose_parent`, `zoom_diff`, `swap_compare_direction`, `toggle_stage`, `stage_selection`, `unstage_selection`, `toggle_visual`, `rollback_selection`, `undo_rollback`, `switch_diff_side`, `three_way_inspector` |
 | `stash` | `cursor_down`, `cursor_up`, `goto_top`, `goto_bottom`, `stash_new`, `stash_apply`, `stash_pop`, `stash_drop`, `stash_branch`, `stash_clear`, `toggle_group`, `changes_expand_all`, `changes_collapse_all` |
 | `console` | `cursor_down`, `cursor_up`, `goto_top`, `goto_bottom`, `page_down_half`, `page_up_half`, `git_status_probe` |
+| `notification` | `notification_activate`, `notification_dismiss` |
+| `text_input` | `text_cancel`, `text_confirm`, `text_submit`, `text_newline`, `text_backspace`, `text_delete`, `text_delete_word`, `text_clear_line`, `text_select_all`, `text_undo`, `text_redo`, `text_reformat`, `text_complete`, `text_toggle_mask`, `text_move_left`, `text_move_right`, `text_move_up`, `text_move_down`, `text_move_home`, `text_move_end` |
+| `filter_bar` | `filter_toggle_regex`, `filter_toggle_case`, `filter_bar_blur`, `focus_next`, `focus_prev`, `confirm`, `filter_bar_clear`, `focus_filter`, `speed_search_next`, `speed_search_prev` |
+| `modal` | `cancel`, `modal_close`, `cursor_down`, `cursor_up`, `page_down`, `page_up`, `scroll_preview_down`, `scroll_preview_up`, `goto_top`, `goto_bottom`, `focus_next`, `focus_prev`, `confirm`, `modal_action_alt`, `modal_toggle`, `nav_left`, `nav_right`, `extend_selection_down`, `extend_selection_up`, `select_all` |
+| `file_history` | `annotate`, `fh_cycle_branch_scope`, `fh_load_more`, `fh_toggle_details`, `fh_toggle_affected`, `fh_view_repo_version`, `copy_hash`, `copy_file_patch`, `fh_get_version`, `fh_toggle_follow`, `compare_file_with_local`, `log_speed_search`, `zoom_diff`, `fh_toggle_mark_anchor`, `toggle_side_by_side`, `cycle_diff_context`, `toggle_diff_soft_wrap` |
+| `annotate` | `annotate_goto_line`, `page_down`, `page_up`, `annotate_selection_history`, `annotate_previous_rev`, `annotate_this_rev`, `annotate_toggle_diff`, `annotate_toggle_details`, `annotate_ignore_whitespace`, `annotate_detect_moves`, `annotate_toggle_date_mode`, `annotate_cycle_color_mode`, `copy_hash`, `toggle_visual`, `annotate_nav_back`, `toggle_side_by_side`, `cycle_diff_context`, `toggle_diff_soft_wrap`, `cycle_diff_whitespace`, `diff_search`, `diff_search_next`, `diff_search_prev`, `prev_hunk`, `next_hunk`, `diff_scroll_left`, `diff_scroll_right`, `diff_scroll_left_fast`, `diff_scroll_right_fast` |
+| `reflog` | `checkout`, `new_branch`, `reflog_cherry_pick`, `reflog_reset`, `copy_hash`, `reflog_load_more`, `reflog_jump_in_log`, `toggle_side_by_side`, `cycle_diff_context`, `cycle_diff_whitespace`, `toggle_diff_soft_wrap`, `prev_commit`, `next_commit` |
+| `tree_browser` | `tree_search`, `nav_right`, `compare_file_with_local`, `tree_get_version`, `annotate`, `copy_file_path`, `tree_copy_content`, `tree_export`, `file_history` |
+| `apply_patch` | `patch_apply`, `patch_toggle_preview`, `patch_toggle_reverse`, `patch_strip_inc`, `patch_strip_dec`, `patch_edit_dir`, `patch_cycle_mode`, `patch_mode_working_tree`, `patch_mode_index`, `patch_mode_three_way` |
+| `conflict` | `conflict_save_stage`, `nav_left`, `nav_right`, `conflict_next_block`, `conflict_prev_block`, `conflict_auto_resolve`, `conflict_toggle_base`, `conflict_choose_ours`, `conflict_choose_theirs`, `conflict_choose_both`, `conflict_choose_neither`, `conflict_inline_edit`, `conflict_accept_all_ours`, `conflict_accept_all_theirs`, `conflict_mergetool`, `conflict_external_mergetool`, `edit_file`, `conflict_revert_resolved` |
+| `branches_popup` | `branches_popup_filter`, `branches_popup_settings` |
+| `branch_cleanup` | `branch_cleanup_cycle_base`, `branch_cleanup_delete` |
+| `worktrees` | `confirm`, `worktree_new`, `worktree_toggle_lock`, `worktree_remove`, `worktree_prune`, `copy_file_path` |
+| `remotes` | `remote_add`, `remote_rename`, `remote_edit_url`, `remote_edit_push_url`, `remote_remove`, `git_fetch` |
+| `repo_switcher` | `repo_open_path`, `clone_repository`, `repo_forget_recent` |
+| `push_dialog` | `push_edit_target`, `push_cycle_remote`, `push_define_remote`, `push_cycle_tags`, `push_cycle_force`, `push_toggle_upstream`, `push_confirm`, `prev_hunk`, `next_hunk`, `prev_commit`, `next_commit` |
+| `dialog` | `dialog_toggle_secondary`, `dialog_fetch`, `dialog_confirm_yes`, `dialog_confirm_no`, `dialog_opt_checkout`, `dialog_opt_overwrite`, `dialog_opt_track`, `dialog_opt_untracked`, `dialog_opt_keep_index`, `dialog_patch_to_file`, `dialog_patch_to_clipboard`, `dialog_patch_reverse` |
+| `rebase_todo` | `rebase_move_up`, `rebase_move_down`, `rebase_toggle_no_verify`, `rebase_toggle_diff`, `prev_file`, `next_file`, `rebase_cycle_action`, `rebase_pick`, `rebase_reword`, `rebase_edit`, `rebase_squash`, `rebase_fixup`, `rebase_drop` |
+| `menu` | `menu_delete_shortcut`, `help`, `toggle_glyph_mode`, `welcome_init`, `welcome_clone`, `welcome_open` |
 
 ---
 
@@ -621,7 +635,7 @@ prepend_keymap = [
 
 ### 1. 远端管理 (`Configure Remotes…`)
 
-入口：全局 `g m` / `<Alt-r>`、分支浮窗顶部 `⚙ Configure Remotes…`、分支树 `Remote` 分组或 `<remote>` 节点的右键菜单。窗口列出每个远端的获取 URL 与推送 URL（未单独设置时显示「与获取 URL 相同」）；URL 中的密码部分始终脱敏显示（`https://user:***@host/x.git`），控制台回放的命令行与错误信息同样脱敏。
+入口：分支浮窗顶部 `⚙ Configure Remotes…`、分支树 `Remote` 分组 / `<remote>` 节点右键菜单或 `?` 命令面板 `configure_remotes`。窗口列出每个远端的获取 URL 与推送 URL（未单独设置时显示「与获取 URL 相同」）；URL 中的密码部分始终脱敏显示（`https://user:***@host/x.git`），控制台回放的命令行与错误信息同样脱敏。
 
 | 快捷键 | 功能描述 |
 | :--- | :--- |
@@ -658,7 +672,7 @@ jbgit 运行的所有 git 子进程都设置 `GIT_TERMINAL_PROMPT=0`，不会在
 
 jbgit 同一时间只绑定**一个活动仓库**（多根同步模型不做，见 Spec 12 Issue 11），但可以在运行中快速切换，不必退出重开。
 
-### 1. 切换仓库 (`O` / `<Alt-o>` / 点击头部仓库名)
+### 1. 切换仓库 (`O` / 点击头部仓库名)
 
 切换器按「当前项目优先，全局最近在后（中间以分隔线区分）」列出四类目标（当前仓库本身不列出），输入即模糊过滤（同时匹配名称与路径）：
 
@@ -698,9 +712,9 @@ jbgit 同一时间只绑定**一个活动仓库**（多根同步模型不做，�
 - **`[git] executable` 探测与展示**：`jbgit` 按 `[git] executable` → `PATH` → 平台常见安装目录（Windows `Program Files\Git\{cmd,bin}\git.exe` / `%LOCALAPPDATA%\Programs\Git\cmd\git.exe`，Unix/macOS `/usr/local/bin/git` / `/opt/homebrew/bin/git` / `/usr/bin/git`）顺序解析 `git`，并在 `?` 帮助面板与 Console 启动摘要中显示实际解析到的版本与路径。
 - **Windows CRLF 提交前提醒**：当 `[commit] warn_crlf = true` 且 `core.autocrlf` 未设为 `true`/`input` 时，提交前若检测到已暂存文本文件包含 `\r\n`（自动跳过二进制、LFS 指针以及 `.gitattributes` 已显式声明 `text`/`crlf`/`eol` 策略的文件），将弹出三选一确认框：**修复并提交**（设置 `core.autocrlf=true` 后提交）、**按原样提交**、或**不再提醒**（持久化写入本仓 `.jbgit/jbgit.toml` 的 `[commit] warn_crlf = false`）。
 
-### 2. Working Trees (`W` / `<Alt-w>`)
+### 2. Working Trees (`W`)
 
-入口：全局 `W` / `<Alt-w>`、分支浮窗顶部 `⎇ Working Trees…`。列表每项显示目录名、分支（或 `(detached)`）、HEAD 短哈希与路径，`●` 标记当前工作区，并附 `[主]` / `[已锁定：原因]` / `[可清理]` 标签。
+入口：全局 `W`、分支浮窗顶部 `⎇ Working Trees…`。列表每项显示目录名、分支（或 `(detached)`）、HEAD 短哈希与路径，`●` 标记当前工作区，并附 `[主]` / `[已锁定：原因]` / `[可清理]` 标签。
 
 | 快捷键 | 功能描述 |
 | :--- | :--- |
@@ -724,7 +738,7 @@ jbgit 同一时间只绑定**一个活动仓库**（多根同步模型不做，�
 - Log 提交右键菜单：`New Worktree from Here…`（从该提交新建分支或游离 HEAD）。
 - git 拒绝检出（`is already checked out at` / `is already used by worktree at`）时弹出「分支已在其他工作区检出」对话框，可一键打开该 Worktree。
 
-需要 git ≥ 2.17（`worktree remove` / `lock --reason`）；更低版本时菜单项与浮窗入口隐藏，`W` / `<Alt-w>` 仅提示所需版本（`?` 帮助中同样注明）。
+需要 git ≥ 2.17（`worktree remove` / `lock --reason`）；更低版本时菜单项与浮窗入口隐藏，`W` 仅提示所需版本（`?` 帮助中同样注明）。
 
 ---
 
@@ -734,15 +748,15 @@ jbgit 同一时间只绑定**一个活动仓库**（多根同步模型不做，�
 
 | 操作 | 入口 |
 | :--- | :--- |
-| 全部折叠 / 全部展开 | `z M` / `z R`（兼容 `<Ctrl-Shift-->` / `<Ctrl-Shift-=>`）；`[⚙ Presentation]` 菜单 `Collapse Linear Branches` / `Expand Linear Branches` |
-| 折叠选中处 | `z c`；提交右键菜单 `Collapse Linear Branch`。选中提交位于某片段中时折叠该片段并把光标移到片段上端；否则折叠其下方的片段 |
-| 展开选中处 | `z o`；提交右键菜单 `Expand Linear Branch`（选中提交下方有折叠时替换折叠项） |
+| 全部折叠 / 全部展开 | `[⚙ Presentation]` 菜单（`p`）`Collapse Linear Branches` / `Expand Linear Branches` 或 `?` 命令面板 |
+| 折叠选中处 | 提交右键菜单 `Collapse Linear Branch` 或 `?` 命令面板。选中提交位于某片段中时折叠该片段并把光标移到片段上端；否则折叠其下方的片段 |
+| 展开选中处 | 提交右键菜单 `Expand Linear Branch` 或 `?` 命令面板（选中提交下方有折叠时替换折叠项） |
 | 鼠标 | 单击折叠标记（空心节点 `○`；矢量渲染为空心圆环）或折叠虚线边，展开其下方被折叠的片段 |
 
 - 折叠标记：片段上端的节点绘制为空心（`HEAD` 节点保留 HEAD 颜色）；字符网格与矢量两种渲染引擎一致。多条平行片段（菱形 / 章鱼合并的多个分支臂）共用一条虚线边，点击后一并展开。
-- 「全部折叠」会保留选中提交所在的片段；之后刷新出的新片段也会自动折叠。跳转到被折叠的提交（`g r` 跳转、点击父提交哈希、导航后退 / 前进）时自动展开其所在片段；刷新后选中提交落入新片段时同样自动展开。
+- 「全部折叠」会保留选中提交所在的片段；之后刷新出的新片段也会自动折叠。跳转到被折叠的提交（`o` 跳转、点击父提交哈希、导航后退 / 前进）时自动展开其所在片段；刷新后选中提交落入新片段时同样自动展开。
 - 仅启用 `Branch` 筛选时仍允许折叠线性分支；同时启用文本/作者/日期/路径/`--no-merges` 筛选或开启 `First Parent Only` 时折叠不可用（菜单置灰并说明原因），关闭后恢复原折叠状态。鼠标悬停在展开的可折叠片段节点或边上时，将高亮整段可折叠线性分支。
-- **LinearBek 视图模式 (`z b` / `[⚙ Presentation]` → `LinearBek`)**：将双父合并提交的跨分支边折叠为从合入分支尾端指向主线父提交的虚线边，以单列线性展示历史；点击该虚线边或在对应行按 `Enter` 可展开单次合并，全部折叠/展开同步支持 LinearBek。
+- **LinearBek 视图模式 (`[⚙ Presentation]` (`p`) → `LinearBek`)**：将双父合并提交的跨分支边折叠为从合入分支尾端指向主线父提交的虚线边，以单列线性展示历史；点击该虚线边或在对应行按 `Enter` 可展开单次合并，全部折叠/展开同步支持 LinearBek。
 
 ---
 
@@ -750,7 +764,7 @@ jbgit 同一时间只绑定**一个活动仓库**（多根同步模型不做，�
 
 ### 1. 应用 Patch (`Apply Patch…`)
 
-入口：Stage 变更树右键菜单 `Apply Patch…` / `Apply Patch from Clipboard`，或 `[1 Commit]` 中 `g a` / `<Alt-p>` / `<Alt-Shift-p>`。`Apply Patch…` 先询问 Patch 文件路径（相对仓库根目录或绝对路径，`Tab` 补全目录与文件名，文件不存在时红字提示）。
+入口：Stage 变更树右键菜单 `Apply Patch…` / `Apply Patch from Clipboard`，或 `[1 Commit]` 中 `p` / `?` 命令面板。`Apply Patch…` 先询问 Patch 文件路径（相对仓库根目录或绝对路径，`Tab` 补全目录与文件名，文件不存在时红字提示）。
 
 对话框打开时先以只读方式运行 `git apply --check --numstat [选项] --whitespace=nowarn` 预检（不修改工作区与暂存区），列出可勾选的受影响文件与增删行数；预检失败时显示 git 的首条错误，并在缺少 Git `index` 头的普通 unified patch 执行 `--3way` 失败时明确建议切回工作区模式或调整 `-p` 剥离层级。
 
@@ -778,7 +792,7 @@ jbgit 同一时间只绑定**一个活动仓库**（多根同步模型不做，�
 
 ### 3. 按版本浏览仓库 (`Browse Repository at Revision`)
 
-入口：Log 提交右键菜单 `Browse Repository at Revision`、提交表 `g t` / `<Alt-t>`、`g r` / `<Ctrl-g>` 跳转弹窗中输入修订后按 `<Alt-Enter>`。
+入口：Log 提交右键菜单 `Browse Repository at Revision`、提交表 `t`、`o` / `<Ctrl-g>` 跳转弹窗中输入修订后按 `<Alt-Enter>`。
 
 浮窗左侧为该提交的目录树（目录按层懒加载，目录在前），右侧为文件内容预览（语法高亮；符号链接明确标注 `symlink → <target>`；二进制、超过 4 MiB 的文件显示占位；子模块条目显示其指向的提交且只读）。
 
@@ -837,12 +851,12 @@ jbgit 同一时间只绑定**一个活动仓库**（多根同步模型不做，�
 
 2. **父/子提交候选选择器、增强筛选与表内速查**
    - **Go to Parent (`→`) / Go to Child (`←`)**：当目标父提交或可见子提交数量 ≥ 2 时，弹出编号候选列表（展示 `hash "subject" author date`），按 `1–9` 或 `Enter` 精准跳转。
-   - **No-Merges 筛选 (`z m` / 筛选栏 `[No Merges]`)**：等价于 `--no-merges`，快速过滤合并提交。
+   - **No-Merges 筛选 (`[⚙ Presentation]` (`p`) / 筛选栏 `[No Merges]`)**：等价于 `--no-merges`，快速过滤合并提交。
    - **增强 Branch 与 Hash 筛选**：`Branch` 筛选框原生支持 `a..b` 范围语法（如 `main..feat`）、内置 `Favorites` 快捷组（自动展开收藏分支），以及各筛选字段最近 10 条历史建议；文本搜索框支持空格分隔多个哈希前缀同时匹配。
    - **表内速查 (`s`)**：在 Log 提交表内高亮匹配提交（主题/作者/哈希/引用名）且**不隐藏**不匹配行，确认后用 `n` / `N` 步进定位，`Esc` 清除。
    - **列与详情增强**：`[⚙ Presentation]` 独立开关 `Author` 列（`[log].show_author_column`）、`Date` 列（`[log].show_date_column`）及 `Align Labels to Right`（引用胶囊右对齐，`[log].align_labels_right`）；Commit Details 支持点击正文中的 7–40 位提交哈希跳转，以及点击 `[⤢ Full]` 或按 `e` 打开可滚动的完整提交说明浮窗。
 
-3. **Git Reflog 历史恢复视图 (`g l`)**
-   - 入口：Log 提交表/分支树按 `g l`、Log 右键菜单 `Show Reflog (HEAD)…`、分支右键菜单 `Show Reflog for '<branch>'…` 或 `?` 命令面板 `open_reflog`。
+3. **Git Reflog 历史恢复视图 (`l`)**
+   - 入口：Log 提交表/分支树按 `l`、Log 右键菜单 `Show Reflog (HEAD)…`、分支右键菜单 `Show Reflog for '<branch>'…` 或 `?` 命令面板 `open_reflog`。
    - 左侧展示分页 `git reflog show` 记录（`HEAD@{n}`、操作类型徽标 `reset`/`rebase`/`commit`/`checkout` 等、短哈希、相对时间与说明，按 `m` 加载更多），右侧同步展示对应提交的变更文件树与语法高亮差异预览（独立 `RequestSlot` 单飞取消）。
    - 支持对任意历史条目一键恢复：`c` 检出（游离 HEAD）、`n` 在此新建分支（恢复误 `reset --hard` 丢失的提交）、`p` 拣选（Cherry-Pick）、`r` 将当前分支重置至此、`y` 复制哈希、`Enter`/`l` 在 Log 中定位。

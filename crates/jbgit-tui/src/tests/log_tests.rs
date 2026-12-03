@@ -260,14 +260,14 @@ fn ahead_behind_badges_and_narrow_terminal_collapse() {
     assert!(lines[2].starts_with('»'), "{}", lines[2]);
     assert!(ts.state().log.branches.is_collapsed(100));
 
-    // Widening restores it; Alt+B collapses it explicitly.
+    // Widening restores it; Ctrl+B collapses it explicitly.
     let _ = ts.render(140, 30);
     assert!(
         ts.state()
             .splitter_containers
             .contains_key(&SplitterId::LogLeftHorizontal)
     );
-    ts.send_key(KeyCode::Char('b'), KeyModifiers::ALT);
+    ts.send_key(KeyCode::Char('b'), KeyModifiers::CONTROL);
     let _ = ts.render(140, 30);
     assert!(
         !ts.state()

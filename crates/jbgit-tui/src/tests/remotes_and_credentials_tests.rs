@@ -63,8 +63,14 @@ fn remotes_selected(ts: &TestSession) -> usize {
 fn remotes_modal_lists_masked_urls_and_drives_every_remote_op() {
     let mut ts = TestSession::with_snapshot(remotes_snapshot());
 
-    // <A-r> opens the modal on the current upstream's remote (`origin`).
-    ts.send_key(KeyCode::Char('r'), KeyModifiers::ALT);
+    // Command catalog opens the modal on the current upstream's remote (`origin`).
+    ts.dispatch_many(
+        crate::keymap::catalog::execute_action(
+            &crate::keymap::KeyAction::ConfigureRemotes,
+            ts.state(),
+        )
+        .unwrap(),
+    );
     assert_eq!(remotes_selected(&ts), 0);
     let text = screen_text(&ts.render(120, 30));
     assert!(text.contains("Configure Remotes"), "{text}");

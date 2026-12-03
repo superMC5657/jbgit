@@ -21,7 +21,7 @@ pub use details_pane::{ChangesExpandState, DETAILS_CACHE_CAPACITY};
 pub use details_pane::{
     DETAILS_DEBOUNCE, DetailsPaneState, DiffPreviewDock, MAX_AGGREGATED_COMMITS,
 };
-pub use file_history::{FILE_HISTORY_G_WINDOW, FileHistoryFocus, FileHistoryState};
+pub use file_history::{FileHistoryFocus, FileHistoryState};
 pub use filter_bar::{
     FilterBarItem, FilterBarState, FilterField, LogSpeedSearchState, PathMatches, PathRequest,
     apply_filter_suggestion, complete_last_token_for_field, filter_suggestions_with_context,

@@ -1,52 +1,57 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use jbgit_core::{ChangeRowKind, PaneId, WorkspaceTab};
+use jbgit_core::PaneId;
 
-use crate::app::{Action, AppState, ChangesHost, DiffScope, ModalLayer, PopupKind};
+use crate::app::{Action, AppState, DiffScope, ModalLayer, PopupKind};
+use crate::config::KeymapScope;
 use crate::hit_test::HitTarget;
-use crate::input_stage::{route_commit_changes_tree_key, route_commit_priority_key};
+use crate::input_stage::route_commit_priority_key;
+use crate::keymap::KeyAction;
 use crate::log_view::{
     apply_filter_suggestion, complete_last_token_for_field, filter_suggestions_with_context,
 };
 
-use super::menus::{
-    route_conflict_merge_key, route_conflict_queue_key, route_context_menu_key,
-    route_stash_fallback_key,
-};
+use super::menus::{route_conflict_merge_key, route_conflict_queue_key, route_context_menu_key};
 
 pub(crate) const SPLITTER_H_STEP: isize = 3;
 pub(crate) const SPLITTER_V_STEP: isize = 2;
 
-pub(crate) fn splitter_chord_action(key: &KeyEvent) -> Option<Action> {
-    let alt = key.modifiers.contains(KeyModifiers::ALT);
-    let shift = key.modifiers.contains(KeyModifiers::SHIFT);
-    if alt && shift {
-        return match key.code {
-            KeyCode::Left => Some(Action::AdjustSplitter {
-                axis: jbgit_core::SplitAxis::Horizontal,
-                delta: -SPLITTER_H_STEP,
-            }),
-            KeyCode::Right => Some(Action::AdjustSplitter {
-                axis: jbgit_core::SplitAxis::Horizontal,
-                delta: SPLITTER_H_STEP,
-            }),
-            KeyCode::Up => Some(Action::AdjustSplitter {
-                axis: jbgit_core::SplitAxis::Vertical,
-                delta: -SPLITTER_V_STEP,
-            }),
-            KeyCode::Down => Some(Action::AdjustSplitter {
-                axis: jbgit_core::SplitAxis::Vertical,
-                delta: SPLITTER_V_STEP,
-            }),
-            _ => None,
-        };
-    }
-    if alt && key.code == KeyCode::Char('0') {
-        return Some(Action::ResetViewSplitters);
-    }
-    None
+pub(crate) fn splitter_action_from_key(
+    key: &KeyEvent,
+    km: &crate::config::KeymapConfig,
+) -> Option<Action> {
+    let matched = km.match_key_in_scopes(&[KeymapScope::Global], key, |a| {
+        matches!(
+            a,
+            KeyAction::ResizePaneLeft
+                | KeyAction::ResizePaneRight
+                | KeyAction::ResizePaneUp
+                | KeyAction::ResizePaneDown
+                | KeyAction::ResetPaneLayout
+        )
+    })?;
+    Some(match matched {
+        KeyAction::ResizePaneLeft => Action::AdjustSplitter {
+            axis: jbgit_core::SplitAxis::Horizontal,
+            delta: -SPLITTER_H_STEP,
+        },
+        KeyAction::ResizePaneRight => Action::AdjustSplitter {
+            axis: jbgit_core::SplitAxis::Horizontal,
+            delta: SPLITTER_H_STEP,
+        },
+        KeyAction::ResizePaneUp => Action::AdjustSplitter {
+            axis: jbgit_core::SplitAxis::Vertical,
+            delta: -SPLITTER_V_STEP,
+        },
+        KeyAction::ResizePaneDown => Action::AdjustSplitter {
+            axis: jbgit_core::SplitAxis::Vertical,
+            delta: SPLITTER_V_STEP,
+        },
+        KeyAction::ResetPaneLayout => Action::ResetViewSplitters,
+        _ => return None,
+    })
 }
 
-fn plain_char(key: &KeyEvent) -> Option<char> {
+pub(crate) fn plain_char(key: &KeyEvent) -> Option<char> {
     match key.code {
         KeyCode::Char(c)
             if !key.modifiers.contains(KeyModifiers::CONTROL)
@@ -58,36 +63,58 @@ fn plain_char(key: &KeyEvent) -> Option<char> {
     }
 }
 
-pub(crate) fn route_diff_search_editing_key(key: &KeyEvent, scope: DiffScope) -> Vec<Action> {
-    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-    let alt = key.modifiers.contains(KeyModifiers::ALT);
-    match key.code {
-        KeyCode::Esc => vec![Action::DiffSearchClose(scope)],
-        KeyCode::Enter => vec![Action::DiffSearchConfirm(scope)],
-        KeyCode::Backspace => vec![Action::DiffSearchBackspace(scope)],
-        KeyCode::Char('u') if ctrl => vec![Action::DiffSearchClear(scope)],
-        KeyCode::Down => vec![Action::DiffSearchJump {
+pub(crate) fn route_diff_search_editing_key(
+    key: &KeyEvent,
+    scope: DiffScope,
+    km: &crate::config::KeymapConfig,
+) -> Vec<Action> {
+    let matched = km.match_key_in_scopes(&[KeymapScope::TextInput], key, |a| {
+        matches!(
+            a,
+            KeyAction::TextCancel
+                | KeyAction::TextConfirm
+                | KeyAction::TextBackspace
+                | KeyAction::TextClearLine
+                | KeyAction::TextMoveDown
+                | KeyAction::TextMoveUp
+        )
+    });
+    match matched {
+        Some(KeyAction::TextCancel) => vec![Action::DiffSearchClose(scope)],
+        Some(KeyAction::TextConfirm) => vec![Action::DiffSearchConfirm(scope)],
+        Some(KeyAction::TextBackspace) => vec![Action::DiffSearchBackspace(scope)],
+        Some(KeyAction::TextClearLine) => vec![Action::DiffSearchClear(scope)],
+        Some(KeyAction::TextMoveDown) => vec![Action::DiffSearchJump {
             scope,
             delta: 1,
             wrap: false,
         }],
-        KeyCode::Up => vec![Action::DiffSearchJump {
+        Some(KeyAction::TextMoveUp) => vec![Action::DiffSearchJump {
             scope,
             delta: -1,
             wrap: false,
         }],
-        KeyCode::Char(c) if !ctrl && !alt => vec![Action::DiffSearchChar(scope, c)],
-        _ => Vec::new(),
+        _ => match plain_char(key) {
+            Some(c) if !c.is_control() => vec![Action::DiffSearchChar(scope, c)],
+            _ => Vec::new(),
+        },
     }
 }
 
 pub(crate) fn route_key(key: KeyEvent, state: &AppState) -> Vec<Action> {
-    if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
+    let km = &state.config.keymap;
+    if km.matches_action_in_scopes(&[KeymapScope::Global], &key, &KeyAction::ForceQuit) {
         return vec![Action::Quit];
     }
-    if state.modal_stack.is_empty() && key.modifiers.contains(KeyModifiers::ALT) {
-        match key.code {
-            KeyCode::Char('z')
+    if state.modal_stack.is_empty() && state.notification.is_some() {
+        let matched = km.match_key_in_scopes(&[KeymapScope::Notification], &key, |a| {
+            matches!(
+                a,
+                KeyAction::NotificationActivate | KeyAction::NotificationDismiss
+            )
+        });
+        match matched {
+            Some(KeyAction::NotificationActivate)
                 if state
                     .notification
                     .as_ref()
@@ -95,7 +122,7 @@ pub(crate) fn route_key(key: KeyEvent, state: &AppState) -> Vec<Action> {
             {
                 return vec![Action::NotificationActivate];
             }
-            KeyCode::Char('x') if state.notification.is_some() => {
+            Some(KeyAction::NotificationDismiss) => {
                 return vec![Action::NotificationDismiss];
             }
             _ => {}
@@ -106,29 +133,30 @@ pub(crate) fn route_key(key: KeyEvent, state: &AppState) -> Vec<Action> {
         return route_modal_key(key, state);
     }
 
-    if state.active_tab == WorkspaceTab::Log
+    if state.active_tab == jbgit_core::WorkspaceTab::Log
         && let Some(actions) = route_log_priority_key(&key, state)
     {
         return actions;
     }
 
-    if state.active_tab == WorkspaceTab::Commit
+    if state.active_tab == jbgit_core::WorkspaceTab::Commit
         && let Some(actions) = route_commit_priority_key(&key, state)
     {
         return actions;
     }
 
-    if state.active_tab == WorkspaceTab::Stash
+    if state.active_tab == jbgit_core::WorkspaceTab::Stash
         && state.focused_pane == PaneId::StashDiffPreview
         && state.stash.diff().search.editing
     {
-        return route_diff_search_editing_key(&key, DiffScope::Stash);
+        return route_diff_search_editing_key(&key, DiffScope::Stash, km);
     }
 
-    let clear_bracket = state.active_tab == WorkspaceTab::Commit
+    let clear_bracket = state.active_tab == jbgit_core::WorkspaceTab::Commit
         && state.focused_pane == PaneId::CommitDiffPreview
         && state.stage_workbench.bracket_jump_at().is_some()
-        && !matches!(key.code, KeyCode::Char(']') | KeyCode::Char('['));
+        && !km.matches_action_in_scopes(&[KeymapScope::Diff], &key, &KeyAction::NextHunk)
+        && !km.matches_action_in_scopes(&[KeymapScope::Diff], &key, &KeyAction::PrevHunk);
 
     let mut prefix = Vec::new();
     if clear_bracket {
@@ -143,7 +171,6 @@ pub(crate) fn route_key(key: KeyEvent, state: &AppState) -> Vec<Action> {
     if !state.pending_keys.is_empty() {
         prefix.push(Action::ClearPendingKeySequence);
     }
-    prefix.extend(route_pane_fallback_key(key, state));
     prefix
 }
 
@@ -190,24 +217,41 @@ fn route_modal_key(key: KeyEvent, state: &AppState) -> Vec<Action> {
         ModalLayer::Dialog(_) => vec![Action::DialogKey(key)],
         ModalLayer::FileHistory(_) => route_file_history_key(&key, state),
         ModalLayer::Reflog(_) => route_reflog_key(&key, state),
-        ModalLayer::CommitMessage { .. } => match key.code {
-            KeyCode::Esc | KeyCode::Char('q') => vec![Action::PopModal],
-            KeyCode::Down | KeyCode::Char('j') => vec![Action::ScrollCommitMessageModal(1)],
-            KeyCode::Up | KeyCode::Char('k') => vec![Action::ScrollCommitMessageModal(-1)],
-            KeyCode::PageDown => vec![Action::ScrollCommitMessageModal(10)],
-            KeyCode::PageUp => vec![Action::ScrollCommitMessageModal(-10)],
-            KeyCode::Home | KeyCode::Char('g') => {
-                vec![Action::ScrollCommitMessageModal(
-                    crate::app::SCROLL_GOTO_TOP,
-                )]
-            }
-            KeyCode::End | KeyCode::Char('G') => {
-                vec![Action::ScrollCommitMessageModal(
+        ModalLayer::CommitMessage { .. } => {
+            let matched =
+                state
+                    .config
+                    .keymap
+                    .match_key_in_scopes(&[KeymapScope::Modal], &key, |a| {
+                        matches!(
+                            a,
+                            KeyAction::Cancel
+                                | KeyAction::ModalClose
+                                | KeyAction::CursorDown
+                                | KeyAction::CursorUp
+                                | KeyAction::PageDown
+                                | KeyAction::PageUp
+                                | KeyAction::GotoTop
+                                | KeyAction::GotoBottom
+                        )
+                    });
+            match matched {
+                Some(KeyAction::Cancel | KeyAction::ModalClose) => vec![Action::PopModal],
+                Some(KeyAction::CursorDown) => vec![Action::ScrollCommitMessageModal(1)],
+                Some(KeyAction::CursorUp) => vec![Action::ScrollCommitMessageModal(-1)],
+                Some(KeyAction::PageDown) => vec![Action::ScrollCommitMessageModal(10)],
+                Some(KeyAction::PageUp) => vec![Action::ScrollCommitMessageModal(-10)],
+                Some(KeyAction::GotoTop) => {
+                    vec![Action::ScrollCommitMessageModal(
+                        crate::app::SCROLL_GOTO_TOP,
+                    )]
+                }
+                Some(KeyAction::GotoBottom) => vec![Action::ScrollCommitMessageModal(
                     crate::app::SCROLL_GOTO_BOTTOM,
-                )]
+                )],
+                _ => Vec::new(),
             }
-            _ => Vec::new(),
-        },
+        }
         ModalLayer::Annotate(_) => route_annotate_key(&key, state),
         ModalLayer::PushDialog(_) => route_push_dialog_key(&key, state),
         ModalLayer::Remotes(_) => crate::remotes_view::route_remotes_key(&key, state),
@@ -221,19 +265,36 @@ fn route_modal_key(key: KeyEvent, state: &AppState) -> Vec<Action> {
         ModalLayer::ApplyPatch(_) => crate::patch_view::route_apply_patch_key(&key, state),
         ModalLayer::TreeBrowser(_) => crate::tree_browser::route_tree_browser_key(&key, state),
         ModalLayer::ConflictResolver(_) => route_conflict_merge_key(&key, state),
-        ModalLayer::ConflictQueue(_) => route_conflict_queue_key(&key),
-        ModalLayer::ThreeWayInspector { .. } | ModalLayer::HookError { .. } => match key.code {
-            KeyCode::Esc | KeyCode::Enter => vec![Action::PopModal],
-            _ => Vec::new(),
-        },
+        ModalLayer::ConflictQueue(_) => route_conflict_queue_key(&key, state),
+        ModalLayer::ThreeWayInspector { .. } | ModalLayer::HookError { .. } => {
+            let matched =
+                state
+                    .config
+                    .keymap
+                    .match_key_in_scopes(&[KeymapScope::Modal], &key, |a| {
+                        matches!(a, KeyAction::Cancel | KeyAction::Confirm)
+                    });
+            match matched {
+                Some(KeyAction::Cancel | KeyAction::Confirm) => vec![Action::PopModal],
+                _ => Vec::new(),
+            }
+        }
         ModalLayer::BranchesPopup { .. } => {
             crate::branches_popup::route_branches_popup_key(&key, state)
         }
         ModalLayer::ShortcutsHelp { .. } => route_shortcuts_help_key(&key, state),
-        ModalLayer::PalettePreview => match key.code {
-            KeyCode::Esc => vec![Action::PopModal],
-            _ => Vec::new(),
-        },
+        ModalLayer::PalettePreview => {
+            let matched = state.config.keymap.match_key_in_scopes(
+                &[KeymapScope::Menu, KeymapScope::Modal],
+                &key,
+                |a| matches!(a, KeyAction::Cancel | KeyAction::ToggleGlyphMode),
+            );
+            match matched {
+                Some(KeyAction::Cancel) => vec![Action::PopModal],
+                Some(KeyAction::ToggleGlyphMode) => vec![Action::ToggleGlyphMode],
+                _ => Vec::new(),
+            }
+        }
         ModalLayer::FilterEditor { .. }
         | ModalLayer::GoToRevision { .. }
         | ModalLayer::ChooseParent { .. }
@@ -244,9 +305,38 @@ fn route_modal_key(key: KeyEvent, state: &AppState) -> Vec<Action> {
             let selection_touched = top.filter_editor_selection_touched();
             let query = query_ref.to_string();
             let selected = selected_val;
-            match key.code {
-                KeyCode::Esc => vec![Action::PopModal],
-                KeyCode::Enter => match kind {
+            let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+            let alt = key.modifiers.contains(KeyModifiers::ALT);
+            let is_plain_char = !ctrl && !alt && matches!(key.code, KeyCode::Char(_));
+            let matched = state.config.keymap.match_key_in_scopes(
+                &[KeymapScope::TextInput, KeymapScope::Modal],
+                &key,
+                |a| match a {
+                    KeyAction::TextClearLine => {
+                        !is_plain_char
+                            && !matches!(kind, PopupKind::ChooseParent | PopupKind::ChooseChild)
+                    }
+                    KeyAction::ModalActionAlt => !is_plain_char && kind == PopupKind::GoToRevision,
+                    KeyAction::Cancel
+                    | KeyAction::TextCancel
+                    | KeyAction::Confirm
+                    | KeyAction::TextConfirm
+                    | KeyAction::TextComplete
+                    | KeyAction::FocusNext
+                    | KeyAction::TextBackspace
+                    | KeyAction::TextMoveUp
+                    | KeyAction::CursorUp
+                    | KeyAction::TextMoveDown
+                    | KeyAction::CursorDown => !is_plain_char,
+                    _ => false,
+                },
+            );
+            match matched {
+                Some(KeyAction::Cancel | KeyAction::TextCancel) => vec![Action::PopModal],
+                Some(KeyAction::ModalActionAlt) => {
+                    vec![Action::PopModal, Action::BrowseRevisionExpr(query)]
+                }
+                Some(KeyAction::Confirm | KeyAction::TextConfirm) => match kind {
                     PopupKind::FilterEditor(field) => {
                         let expr = if selection_touched {
                             let snap = state.repo_snapshot.as_deref();
@@ -268,9 +358,6 @@ fn route_modal_key(key: KeyEvent, state: &AppState) -> Vec<Action> {
                             query
                         };
                         vec![Action::PopModal, Action::ApplyFilterField { field, expr }]
-                    }
-                    PopupKind::GoToRevision if key.modifiers.contains(KeyModifiers::ALT) => {
-                        vec![Action::PopModal, Action::BrowseRevisionExpr(query)]
                     }
                     PopupKind::GoToRevision => {
                         vec![Action::PopModal, Action::GoToRevision(query)]
@@ -320,37 +407,7 @@ fn route_modal_key(key: KeyEvent, state: &AppState) -> Vec<Action> {
                     }
                     _ => Vec::new(),
                 },
-                KeyCode::Char(d @ '1'..='9')
-                    if (kind == PopupKind::ChooseParent || kind == PopupKind::ChooseChild)
-                        && !key.modifiers.contains(KeyModifiers::CONTROL)
-                        && !key.modifiers.contains(KeyModifiers::ALT) =>
-                {
-                    let idx = (d as usize) - ('1' as usize);
-                    if kind == PopupKind::ChooseParent {
-                        let pcount = state
-                            .log
-                            .graph
-                            .parent_candidates(state.repo_snapshot.as_ref())
-                            .len();
-                        if idx < pcount {
-                            vec![Action::PopModal, Action::GoToParent(idx)]
-                        } else {
-                            Vec::new()
-                        }
-                    } else {
-                        let ccount = state
-                            .log
-                            .graph
-                            .child_candidates(state.repo_snapshot.as_ref())
-                            .len();
-                        if idx < ccount {
-                            vec![Action::PopModal, Action::GoToChildCandidate(idx)]
-                        } else {
-                            Vec::new()
-                        }
-                    }
-                }
-                KeyCode::Tab => {
+                Some(KeyAction::TextComplete | KeyAction::FocusNext) => {
                     if let PopupKind::FilterEditor(field) = kind {
                         let snap = state.repo_snapshot.as_deref();
                         let has_fav = !state
@@ -371,7 +428,7 @@ fn route_modal_key(key: KeyEvent, state: &AppState) -> Vec<Action> {
                     }
                     Vec::new()
                 }
-                KeyCode::Backspace => {
+                Some(KeyAction::TextBackspace) => {
                     let mut next_q = query;
                     next_q.pop();
                     vec![Action::PopupSetState {
@@ -379,236 +436,125 @@ fn route_modal_key(key: KeyEvent, state: &AppState) -> Vec<Action> {
                         selected: 0,
                     }]
                 }
-                KeyCode::Char('u' | 'U')
-                    if key.modifiers.contains(KeyModifiers::CONTROL)
-                        && !matches!(kind, PopupKind::ChooseParent | PopupKind::ChooseChild) =>
-                {
-                    vec![Action::PopupSetState {
-                        query: String::new(),
-                        selected: 0,
-                    }]
-                }
-                KeyCode::Up => {
+                Some(KeyAction::TextClearLine) => vec![Action::PopupSetState {
+                    query: String::new(),
+                    selected: 0,
+                }],
+                Some(KeyAction::TextMoveUp | KeyAction::CursorUp) => {
                     let max_idx = popup_candidate_count(kind, &query, state).saturating_sub(1);
                     vec![Action::PopupSelectCandidate(
                         selected.min(max_idx).saturating_sub(1),
                     )]
                 }
-                KeyCode::Down => {
+                Some(KeyAction::TextMoveDown | KeyAction::CursorDown) => {
                     let max_idx = popup_candidate_count(kind, &query, state).saturating_sub(1);
                     vec![Action::PopupSelectCandidate(
                         selected.saturating_add(1).min(max_idx),
                     )]
                 }
-                KeyCode::Char(ch)
-                    if !key.modifiers.contains(KeyModifiers::CONTROL)
-                        && !key.modifiers.contains(KeyModifiers::ALT) =>
-                {
-                    let mut next_q = query;
-                    next_q.push(ch);
-                    vec![Action::PopupSetState {
-                        query: next_q,
-                        selected: 0,
-                    }]
-                }
-                _ => Vec::new(),
-            }
-        }
-    }
-}
-
-fn route_pane_fallback_key(key: KeyEvent, state: &AppState) -> Vec<Action> {
-    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-    let shift = key.modifiers.contains(KeyModifiers::SHIFT);
-
-    match state.focused_pane {
-        PaneId::LogBranchesTree => match key.code {
-            KeyCode::Down if shift => vec![Action::BranchesExtendMulti(1)],
-            KeyCode::Up if shift => vec![Action::BranchesExtendMulti(-1)],
-            KeyCode::PageDown => vec![Action::ScrollBranches(10)],
-            KeyCode::PageUp => vec![Action::ScrollBranches(-10)],
-            KeyCode::Right => vec![Action::BranchesExpand(true)],
-            KeyCode::Left => vec![Action::BranchesExpand(false)],
-            KeyCode::Enter => vec![Action::BranchesApplyFilter],
-            KeyCode::Esc => vec![Action::BranchesEscape],
-            _ => Vec::new(),
-        },
-        PaneId::LogCommitTable => match key.code {
-            KeyCode::Down if ctrl => vec![Action::MoveLogCursorOnly(1)],
-            KeyCode::Up if ctrl => vec![Action::MoveLogCursorOnly(-1)],
-            KeyCode::Down if shift => vec![Action::ExtendLogSelection(1)],
-            KeyCode::Up if shift => vec![Action::ExtendLogSelection(-1)],
-            KeyCode::PageDown => vec![Action::LogPage {
-                half: false,
-                down: true,
-            }],
-            KeyCode::PageUp => vec![Action::LogPage {
-                half: false,
-                down: false,
-            }],
-            KeyCode::Right if shift => {
-                let parents = state
-                    .log_commit_at(state.log.graph.selected_idx)
-                    .map_or(0, |c| c.parents.len());
-                if parents > 2 {
-                    vec![Action::OpenPopup {
-                        kind: PopupKind::ChooseParent,
-                        initial_query: String::new(),
-                    }]
-                } else {
-                    vec![Action::GoToParent(1)]
-                }
-            }
-            KeyCode::Right => vec![Action::GoToParentSmart],
-            KeyCode::Left => vec![Action::GoToChild],
-            KeyCode::Enter
-                if state.log.graph.is_cursor_on_load_more()
-                    || (state.log.graph.visible_count() == 0
-                        && state
-                            .repo_snapshot
-                            .as_ref()
-                            .is_some_and(|s| s.has_more_commits)) =>
-            {
-                vec![Action::LoadMoreCommits]
-            }
-            KeyCode::Enter
-                if state
-                    .log
-                    .graph
-                    .cached
-                    .as_ref()
-                    .and_then(|c| c.visible.bek_merge_at_row(state.log.graph.selected_idx))
-                    .is_some() =>
-            {
-                let oid = state
-                    .log
-                    .graph
-                    .cached
-                    .as_ref()
-                    .and_then(|c| c.visible.bek_merge_at_row(state.log.graph.selected_idx))
-                    .expect("bek merge oid");
-                vec![Action::GraphExpandBekMerge(oid)]
-            }
-            KeyCode::Enter if state.log.details.many_changes_blocked.is_some() => vec![
-                Action::FocusPane(PaneId::LogChangesTree),
-                Action::ConfirmLoadManyChanges,
-            ],
-            KeyCode::Enter => vec![Action::FocusPane(PaneId::LogChangesTree)],
-            KeyCode::Esc if state.log.graph.has_multi_selection() => {
-                vec![Action::ClearLogMultiSelection]
-            }
-            KeyCode::Esc if state.log.branch_compare.is_some() => {
-                vec![Action::CloseBranchCompare]
-            }
-            KeyCode::Esc if state.log.filter.saved_before_dir_history.is_some() => {
-                vec![Action::RestorePreDirHistoryFilter]
-            }
-            _ => Vec::new(),
-        },
-        PaneId::LogChangesTree => match key.code {
-            KeyCode::PageDown => vec![Action::ChangesMove(ChangesHost::Log, 10)],
-            KeyCode::PageUp => vec![Action::ChangesMove(ChangesHost::Log, -10)],
-            KeyCode::Right => vec![Action::ChangesExpand(ChangesHost::Log, true)],
-            KeyCode::Left => vec![Action::ChangesExpand(ChangesHost::Log, false)],
-            KeyCode::Enter if state.log.details.many_changes_blocked.is_some() => {
-                vec![Action::ConfirmLoadManyChanges]
-            }
-            KeyCode::Enter => {
-                let row = state
-                    .log
-                    .details
-                    .change_rows(&state.diff_caches)
-                    .get(state.log.details.changes.selected)
-                    .map(|r| (matches!(r.kind, ChangeRowKind::Dir { .. }), r.expanded));
-                match row {
-                    Some((true, expanded)) => {
-                        vec![Action::ChangesExpand(ChangesHost::Log, !expanded)]
-                    }
-                    Some((false, _)) => {
-                        let mut acts = Vec::new();
-                        if !state.log.details.diff_preview {
-                            acts.push(Action::ToggleDiffPreview);
+                _ => match key.code {
+                    KeyCode::Char(d @ '1'..='9')
+                        if (kind == PopupKind::ChooseParent || kind == PopupKind::ChooseChild)
+                            && !ctrl
+                            && !alt =>
+                    {
+                        let idx = (d as usize) - ('1' as usize);
+                        if kind == PopupKind::ChooseParent {
+                            let pcount = state
+                                .log
+                                .graph
+                                .parent_candidates(state.repo_snapshot.as_ref())
+                                .len();
+                            if idx < pcount {
+                                vec![Action::PopModal, Action::GoToParent(idx)]
+                            } else {
+                                Vec::new()
+                            }
+                        } else {
+                            let ccount = state
+                                .log
+                                .graph
+                                .child_candidates(state.repo_snapshot.as_ref())
+                                .len();
+                            if idx < ccount {
+                                vec![Action::PopModal, Action::GoToChildCandidate(idx)]
+                            } else {
+                                Vec::new()
+                            }
                         }
-                        acts.push(Action::FocusPane(PaneId::LogDetailsDiff));
-                        acts
                     }
-                    None => Vec::new(),
-                }
-            }
-            KeyCode::Esc => vec![Action::FocusPane(PaneId::LogCommitTable)],
-            _ => Vec::new(),
-        },
-        PaneId::LogDetailsDiff if state.log.details.diff_preview => {
-            let page = state.log.graph.last_viewport_h.max(4) as isize / 2;
-            match key.code {
-                KeyCode::PageDown => vec![Action::DiffScroll(DiffScope::Log, page)],
-                KeyCode::PageUp => vec![Action::DiffScroll(DiffScope::Log, -page)],
-                KeyCode::Left if shift => vec![Action::DiffScrollHoriz(DiffScope::Log, -16)],
-                KeyCode::Right if shift => vec![Action::DiffScrollHoriz(DiffScope::Log, 16)],
-                KeyCode::Esc if state.log.details.diff.search.active => {
-                    vec![Action::DiffSearchClose(DiffScope::Log)]
-                }
-                KeyCode::Esc => vec![
-                    Action::ToggleDiffPreview,
-                    Action::FocusPane(PaneId::LogChangesTree),
-                ],
-                _ => Vec::new(),
+                    KeyCode::Char(ch) if !ctrl && !alt => {
+                        let mut next_q = query;
+                        next_q.push(ch);
+                        vec![Action::PopupSetState {
+                            query: next_q,
+                            selected: 0,
+                        }]
+                    }
+                    _ => Vec::new(),
+                },
             }
         }
-        PaneId::LogDetailsDiff => match key.code {
-            KeyCode::PageDown => vec![Action::ScrollDetails(10)],
-            KeyCode::PageUp => vec![Action::ScrollDetails(-10)],
-            KeyCode::Esc => vec![Action::FocusPane(PaneId::LogCommitTable)],
-            _ => Vec::new(),
-        },
-        PaneId::ConsoleCommandList => match key.code {
-            KeyCode::PageDown => vec![Action::ScrollConsoleList(10)],
-            KeyCode::PageUp => vec![Action::ScrollConsoleList(-10)],
-            KeyCode::Enter => vec![Action::FocusPane(PaneId::ConsoleOutputDetail)],
-            _ => Vec::new(),
-        },
-        PaneId::ConsoleOutputDetail => {
-            let page_step = state.console_page_step();
-            match key.code {
-                KeyCode::PageDown => vec![Action::ScrollConsoleOutput(page_step)],
-                KeyCode::PageUp => vec![Action::ScrollConsoleOutput(-page_step)],
-                KeyCode::Esc => vec![Action::FocusPane(PaneId::ConsoleCommandList)],
-                _ => Vec::new(),
-            }
-        }
-        PaneId::CommitChangesTree => route_commit_changes_tree_key(&key, state),
-        PaneId::CommitDiffPreview => {
-            crate::input_stage::route_commit_diff_fallback_key(&key, state)
-        }
-        PaneId::StashList | PaneId::StashDiffPreview => route_stash_fallback_key(&key, state),
-        _ => Vec::new(),
     }
 }
 
 fn route_shortcuts_help_key(key: &KeyEvent, state: &AppState) -> Vec<Action> {
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     let alt = key.modifiers.contains(KeyModifiers::ALT);
+    let is_plain_char = !ctrl && !alt && matches!(key.code, KeyCode::Char(_));
     let (query, selected) = match state.modal_stack.last() {
         Some(ModalLayer::ShortcutsHelp { query, selected }) => (query.clone(), *selected),
         _ => return Vec::new(),
     };
 
-    match key.code {
-        KeyCode::Esc => vec![Action::PopModal],
-        _ if query.is_empty()
-            && matches!(
-                crate::keymap::check_scopes(&[*key], state),
-                crate::keymap::MatchResult::Exact(b) if b.run == crate::keymap::KeyAction::Help
-            ) =>
-        {
-            vec![Action::PopModal]
-        }
-        KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown => {
+    if query.is_empty()
+        && matches!(
+            crate::keymap::check_scopes(&[*key], state),
+            crate::keymap::MatchResult::Exact(b) if b.run == KeyAction::Help
+        )
+    {
+        return vec![Action::PopModal];
+    }
+
+    let matched = state.config.keymap.match_key_in_scopes(
+        &[
+            KeymapScope::Menu,
+            KeymapScope::TextInput,
+            KeymapScope::Modal,
+        ],
+        key,
+        |a| match a {
+            KeyAction::Cancel
+            | KeyAction::TextCancel
+            | KeyAction::Confirm
+            | KeyAction::TextConfirm
+            | KeyAction::CursorUp
+            | KeyAction::TextMoveUp
+            | KeyAction::CursorDown
+            | KeyAction::TextMoveDown
+            | KeyAction::PageUp
+            | KeyAction::PageDown
+            | KeyAction::TextClearLine
+            | KeyAction::TextBackspace => !is_plain_char,
+            _ => false,
+        },
+    );
+
+    match matched {
+        Some(KeyAction::Cancel | KeyAction::TextCancel | KeyAction::Help) => vec![Action::PopModal],
+        Some(
+            KeyAction::CursorUp
+            | KeyAction::TextMoveUp
+            | KeyAction::CursorDown
+            | KeyAction::TextMoveDown
+            | KeyAction::PageUp
+            | KeyAction::PageDown,
+        ) => {
             let rows = crate::keymap::build_help_rows(state, &query);
-            let delta = match key.code {
-                KeyCode::Up => -1,
-                KeyCode::Down => 1,
-                KeyCode::PageUp => -8,
+            let delta = match matched {
+                Some(KeyAction::CursorUp | KeyAction::TextMoveUp) => -1,
+                Some(KeyAction::CursorDown | KeyAction::TextMoveDown) => 1,
+                Some(KeyAction::PageUp) => -8,
                 _ => 8,
             };
             let next = crate::keymap::step_help_selection(&rows, selected, delta);
@@ -617,7 +563,7 @@ fn route_shortcuts_help_key(key: &KeyEvent, state: &AppState) -> Vec<Action> {
                 selected: next,
             }]
         }
-        KeyCode::Enter => {
+        Some(KeyAction::Confirm | KeyAction::TextConfirm) => {
             let rows = crate::keymap::build_help_rows(state, &query);
             let resolved = crate::keymap::resolve_help_selection(&rows, selected);
             let run_opt = match rows.get(resolved) {
@@ -626,7 +572,7 @@ fn route_shortcuts_help_key(key: &KeyEvent, state: &AppState) -> Vec<Action> {
             };
             let mut out = vec![Action::PopModal];
             if let Some(r) = run_opt
-                && r != crate::keymap::KeyAction::Help
+                && r != KeyAction::Help
             {
                 if !crate::keymap::is_action_applicable(&r, state) {
                     let desc = crate::keymap::localized_action_desc(state, &r, None);
@@ -641,7 +587,7 @@ fn route_shortcuts_help_key(key: &KeyEvent, state: &AppState) -> Vec<Action> {
             }
             out
         }
-        KeyCode::Char('u') if ctrl => {
+        Some(KeyAction::TextClearLine) => {
             let rows = crate::keymap::build_help_rows(state, "");
             let first = crate::keymap::first_help_entry(&rows);
             vec![Action::PopupSetState {
@@ -649,7 +595,7 @@ fn route_shortcuts_help_key(key: &KeyEvent, state: &AppState) -> Vec<Action> {
                 selected: first,
             }]
         }
-        KeyCode::Backspace => {
+        Some(KeyAction::TextBackspace) => {
             let mut q = query;
             q.pop();
             let rows = crate::keymap::build_help_rows(state, &q);
@@ -659,54 +605,32 @@ fn route_shortcuts_help_key(key: &KeyEvent, state: &AppState) -> Vec<Action> {
                 selected: first,
             }]
         }
-        KeyCode::Char(ch) if !ctrl && !alt => {
-            let mut q = query;
-            q.push(ch);
-            let rows = crate::keymap::build_help_rows(state, &q);
-            let first = crate::keymap::first_help_entry(&rows);
-            vec![Action::PopupSetState {
-                query: q,
-                selected: first,
-            }]
-        }
-        _ => Vec::new(),
-    }
-}
-
-/// Fallback keymap for full-screen zoomed diff viewer (after dynamic keymap).
-fn route_diff_zoomed_fallback(key: &KeyEvent, page: isize, search_active: bool) -> Vec<Action> {
-    let shift = key.modifiers.contains(KeyModifiers::SHIFT);
-    match key.code {
-        KeyCode::PageDown => vec![Action::DiffScroll(DiffScope::Log, page)],
-        KeyCode::Char(' ') => vec![Action::DiffScroll(DiffScope::Log, page)],
-        KeyCode::PageUp => vec![Action::DiffScroll(DiffScope::Log, -page)],
-        KeyCode::Left if shift => vec![Action::DiffScrollHoriz(DiffScope::Log, -16)],
-        KeyCode::Right if shift => vec![Action::DiffScrollHoriz(DiffScope::Log, 16)],
-        KeyCode::Home => vec![Action::DiffScroll(
-            DiffScope::Log,
-            crate::app::SCROLL_GOTO_TOP,
-        )],
-        KeyCode::End => vec![Action::DiffScroll(
-            DiffScope::Log,
-            crate::app::SCROLL_GOTO_BOTTOM,
-        )],
-        KeyCode::Esc if search_active => vec![Action::DiffSearchClose(DiffScope::Log)],
-        KeyCode::Esc => vec![Action::ZoomDiff(false)],
-        _ => Vec::new(),
+        _ => match key.code {
+            KeyCode::Char(ch) if !ctrl && !alt => {
+                let mut q = query;
+                q.push(ch);
+                let rows = crate::keymap::build_help_rows(state, &q);
+                let first = crate::keymap::first_help_entry(&rows);
+                vec![Action::PopupSetState {
+                    query: q,
+                    selected: first,
+                }]
+            }
+            _ => Vec::new(),
+        },
     }
 }
 
 /// Log-tab keys that must win over global shortcuts: zoomed diff, filter text
 /// typing and Branches search mode.
 fn route_log_priority_key(key: &KeyEvent, state: &AppState) -> Option<Vec<Action>> {
-    let alt = key.modifiers.contains(KeyModifiers::ALT);
-    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+    let km = &state.config.keymap;
 
     if state.log.details.diff.search.editing
         && (state.log.details.diff.zoomed
             || (state.focused_pane == PaneId::LogDetailsDiff && state.log.details.diff_preview))
     {
-        return Some(route_diff_search_editing_key(key, DiffScope::Log));
+        return Some(route_diff_search_editing_key(key, DiffScope::Log, km));
     }
 
     if state.log.details.diff.zoomed {
@@ -717,83 +641,119 @@ fn route_log_priority_key(key: &KeyEvent, state: &AppState) -> Option<Vec<Action
         if !state.pending_keys.is_empty() {
             out.push(Action::ClearPendingKeySequence);
         }
-        let page = state.terminal_area.height.max(6) as isize / 2;
-        out.extend(route_diff_zoomed_fallback(
-            key,
-            page,
-            state.log.details.diff.search.active,
-        ));
         return Some(out);
     }
 
-    if state.log.filter.editing_text && splitter_chord_action(key).is_none() {
-        return Some(match key.code {
-            KeyCode::Esc | KeyCode::Enter | KeyCode::Down => {
+    if state.log.filter.editing_text {
+        let matched = km.match_key_in_scopes(
+            &[KeymapScope::FilterBar, KeymapScope::TextInput],
+            key,
+            |a| {
+                matches!(
+                    a,
+                    KeyAction::TextCancel
+                        | KeyAction::TextConfirm
+                        | KeyAction::TextMoveDown
+                        | KeyAction::TextComplete
+                        | KeyAction::TextToggleMask
+                        | KeyAction::TextBackspace
+                        | KeyAction::FilterToggleRegex
+                        | KeyAction::FilterToggleCase
+                        | KeyAction::TextClearLine
+                )
+            },
+        );
+        return Some(match matched {
+            Some(KeyAction::TextCancel | KeyAction::TextConfirm | KeyAction::TextMoveDown) => {
                 vec![Action::FilterTextDone]
             }
-            KeyCode::Tab => vec![Action::FilterBarStep(1)],
-            KeyCode::BackTab => vec![Action::FilterBarStep(-1)],
-            KeyCode::Backspace => vec![Action::FilterTextBackspace],
-            KeyCode::Char('r') if alt => vec![Action::ToggleFilterRegex],
-            KeyCode::Char('c') if alt => vec![Action::ToggleFilterCase],
-            KeyCode::Char('u') if ctrl => vec![Action::FilterTextClear],
+            Some(KeyAction::TextComplete) => vec![Action::FilterBarStep(1)],
+            Some(KeyAction::TextToggleMask) => vec![Action::FilterBarStep(-1)],
+            Some(KeyAction::TextBackspace) => vec![Action::FilterTextBackspace],
+            Some(KeyAction::FilterToggleRegex) => vec![Action::ToggleFilterRegex],
+            Some(KeyAction::FilterToggleCase) => vec![Action::ToggleFilterCase],
+            Some(KeyAction::TextClearLine) => vec![Action::FilterTextClear],
             _ => match plain_char(key) {
-                Some(c) => vec![Action::FilterTextInput(c)],
-                None => Vec::new(),
+                Some(c) if !c.is_control() => vec![Action::FilterTextInput(c)],
+                _ => Vec::new(),
             },
         });
     }
 
-    if state.log.filter.bar_focus.is_some() && splitter_chord_action(key).is_none() {
-        return Some(match key.code {
-            KeyCode::Esc | KeyCode::Down => vec![Action::FilterBarBlur],
-            KeyCode::Char('j') if !ctrl && !alt => vec![Action::FilterBarBlur],
-            KeyCode::Tab | KeyCode::Right => vec![Action::FilterBarStep(1)],
-            KeyCode::Char('l') if !ctrl && !alt => vec![Action::FilterBarStep(1)],
-            KeyCode::BackTab | KeyCode::Left => vec![Action::FilterBarStep(-1)],
-            KeyCode::Char('h') if !ctrl && !alt => vec![Action::FilterBarStep(-1)],
-            KeyCode::Enter | KeyCode::Char(' ') if !ctrl && !alt => vec![Action::FilterBarActivate],
-            KeyCode::Delete | KeyCode::Backspace => vec![Action::FilterBarClearFocused],
-            KeyCode::Char('x') if !ctrl && !alt => vec![Action::FilterBarClearFocused],
-            KeyCode::Char('/') if !ctrl && !alt => vec![Action::FocusFilterText],
+    if state.log.filter.bar_focus.is_some() && splitter_action_from_key(key, km).is_none() {
+        let matched = km.match_key_in_scopes(&[KeymapScope::FilterBar], key, |a| {
+            matches!(
+                a,
+                KeyAction::FilterBarBlur
+                    | KeyAction::FocusNext
+                    | KeyAction::FocusPrev
+                    | KeyAction::Confirm
+                    | KeyAction::FilterBarClear
+                    | KeyAction::FocusFilter
+            )
+        });
+        return Some(match matched {
+            Some(KeyAction::FilterBarBlur) => vec![Action::FilterBarBlur],
+            Some(KeyAction::FocusNext) => vec![Action::FilterBarStep(1)],
+            Some(KeyAction::FocusPrev) => vec![Action::FilterBarStep(-1)],
+            Some(KeyAction::Confirm) => vec![Action::FilterBarActivate],
+            Some(KeyAction::FilterBarClear) => vec![Action::FilterBarClearFocused],
+            Some(KeyAction::FocusFilter) => vec![Action::FocusFilterText],
             _ => Vec::new(),
         });
     }
 
     if state.log.speed_search.active {
         if state.log.speed_search.editing {
-            return Some(match key.code {
-                KeyCode::Esc => vec![Action::LogSpeedSearchClose],
-                KeyCode::Enter => vec![Action::LogSpeedSearchConfirm],
-                KeyCode::Down => vec![Action::LogSpeedSearchStep {
+            let matched = km.match_key_in_scopes(&[KeymapScope::TextInput], key, |a| {
+                matches!(
+                    a,
+                    KeyAction::TextCancel
+                        | KeyAction::TextConfirm
+                        | KeyAction::TextMoveDown
+                        | KeyAction::TextMoveUp
+                        | KeyAction::TextBackspace
+                )
+            });
+            return Some(match matched {
+                Some(KeyAction::TextCancel) => vec![Action::LogSpeedSearchClose],
+                Some(KeyAction::TextConfirm) => vec![Action::LogSpeedSearchConfirm],
+                Some(KeyAction::TextMoveDown) => vec![Action::LogSpeedSearchStep {
                     forward: true,
                     wrap: false,
                 }],
-                KeyCode::Up => vec![Action::LogSpeedSearchStep {
+                Some(KeyAction::TextMoveUp) => vec![Action::LogSpeedSearchStep {
                     forward: false,
                     wrap: false,
                 }],
-                KeyCode::Backspace => vec![Action::LogSpeedSearchBackspace],
+                Some(KeyAction::TextBackspace) => vec![Action::LogSpeedSearchBackspace],
                 _ => match plain_char(key) {
-                    Some(c) => vec![Action::LogSpeedSearchInput(c)],
-                    None => Vec::new(),
+                    Some(c) if !c.is_control() => vec![Action::LogSpeedSearchInput(c)],
+                    _ => Vec::new(),
                 },
             });
-        } else if state.focused_pane == PaneId::LogCommitTable && !ctrl && !alt {
-            match key.code {
-                KeyCode::Char('n') => {
+        } else if state.focused_pane == PaneId::LogCommitTable {
+            let matched =
+                km.match_key_in_scopes(&[KeymapScope::FilterBar, KeymapScope::Global], key, |a| {
+                    matches!(
+                        a,
+                        KeyAction::SpeedSearchNext | KeyAction::SpeedSearchPrev | KeyAction::Cancel
+                    )
+                });
+            match matched {
+                Some(KeyAction::SpeedSearchNext) => {
                     return Some(vec![Action::LogSpeedSearchStep {
                         forward: true,
                         wrap: true,
                     }]);
                 }
-                KeyCode::Char('N') => {
+                Some(KeyAction::SpeedSearchPrev) => {
                     return Some(vec![Action::LogSpeedSearchStep {
                         forward: false,
                         wrap: true,
                     }]);
                 }
-                KeyCode::Esc => return Some(vec![Action::LogSpeedSearchClose]),
+                Some(KeyAction::Cancel) => return Some(vec![Action::LogSpeedSearchClose]),
                 _ => {}
             }
         }
@@ -804,33 +764,35 @@ fn route_log_priority_key(key: &KeyEvent, state: &AppState) -> Option<Vec<Action
         let speed_active =
             state.config.keymap.tree_speed_search && !state.log.branches.query.is_empty();
         if active_search {
-            match key.code {
-                KeyCode::Enter => return Some(vec![Action::BranchesSearchDone]),
-                KeyCode::Up
-                    if !key
-                        .modifiers
-                        .intersects(KeyModifiers::SHIFT | KeyModifiers::ALT) =>
-                {
-                    return Some(vec![Action::ScrollBranches(-1)]);
-                }
-                KeyCode::Down
-                    if !key
-                        .modifiers
-                        .intersects(KeyModifiers::SHIFT | KeyModifiers::ALT) =>
-                {
-                    return Some(vec![Action::ScrollBranches(1)]);
-                }
-                KeyCode::Char('u') if ctrl => return Some(vec![Action::BranchesSearchClear]),
+            let matched = km.match_key_in_scopes(&[KeymapScope::TextInput], key, |a| {
+                matches!(
+                    a,
+                    KeyAction::TextConfirm
+                        | KeyAction::TextMoveUp
+                        | KeyAction::TextMoveDown
+                        | KeyAction::TextClearLine
+                )
+            });
+            match matched {
+                Some(KeyAction::TextConfirm) => return Some(vec![Action::BranchesSearchDone]),
+                Some(KeyAction::TextMoveUp) => return Some(vec![Action::ScrollBranches(-1)]),
+                Some(KeyAction::TextMoveDown) => return Some(vec![Action::ScrollBranches(1)]),
+                Some(KeyAction::TextClearLine) => return Some(vec![Action::BranchesSearchClear]),
                 _ => {}
             }
         }
         if active_search || speed_active {
-            match key.code {
-                KeyCode::Esc => return Some(vec![Action::BranchesEscape]),
-                KeyCode::Backspace => return Some(vec![Action::BranchesSearchBackspace]),
-                _ => {}
+            if let Some(matched) = km.match_key_in_scopes(&[KeymapScope::TextInput], key, |a| {
+                matches!(a, KeyAction::TextCancel | KeyAction::TextBackspace)
+            }) {
+                return Some(match matched {
+                    KeyAction::TextCancel => vec![Action::BranchesEscape],
+                    KeyAction::TextBackspace => vec![Action::BranchesSearchBackspace],
+                    _ => Vec::new(),
+                });
             }
             if let Some(c) = plain_char(key)
+                && !c.is_control()
                 && c != ' '
             {
                 return Some(vec![Action::BranchesSearchInput(c)]);
@@ -849,15 +811,34 @@ fn route_file_history_key(key: &KeyEvent, state: &AppState) -> Vec<Action> {
     let Some(fh) = state.modal_stack.file_history() else {
         return vec![Action::FileHistoryEscape];
     };
+    let km = &state.config.keymap;
     if fh.show_repo_version {
-        return match key.code {
-            KeyCode::Esc | KeyCode::Char('v') => vec![Action::FileHistoryCloseRepoVersion],
-            KeyCode::Down | KeyCode::Char('j') => vec![Action::FileHistoryBlobScroll(1)],
-            KeyCode::Up | KeyCode::Char('k') => vec![Action::FileHistoryBlobScroll(-1)],
-            KeyCode::PageDown => vec![Action::FileHistoryBlobScroll(15)],
-            KeyCode::PageUp => vec![Action::FileHistoryBlobScroll(-15)],
-            KeyCode::Home => vec![Action::FileHistoryBlobScroll(crate::app::SCROLL_GOTO_TOP)],
-            KeyCode::End | KeyCode::Char('G') => {
+        let matched =
+            km.match_key_in_scopes(&[KeymapScope::FileHistory, KeymapScope::Modal], key, |a| {
+                matches!(
+                    a,
+                    KeyAction::Cancel
+                        | KeyAction::FhViewRepoVersion
+                        | KeyAction::CursorDown
+                        | KeyAction::CursorUp
+                        | KeyAction::PageDown
+                        | KeyAction::PageUp
+                        | KeyAction::GotoTop
+                        | KeyAction::GotoBottom
+                )
+            });
+        return match matched {
+            Some(KeyAction::Cancel | KeyAction::FhViewRepoVersion) => {
+                vec![Action::FileHistoryCloseRepoVersion]
+            }
+            Some(KeyAction::CursorDown) => vec![Action::FileHistoryBlobScroll(1)],
+            Some(KeyAction::CursorUp) => vec![Action::FileHistoryBlobScroll(-1)],
+            Some(KeyAction::PageDown) => vec![Action::FileHistoryBlobScroll(15)],
+            Some(KeyAction::PageUp) => vec![Action::FileHistoryBlobScroll(-15)],
+            Some(KeyAction::GotoTop) => {
+                vec![Action::FileHistoryBlobScroll(crate::app::SCROLL_GOTO_TOP)]
+            }
+            Some(KeyAction::GotoBottom) => {
                 vec![Action::FileHistoryBlobScroll(
                     crate::app::SCROLL_GOTO_BOTTOM,
                 )]
@@ -866,100 +847,135 @@ fn route_file_history_key(key: &KeyEvent, state: &AppState) -> Vec<Action> {
         };
     }
     if fh.diff.search.editing {
-        return route_diff_search_editing_key(key, DiffScope::FileHistory);
+        return route_diff_search_editing_key(key, DiffScope::FileHistory, km);
     }
     if fh.search_editing {
-        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-        return match key.code {
-            KeyCode::Esc => vec![Action::FileHistorySearchClose],
-            KeyCode::Enter => vec![Action::FileHistorySearchConfirm],
-            KeyCode::Backspace => vec![Action::FileHistorySearchBackspace],
-            KeyCode::Char('u') if ctrl => vec![Action::FileHistorySearchClear],
-            KeyCode::Down => vec![Action::FileHistoryMove {
+        let matched = km.match_key_in_scopes(&[KeymapScope::TextInput], key, |a| {
+            matches!(
+                a,
+                KeyAction::TextCancel
+                    | KeyAction::TextConfirm
+                    | KeyAction::TextBackspace
+                    | KeyAction::TextClearLine
+                    | KeyAction::TextMoveDown
+                    | KeyAction::TextMoveUp
+            )
+        });
+        return match matched {
+            Some(KeyAction::TextCancel) => vec![Action::FileHistorySearchClose],
+            Some(KeyAction::TextConfirm) => vec![Action::FileHistorySearchConfirm],
+            Some(KeyAction::TextBackspace) => vec![Action::FileHistorySearchBackspace],
+            Some(KeyAction::TextClearLine) => vec![Action::FileHistorySearchClear],
+            Some(KeyAction::TextMoveDown) => vec![Action::FileHistoryMove {
                 delta: 1,
                 extend: false,
             }],
-            KeyCode::Up => vec![Action::FileHistoryMove {
+            Some(KeyAction::TextMoveUp) => vec![Action::FileHistoryMove {
                 delta: -1,
                 extend: false,
             }],
-            KeyCode::Char(c) if !ctrl && !key.modifiers.contains(KeyModifiers::ALT) => {
-                vec![Action::FileHistorySearchChar(c)]
-            }
-            _ => Vec::new(),
+            _ => match plain_char(key) {
+                Some(c) if !c.is_control() => vec![Action::FileHistorySearchChar(c)],
+                _ => Vec::new(),
+            },
         };
     }
-    let had_pending_g = fh.pending_g.is_some();
-    let pending_g = fh.pending_g.is_some_and(|t| {
-        state.now().saturating_duration_since(t) <= crate::log_view::FILE_HISTORY_G_WINDOW
-    });
+
+    if let Some(action) = splitter_action_from_key(key, km) {
+        return vec![action];
+    }
+
     let diff_zoomed = fh.diff.zoomed;
     let diff_focused = fh.focus == crate::log_view::FileHistoryFocus::Diff || diff_zoomed;
     let affected_focused = fh.focus == crate::log_view::FileHistoryFocus::AffectedFiles
         && fh.show_affected_files
         && !diff_zoomed;
 
-    let mut prefix = Vec::new();
-    if had_pending_g {
-        prefix.push(Action::FileHistorySetPendingG(None));
-    }
+    let allow_diff_override = |a: &KeyAction| match a {
+        KeyAction::DiffSearch
+        | KeyAction::DiffScrollLeft
+        | KeyAction::DiffScrollRight
+        | KeyAction::DiffScrollLeftFast
+        | KeyAction::DiffScrollRightFast
+        | KeyAction::PrevHunk
+        | KeyAction::NextHunk => {
+            diff_focused || matches!(a, KeyAction::PrevHunk | KeyAction::NextHunk)
+        }
+        KeyAction::DiffSearchNext | KeyAction::DiffSearchPrev => {
+            diff_focused || fh.diff.search.active
+        }
+        _ => false,
+    };
 
-    if key
-        .modifiers
-        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+    let matched = if let Some(a) =
+        km.match_key_in_scopes(&[KeymapScope::Diff], key, allow_diff_override)
     {
-        if key.modifiers.contains(KeyModifiers::ALT) && matches!(key.code, KeyCode::Char('g' | 'G'))
-        {
-            prefix.push(Action::FileHistoryAnnotate);
-            return prefix;
-        }
-        if key.modifiers.contains(KeyModifiers::CONTROL)
-            && !key.modifiers.contains(KeyModifiers::ALT)
-            && matches!(key.code, KeyCode::Char('f' | 'F'))
-            && diff_focused
-        {
-            prefix.push(Action::DiffSearchOpen(DiffScope::FileHistory));
-            return prefix;
-        }
-        if let Some(action) = splitter_chord_action(key) {
-            prefix.push(action);
-            return prefix;
-        }
-        match key.code {
-            KeyCode::Esc => prefix.push(Action::FileHistoryEscape),
-            KeyCode::Tab | KeyCode::BackTab => prefix.push(Action::FileHistoryToggleFocus),
-            _ => {}
-        }
-        return prefix;
-    }
+        Some(a)
+    } else {
+        km.match_key_in_scopes(
+            &[
+                KeymapScope::FileHistory,
+                KeymapScope::Modal,
+                KeymapScope::Global,
+            ],
+            key,
+            |a| {
+                if *a == KeyAction::ContextMenu {
+                    return true;
+                }
+                match a {
+                    KeyAction::FhCycleBranchScope | KeyAction::FhToggleFollow => {
+                        !fh.is_selection_history()
+                    }
+                    KeyAction::FhToggleMarkAnchor => !diff_focused && !affected_focused,
+                    KeyAction::DiffSearchNext | KeyAction::DiffSearchPrev => {
+                        diff_focused || fh.diff.search.active
+                    }
+                    KeyAction::ExtendSelectionDown | KeyAction::ExtendSelectionUp => !diff_zoomed,
+                    KeyAction::CursorDown
+                    | KeyAction::CursorUp
+                    | KeyAction::PageDown
+                    | KeyAction::PageUp
+                    | KeyAction::GotoTop
+                    | KeyAction::GotoBottom => affected_focused || diff_focused || !diff_zoomed,
+                    KeyAction::Cancel
+                    | KeyAction::FocusNext
+                    | KeyAction::FocusPrev
+                    | KeyAction::Confirm
+                    | KeyAction::FhLoadMore
+                    | KeyAction::FhToggleDetails
+                    | KeyAction::FhToggleAffected
+                    | KeyAction::FhViewRepoVersion
+                    | KeyAction::CopyHash
+                    | KeyAction::CopyFilePatch
+                    | KeyAction::FhGetVersion
+                    | KeyAction::Annotate
+                    | KeyAction::CompareFileWithLocal
+                    | KeyAction::LogSpeedSearch
+                    | KeyAction::ZoomDiff
+                    | KeyAction::ToggleSideBySide
+                    | KeyAction::CycleDiffContext
+                    | KeyAction::ToggleDiffSoftWrap
+                    | KeyAction::CycleDiffWhitespace
+                    | KeyAction::DiffSearch
+                    | KeyAction::PrevHunk
+                    | KeyAction::NextHunk
+                    | KeyAction::DiffScrollLeft
+                    | KeyAction::DiffScrollRight
+                    | KeyAction::DiffScrollLeftFast
+                    | KeyAction::DiffScrollRightFast => true,
+                    _ => false,
+                }
+            },
+        )
+    };
 
-    let shift = key.modifiers.contains(KeyModifiers::SHIFT);
-    if pending_g {
-        if key.code == KeyCode::Esc {
-            return prefix;
-        }
-        if key.code == KeyCode::Char('g') && !shift {
-            if diff_focused {
-                prefix.push(Action::DiffScroll(
-                    DiffScope::FileHistory,
-                    crate::app::SCROLL_GOTO_TOP,
-                ));
-            } else {
-                prefix.push(Action::FileHistorySelect {
-                    idx: 0,
-                    extend: false,
-                });
-            }
-            return prefix;
-        }
-    }
-
-    let action = match key.code {
-        KeyCode::Esc => Some(Action::FileHistoryEscape),
-        KeyCode::Tab | KeyCode::BackTab => Some(Action::FileHistoryToggleFocus),
-        KeyCode::Enter if fh.is_on_load_more_row() => Some(Action::FileHistoryLoadMore),
-        KeyCode::Enter => Some(Action::FileHistoryJumpToLog),
-        KeyCode::Char('.') | KeyCode::Menu => {
+    let action = match matched {
+        Some(KeyAction::Cancel) => Some(Action::FileHistoryEscape),
+        Some(KeyAction::FocusNext | KeyAction::FocusPrev) => Some(Action::FileHistoryToggleFocus),
+        Some(KeyAction::Confirm) if fh.is_on_load_more_row() => Some(Action::FileHistoryLoadMore),
+        Some(KeyAction::Confirm) => Some(Action::FileHistoryJumpToLog),
+        Some(KeyAction::ContextMenu) => {
             let idx = fh.selected;
             let anchor = state
                 .hit_registry
@@ -979,271 +995,269 @@ fn route_file_history_key(key: &KeyEvent, state: &AppState) -> Vec<Action> {
                 anchor,
             })
         }
-        KeyCode::Char(' ') if !diff_focused && !affected_focused => {
-            Some(Action::FileHistoryToggleMarkAnchor)
-        }
-        KeyCode::Char('B') if !fh.is_selection_history() => {
-            Some(Action::FileHistoryCycleBranchScope)
-        }
-        KeyCode::Char('L') => Some(Action::FileHistoryLoadMore),
-        KeyCode::Char('i') => Some(Action::FileHistoryToggleCommitDetails),
-        KeyCode::Char('a') => Some(Action::FileHistoryToggleAffectedFiles),
-        KeyCode::Char('v') => Some(Action::FileHistoryOpenRepoVersion),
-        KeyCode::Char('y') => Some(Action::FileHistoryCopyHash),
-        KeyCode::Char('p') => Some(Action::FileHistoryCopyPatch),
-        KeyCode::Char('R') => Some(Action::FileHistoryGetVersion),
-        KeyCode::Char('g') if !shift => {
-            return vec![Action::FileHistorySetPendingG(Some(state.now()))];
-        }
-        KeyCode::Char('f') if !fh.is_selection_history() => Some(Action::FileHistoryToggleFollow),
-        KeyCode::Char('b') if diff_focused => {
+        Some(KeyAction::FhToggleMarkAnchor) => Some(Action::FileHistoryToggleMarkAnchor),
+        Some(KeyAction::FhCycleBranchScope) => Some(Action::FileHistoryCycleBranchScope),
+        Some(KeyAction::FhLoadMore) => Some(Action::FileHistoryLoadMore),
+        Some(KeyAction::FhToggleDetails) => Some(Action::FileHistoryToggleCommitDetails),
+        Some(KeyAction::FhToggleAffected) => Some(Action::FileHistoryToggleAffectedFiles),
+        Some(KeyAction::FhViewRepoVersion) => Some(Action::FileHistoryOpenRepoVersion),
+        Some(KeyAction::CopyHash) => Some(Action::FileHistoryCopyHash),
+        Some(KeyAction::CopyFilePatch) => Some(Action::FileHistoryCopyPatch),
+        Some(KeyAction::FhGetVersion) => Some(Action::FileHistoryGetVersion),
+        Some(KeyAction::FhToggleFollow) => Some(Action::FileHistoryToggleFollow),
+        Some(KeyAction::CycleDiffWhitespace) => {
             Some(Action::DiffCycleWhitespace(DiffScope::FileHistory))
         }
-        KeyCode::Char('b') => Some(Action::FileHistoryAnnotate),
-        KeyCode::Char('l') if diff_focused => Some(Action::DiffScrollHoriz(
-            DiffScope::FileHistory,
-            crate::diff_session::DIFF_HORIZ_SCROLL_STEP,
-        )),
-        KeyCode::Char('h') if diff_focused => Some(Action::DiffScrollHoriz(
+        Some(KeyAction::Annotate)
+            if diff_focused
+                && !key
+                    .modifiers
+                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+        {
+            Some(Action::DiffCycleWhitespace(DiffScope::FileHistory))
+        }
+        Some(KeyAction::Annotate) => Some(Action::FileHistoryAnnotate),
+        Some(KeyAction::DiffScrollLeft) => Some(Action::DiffScrollHoriz(
             DiffScope::FileHistory,
             -crate::diff_session::DIFF_HORIZ_SCROLL_STEP,
         )),
-        KeyCode::Left if shift || diff_focused => Some(Action::DiffScrollHoriz(
+        Some(KeyAction::DiffScrollRight) => Some(Action::DiffScrollHoriz(
             DiffScope::FileHistory,
-            if shift {
-                -16
-            } else {
-                -crate::diff_session::DIFF_HORIZ_SCROLL_STEP
-            },
+            crate::diff_session::DIFF_HORIZ_SCROLL_STEP,
         )),
-        KeyCode::Right if shift || diff_focused => Some(Action::DiffScrollHoriz(
-            DiffScope::FileHistory,
-            if shift {
-                16
-            } else {
-                crate::diff_session::DIFF_HORIZ_SCROLL_STEP
-            },
-        )),
-        KeyCode::Char('l') => Some(Action::FileHistoryToggleCompareLocal),
-        KeyCode::Char('S') => Some(Action::DiffToggleSideBySide(DiffScope::FileHistory)),
-        KeyCode::Char('w') => Some(Action::DiffCycleContext(DiffScope::FileHistory)),
-        KeyCode::Char('W') => Some(Action::DiffToggleSoftWrap(DiffScope::FileHistory)),
-        KeyCode::Char('/') if diff_focused => Some(Action::DiffSearchOpen(DiffScope::FileHistory)),
-        KeyCode::Char('/') => Some(Action::FileHistorySearchOpen),
-        KeyCode::Char('n') if fh.diff.search.active || diff_focused => {
-            Some(Action::DiffSearchJump {
-                scope: DiffScope::FileHistory,
+        Some(KeyAction::DiffScrollLeftFast) => {
+            Some(Action::DiffScrollHoriz(DiffScope::FileHistory, -16))
+        }
+        Some(KeyAction::DiffScrollRightFast) => {
+            Some(Action::DiffScrollHoriz(DiffScope::FileHistory, 16))
+        }
+        Some(KeyAction::CompareFileWithLocal) => Some(Action::FileHistoryToggleCompareLocal),
+        Some(KeyAction::ToggleSideBySide) => {
+            Some(Action::DiffToggleSideBySide(DiffScope::FileHistory))
+        }
+        Some(KeyAction::CycleDiffContext) => Some(Action::DiffCycleContext(DiffScope::FileHistory)),
+        Some(KeyAction::ToggleDiffSoftWrap) => {
+            Some(Action::DiffToggleSoftWrap(DiffScope::FileHistory))
+        }
+        Some(KeyAction::DiffSearch) => Some(Action::DiffSearchOpen(DiffScope::FileHistory)),
+        Some(KeyAction::LogSpeedSearch) => Some(Action::FileHistorySearchOpen),
+        Some(KeyAction::DiffSearchNext) => Some(Action::DiffSearchJump {
+            scope: DiffScope::FileHistory,
+            delta: 1,
+            wrap: true,
+        }),
+        Some(KeyAction::DiffSearchPrev) => Some(Action::DiffSearchJump {
+            scope: DiffScope::FileHistory,
+            delta: -1,
+            wrap: true,
+        }),
+        Some(KeyAction::PrevHunk) => Some(Action::DiffJumpHunk(DiffScope::FileHistory, -1)),
+        Some(KeyAction::NextHunk) => Some(Action::DiffJumpHunk(DiffScope::FileHistory, 1)),
+        Some(KeyAction::ZoomDiff) => Some(Action::FileHistoryToggleZoom),
+        Some(KeyAction::ExtendSelectionUp) => Some(Action::FileHistoryMove {
+            delta: -1,
+            extend: true,
+        }),
+        Some(KeyAction::ExtendSelectionDown) => Some(Action::FileHistoryMove {
+            delta: 1,
+            extend: true,
+        }),
+        Some(KeyAction::CursorDown) => Some(if affected_focused {
+            Action::FileHistoryAffectedMove(1)
+        } else if diff_focused {
+            Action::DiffScroll(DiffScope::FileHistory, 1)
+        } else {
+            Action::FileHistoryMove {
                 delta: 1,
-                wrap: true,
-            })
-        }
-        KeyCode::Char('N') if fh.diff.search.active || diff_focused => {
-            Some(Action::DiffSearchJump {
-                scope: DiffScope::FileHistory,
+                extend: false,
+            }
+        }),
+        Some(KeyAction::CursorUp) => Some(if affected_focused {
+            Action::FileHistoryAffectedMove(-1)
+        } else if diff_focused {
+            Action::DiffScroll(DiffScope::FileHistory, -1)
+        } else {
+            Action::FileHistoryMove {
                 delta: -1,
-                wrap: true,
-            })
-        }
-        KeyCode::Char('[') => Some(Action::DiffJumpHunk(DiffScope::FileHistory, -1)),
-        KeyCode::Char(']') => Some(Action::DiffJumpHunk(DiffScope::FileHistory, 1)),
-        KeyCode::Char('z') | KeyCode::F(4) => Some(Action::FileHistoryToggleZoom),
-        KeyCode::Down | KeyCode::Char('j') if affected_focused => {
-            Some(Action::FileHistoryAffectedMove(1))
-        }
-        KeyCode::Up | KeyCode::Char('k') if affected_focused => {
-            Some(Action::FileHistoryAffectedMove(-1))
-        }
-        KeyCode::Up if shift && !diff_zoomed => Some(Action::FileHistoryMove {
-            delta: -1,
-            extend: true,
+                extend: false,
+            }
         }),
-        KeyCode::Down if shift && !diff_zoomed => Some(Action::FileHistoryMove {
-            delta: 1,
-            extend: true,
+        Some(KeyAction::PageDown) => Some(if diff_focused {
+            Action::DiffScroll(DiffScope::FileHistory, 10)
+        } else {
+            Action::FileHistoryMove {
+                delta: 10,
+                extend: false,
+            }
         }),
-        KeyCode::Down | KeyCode::Char('j') if diff_focused => {
-            Some(Action::DiffScroll(DiffScope::FileHistory, 1))
-        }
-        KeyCode::Up | KeyCode::Char('k') if diff_focused => {
-            Some(Action::DiffScroll(DiffScope::FileHistory, -1))
-        }
-        KeyCode::PageDown if diff_focused => Some(Action::DiffScroll(DiffScope::FileHistory, 10)),
-        KeyCode::PageUp if diff_focused => Some(Action::DiffScroll(DiffScope::FileHistory, -10)),
-        KeyCode::Home if diff_focused => Some(Action::DiffScroll(
-            DiffScope::FileHistory,
-            crate::app::SCROLL_GOTO_TOP,
-        )),
-        KeyCode::End | KeyCode::Char('G') if diff_focused => Some(Action::DiffScroll(
-            DiffScope::FileHistory,
-            crate::app::SCROLL_GOTO_BOTTOM,
-        )),
-        KeyCode::Down | KeyCode::Char('j') if !diff_zoomed => Some(Action::FileHistoryMove {
-            delta: 1,
-            extend: false,
+        Some(KeyAction::PageUp) => Some(if diff_focused {
+            Action::DiffScroll(DiffScope::FileHistory, -10)
+        } else {
+            Action::FileHistoryMove {
+                delta: -10,
+                extend: false,
+            }
         }),
-        KeyCode::Up | KeyCode::Char('k') if !diff_zoomed => Some(Action::FileHistoryMove {
-            delta: -1,
-            extend: false,
+        Some(KeyAction::GotoTop) => Some(if diff_focused {
+            Action::DiffScroll(DiffScope::FileHistory, crate::app::SCROLL_GOTO_TOP)
+        } else {
+            Action::FileHistorySelect {
+                idx: 0,
+                extend: false,
+            }
         }),
-        KeyCode::PageDown if !diff_zoomed => Some(Action::FileHistoryMove {
-            delta: 10,
-            extend: false,
-        }),
-        KeyCode::PageUp if !diff_zoomed => Some(Action::FileHistoryMove {
-            delta: -10,
-            extend: false,
-        }),
-        KeyCode::Home if !diff_zoomed => Some(Action::FileHistorySelect {
-            idx: 0,
-            extend: false,
-        }),
-        KeyCode::End | KeyCode::Char('G') if !diff_zoomed => Some(Action::FileHistorySelect {
-            idx: usize::MAX,
-            extend: false,
+        Some(KeyAction::GotoBottom) => Some(if diff_focused {
+            Action::DiffScroll(DiffScope::FileHistory, crate::app::SCROLL_GOTO_BOTTOM)
+        } else {
+            Action::FileHistorySelect {
+                idx: usize::MAX,
+                extend: false,
+            }
         }),
         _ => None,
     };
-    if let Some(a) = action {
-        prefix.push(a);
-    }
-    prefix
+    action.into_iter().collect()
 }
 
 fn route_annotate_key(key: &KeyEvent, state: &AppState) -> Vec<Action> {
     let Some(ann) = state.modal_stack.annotate() else {
         return vec![Action::AnnotateEscape];
     };
+    let km = &state.config.keymap;
     if ann.diff.search.editing {
-        return route_diff_search_editing_key(key, DiffScope::Annotate);
+        return route_diff_search_editing_key(key, DiffScope::Annotate, km);
     }
     if ann.goto_line_input.is_some() {
-        return match key.code {
-            KeyCode::Esc => vec![Action::AnnotateGotoLineCancel],
-            KeyCode::Enter => vec![Action::AnnotateGotoLineConfirm],
-            KeyCode::Backspace => vec![Action::AnnotateGotoLineBackspace],
-            KeyCode::Char(c) if c.is_ascii_digit() => vec![Action::AnnotateGotoLineChar(c)],
-            _ => Vec::new(),
+        let matched = km.match_key_in_scopes(&[KeymapScope::TextInput], key, |a| {
+            matches!(
+                a,
+                KeyAction::TextCancel | KeyAction::TextConfirm | KeyAction::TextBackspace
+            )
+        });
+        return match matched {
+            Some(KeyAction::TextCancel) => vec![Action::AnnotateGotoLineCancel],
+            Some(KeyAction::TextConfirm) => vec![Action::AnnotateGotoLineConfirm],
+            Some(KeyAction::TextBackspace) => vec![Action::AnnotateGotoLineBackspace],
+            _ => match plain_char(key) {
+                Some(c) if c.is_ascii_digit() => vec![Action::AnnotateGotoLineChar(c)],
+                _ => Vec::new(),
+            },
         };
     }
 
-    let had_pending_g = ann.pending_g.is_some();
-    let pending_g = ann.pending_g.is_some_and(|t| {
-        state.now().saturating_duration_since(t) <= crate::log_view::FILE_HISTORY_G_WINDOW
-    });
     let diff_focused = ann.focus == crate::log_view::AnnotateFocus::Diff && ann.show_diff;
-    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-    let alt = key.modifiers.contains(KeyModifiers::ALT);
-    let shift = key.modifiers.contains(KeyModifiers::SHIFT);
-
-    let mut prefix = Vec::new();
-    if had_pending_g {
-        prefix.push(Action::AnnotateSetPendingG(None));
-    }
-
-    if ctrl || alt {
-        let a = match key.code {
-            KeyCode::Esc => Some(Action::AnnotateEscape),
-            KeyCode::Tab | KeyCode::BackTab => Some(Action::AnnotateToggleFocus),
-            KeyCode::Char('f' | 'F') if ctrl && !alt && diff_focused => {
-                Some(Action::DiffSearchOpen(DiffScope::Annotate))
+    let matched = km.match_key_in_scopes(
+        &[
+            KeymapScope::Annotate,
+            KeymapScope::Modal,
+            KeymapScope::Global,
+        ],
+        key,
+        |a| match a {
+            KeyAction::DiffSearchNext | KeyAction::DiffSearchPrev => {
+                diff_focused && ann.diff.search.active
             }
-            KeyCode::Char('g') if ctrl => Some(Action::AnnotateGotoLineStart),
-            KeyCode::Char('d') if ctrl => Some(if diff_focused {
-                Action::DiffScroll(DiffScope::Annotate, 10)
-            } else {
-                Action::AnnotateMove(10)
-            }),
-            KeyCode::Char('u') if ctrl => Some(if diff_focused {
-                Action::DiffScroll(DiffScope::Annotate, -10)
-            } else {
-                Action::AnnotateMove(-10)
-            }),
-            _ => None,
-        };
-        if let Some(action) = a {
-            prefix.push(action);
+            KeyAction::DiffSearch
+            | KeyAction::DiffScrollLeft
+            | KeyAction::DiffScrollRight
+            | KeyAction::DiffScrollLeftFast
+            | KeyAction::DiffScrollRightFast
+            | KeyAction::ToggleDiffSoftWrap
+            | KeyAction::CycleDiffWhitespace => diff_focused,
+            KeyAction::ExtendSelectionUp | KeyAction::ExtendSelectionDown => !diff_focused,
+            KeyAction::ContextMenu
+            | KeyAction::Cancel
+            | KeyAction::FocusNext
+            | KeyAction::FocusPrev
+            | KeyAction::Confirm
+            | KeyAction::AnnotateGotoLine
+            | KeyAction::AnnotateNavBack
+            | KeyAction::AnnotateSelectionHistory
+            | KeyAction::AnnotatePreviousRev
+            | KeyAction::AnnotateThisRev
+            | KeyAction::AnnotateToggleDiff
+            | KeyAction::AnnotateToggleDetails
+            | KeyAction::AnnotateIgnoreWhitespace
+            | KeyAction::AnnotateDetectMoves
+            | KeyAction::AnnotateToggleDateMode
+            | KeyAction::AnnotateCycleColorMode
+            | KeyAction::CopyHash
+            | KeyAction::ToggleVisual
+            | KeyAction::ToggleSideBySide
+            | KeyAction::CycleDiffContext
+            | KeyAction::PrevHunk
+            | KeyAction::NextHunk
+            | KeyAction::CursorDown
+            | KeyAction::CursorUp
+            | KeyAction::PageDown
+            | KeyAction::PageUp
+            | KeyAction::GotoTop
+            | KeyAction::GotoBottom => true,
+            _ => false,
+        },
+    );
+
+    let action = match matched {
+        Some(KeyAction::Cancel) => Some(Action::AnnotateEscape),
+        Some(KeyAction::FocusNext | KeyAction::FocusPrev) => Some(Action::AnnotateToggleFocus),
+        Some(KeyAction::Confirm) => Some(Action::AnnotateJumpToLog),
+        Some(KeyAction::AnnotateGotoLine) => Some(Action::AnnotateGotoLineStart),
+        Some(KeyAction::AnnotateNavBack) => Some(Action::AnnotateNavBack),
+        Some(KeyAction::AnnotateSelectionHistory) => Some(Action::AnnotateShowSelectionHistory),
+        Some(KeyAction::AnnotatePreviousRev) => Some(Action::AnnotatePreviousRev),
+        Some(KeyAction::AnnotateThisRev) => Some(Action::AnnotateThisRev),
+        Some(KeyAction::AnnotateToggleDiff) => Some(Action::AnnotateToggleDiff),
+        Some(KeyAction::AnnotateToggleDetails) => Some(Action::AnnotateToggleCommitDetails),
+        Some(KeyAction::AnnotateIgnoreWhitespace) => Some(Action::AnnotateToggleWhitespace),
+        Some(KeyAction::AnnotateDetectMoves) => Some(Action::AnnotateToggleMoves),
+        Some(KeyAction::AnnotateToggleDateMode) => Some(Action::AnnotateToggleDateMode),
+        Some(KeyAction::AnnotateCycleColorMode) => Some(Action::AnnotateCycleColorMode),
+        Some(KeyAction::CopyHash) => Some(Action::AnnotateCopyHash),
+        Some(KeyAction::ToggleVisual) => Some(Action::AnnotateToggleVisual),
+        Some(KeyAction::ToggleSideBySide) => {
+            Some(Action::DiffToggleSideBySide(DiffScope::Annotate))
         }
-        return prefix;
-    }
-
-    if pending_g {
-        if key.code == KeyCode::Esc {
-            return prefix;
+        Some(KeyAction::CycleDiffContext) => Some(Action::DiffCycleContext(DiffScope::Annotate)),
+        Some(KeyAction::ToggleDiffSoftWrap) => {
+            Some(Action::DiffToggleSoftWrap(DiffScope::Annotate))
         }
-        if key.code == KeyCode::Char('g') && !shift {
-            if diff_focused {
-                prefix.push(Action::DiffScroll(
-                    DiffScope::Annotate,
-                    crate::app::SCROLL_GOTO_TOP,
-                ));
-            } else {
-                prefix.push(Action::AnnotateSelectLine {
-                    line_idx: 0,
-                    extend: ann.visual_anchor.is_some(),
-                });
-            }
-            return prefix;
+        Some(KeyAction::CycleDiffWhitespace) => {
+            Some(Action::DiffCycleWhitespace(DiffScope::Annotate))
         }
-    }
-
-    let action = if let Some(cmd) = crate::keymap::catalog::AnnotateCommand::from_key(key.code) {
-        Some(cmd.action())
-    } else {
-        match key.code {
-            KeyCode::Esc => Some(Action::AnnotateEscape),
-            KeyCode::Tab | KeyCode::BackTab => Some(Action::AnnotateToggleFocus),
-            KeyCode::Char('g') if !shift => {
-                return vec![Action::AnnotateSetPendingG(Some(state.now()))];
-            }
-            KeyCode::Char(':') => Some(Action::AnnotateGotoLineStart),
-            KeyCode::Char('v' | 'V') => Some(Action::AnnotateToggleVisual),
-            KeyCode::Char('P') | KeyCode::Backspace => Some(Action::AnnotateNavBack),
-            KeyCode::Char('S') => Some(Action::DiffToggleSideBySide(DiffScope::Annotate)),
-            KeyCode::Char('c') => Some(Action::DiffCycleContext(DiffScope::Annotate)),
-            KeyCode::Char('W') if diff_focused => {
-                Some(Action::DiffToggleSoftWrap(DiffScope::Annotate))
-            }
-            KeyCode::Char('b') if diff_focused => {
-                Some(Action::DiffCycleWhitespace(DiffScope::Annotate))
-            }
-            KeyCode::Char('/') if diff_focused => Some(Action::DiffSearchOpen(DiffScope::Annotate)),
-            KeyCode::Char('n') if diff_focused && ann.diff.search.active => {
-                Some(Action::DiffSearchJump {
-                    scope: DiffScope::Annotate,
-                    delta: 1,
-                    wrap: true,
-                })
-            }
-            KeyCode::Char('N') if diff_focused && ann.diff.search.active => {
-                Some(Action::DiffSearchJump {
-                    scope: DiffScope::Annotate,
-                    delta: -1,
-                    wrap: true,
-                })
-            }
-            KeyCode::Left | KeyCode::Char('h') if diff_focused => Some(Action::DiffScrollHoriz(
-                DiffScope::Annotate,
-                if shift {
-                    -16
-                } else {
-                    -crate::diff_session::DIFF_HORIZ_SCROLL_STEP
-                },
-            )),
-            KeyCode::Right | KeyCode::Char('l') if diff_focused => Some(Action::DiffScrollHoriz(
-                DiffScope::Annotate,
-                if shift {
-                    16
-                } else {
-                    crate::diff_session::DIFF_HORIZ_SCROLL_STEP
-                },
-            )),
-            KeyCode::Char('[') => Some(Action::DiffJumpHunk(DiffScope::Annotate, -1)),
-            KeyCode::Char(']') => Some(Action::DiffJumpHunk(DiffScope::Annotate, 1)),
-            KeyCode::F(10) if shift => {
-                let line_idx = ann.cursor;
-                let anchor = state
+        Some(KeyAction::DiffSearch) => Some(Action::DiffSearchOpen(DiffScope::Annotate)),
+        Some(KeyAction::DiffSearchNext) => Some(Action::DiffSearchJump {
+            scope: DiffScope::Annotate,
+            delta: 1,
+            wrap: true,
+        }),
+        Some(KeyAction::DiffSearchPrev) => Some(Action::DiffSearchJump {
+            scope: DiffScope::Annotate,
+            delta: -1,
+            wrap: true,
+        }),
+        Some(KeyAction::DiffScrollLeft) => Some(Action::DiffScrollHoriz(
+            DiffScope::Annotate,
+            -crate::diff_session::DIFF_HORIZ_SCROLL_STEP,
+        )),
+        Some(KeyAction::DiffScrollRight) => Some(Action::DiffScrollHoriz(
+            DiffScope::Annotate,
+            crate::diff_session::DIFF_HORIZ_SCROLL_STEP,
+        )),
+        Some(KeyAction::DiffScrollLeftFast) => {
+            Some(Action::DiffScrollHoriz(DiffScope::Annotate, -16))
+        }
+        Some(KeyAction::DiffScrollRightFast) => {
+            Some(Action::DiffScrollHoriz(DiffScope::Annotate, 16))
+        }
+        Some(KeyAction::PrevHunk) => Some(Action::DiffJumpHunk(DiffScope::Annotate, -1)),
+        Some(KeyAction::NextHunk) => Some(Action::DiffJumpHunk(DiffScope::Annotate, 1)),
+        Some(KeyAction::ContextMenu) => {
+            let line_idx = ann.cursor;
+            let anchor = state
                 .hit_registry
-                .find(|t| matches!(t, HitTarget::AnnotateLine { line_idx: idx } if *idx == line_idx))
+                .find(
+                    |t| matches!(t, HitTarget::AnnotateLine { line_idx: idx } if *idx == line_idx),
+                )
                 .map(|r| {
                     let x = r.rect.x + (r.rect.width / 2).min(r.rect.width.saturating_sub(1));
                     (x, r.rect.y)
@@ -1254,149 +1268,184 @@ fn route_annotate_key(key: &KeyEvent, state: &AppState) -> Vec<Action> {
                         state.terminal_area.y + 5,
                     )
                 });
-                Some(Action::OpenContextMenuForTarget {
-                    target: HitTarget::AnnotateLine { line_idx },
-                    anchor,
-                })
-            }
-            KeyCode::Char('.') | KeyCode::Menu => {
-                let line_idx = ann.cursor;
-                let anchor = state
-                .hit_registry
-                .find(|t| matches!(t, HitTarget::AnnotateLine { line_idx: idx } if *idx == line_idx))
-                .map(|r| {
-                    let x = r.rect.x + (r.rect.width / 2).min(r.rect.width.saturating_sub(1));
-                    (x, r.rect.y)
-                })
-                .unwrap_or_else(|| {
-                    (
-                        state.terminal_area.x + state.terminal_area.width / 3,
-                        state.terminal_area.y + 5,
-                    )
-                });
-                Some(Action::OpenContextMenuForTarget {
-                    target: HitTarget::AnnotateLine { line_idx },
-                    anchor,
-                })
-            }
-            KeyCode::Up if shift && !diff_focused => Some(Action::AnnotateMoveExtend(-1)),
-            KeyCode::Down if shift && !diff_focused => Some(Action::AnnotateMoveExtend(1)),
-            KeyCode::Down | KeyCode::Char('j') if diff_focused => {
-                Some(Action::DiffScroll(DiffScope::Annotate, 1))
-            }
-            KeyCode::Up | KeyCode::Char('k') if diff_focused => {
-                Some(Action::DiffScroll(DiffScope::Annotate, -1))
-            }
-            KeyCode::PageDown if diff_focused => Some(Action::DiffScroll(DiffScope::Annotate, 10)),
-            KeyCode::PageUp if diff_focused => Some(Action::DiffScroll(DiffScope::Annotate, -10)),
-            KeyCode::Home if diff_focused => Some(Action::DiffScroll(
-                DiffScope::Annotate,
-                crate::app::SCROLL_GOTO_TOP,
-            )),
-            KeyCode::End | KeyCode::Char('G') if diff_focused => Some(Action::DiffScroll(
-                DiffScope::Annotate,
-                crate::app::SCROLL_GOTO_BOTTOM,
-            )),
-            KeyCode::Down | KeyCode::Char('j') => Some(Action::AnnotateMove(1)),
-            KeyCode::Up | KeyCode::Char('k') => Some(Action::AnnotateMove(-1)),
-            KeyCode::PageDown => Some(Action::AnnotateMove(10)),
-            KeyCode::PageUp => Some(Action::AnnotateMove(-10)),
-            KeyCode::Home => Some(Action::AnnotateSelectLine {
+            Some(Action::OpenContextMenuForTarget {
+                target: HitTarget::AnnotateLine { line_idx },
+                anchor,
+            })
+        }
+        Some(KeyAction::ExtendSelectionUp) => Some(Action::AnnotateMoveExtend(-1)),
+        Some(KeyAction::ExtendSelectionDown) => Some(Action::AnnotateMoveExtend(1)),
+        Some(KeyAction::CursorDown) => Some(if diff_focused {
+            Action::DiffScroll(DiffScope::Annotate, 1)
+        } else {
+            Action::AnnotateMove(1)
+        }),
+        Some(KeyAction::CursorUp) => Some(if diff_focused {
+            Action::DiffScroll(DiffScope::Annotate, -1)
+        } else {
+            Action::AnnotateMove(-1)
+        }),
+        Some(KeyAction::PageDown) => Some(if diff_focused {
+            Action::DiffScroll(DiffScope::Annotate, 10)
+        } else {
+            Action::AnnotateMove(10)
+        }),
+        Some(KeyAction::PageUp) => Some(if diff_focused {
+            Action::DiffScroll(DiffScope::Annotate, -10)
+        } else {
+            Action::AnnotateMove(-10)
+        }),
+        Some(KeyAction::GotoTop) => Some(if diff_focused {
+            Action::DiffScroll(DiffScope::Annotate, crate::app::SCROLL_GOTO_TOP)
+        } else {
+            Action::AnnotateSelectLine {
                 line_idx: 0,
-                extend: shift || ann.visual_anchor.is_some(),
-            }),
-            KeyCode::End | KeyCode::Char('G') => Some(Action::AnnotateSelectLine {
+                extend: ann.visual_anchor.is_some(),
+            }
+        }),
+        Some(KeyAction::GotoBottom) => Some(if diff_focused {
+            Action::DiffScroll(DiffScope::Annotate, crate::app::SCROLL_GOTO_BOTTOM)
+        } else {
+            Action::AnnotateSelectLine {
                 line_idx: usize::MAX,
                 extend: ann.visual_anchor.is_some(),
-            }),
-            _ => None,
-        }
+            }
+        }),
+        _ => None,
     };
-    if let Some(a) = action {
-        prefix.push(a);
-    }
-    prefix
+    action.into_iter().collect()
 }
 
 fn route_push_dialog_key(key: &KeyEvent, state: &AppState) -> Vec<Action> {
     let Some(pd) = state.modal_stack.push_dialog() else {
         return vec![Action::PushEscape];
     };
+    let km = &state.config.keymap;
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     let alt = key.modifiers.contains(KeyModifiers::ALT);
-    let plain = !ctrl && !alt;
+    let is_plain_char = !ctrl && !alt && matches!(key.code, KeyCode::Char(_));
 
     if pd.editing_target {
-        return match key.code {
-            KeyCode::Esc => vec![Action::PushEditTargetCancel],
-            KeyCode::Enter => vec![Action::PushEditTargetConfirm],
-            KeyCode::Tab => vec![Action::PushEditTargetAcceptCompletion(None)],
-            KeyCode::Up => vec![Action::PushEditTargetMoveCompletion(-1)],
-            KeyCode::Down => vec![Action::PushEditTargetMoveCompletion(1)],
-            KeyCode::Backspace => vec![Action::PushEditTargetBackspace],
-            KeyCode::Char('a') if ctrl => vec![Action::PushEditTargetSelectAll],
-            KeyCode::Char('u') if ctrl => vec![Action::PushEditTargetClear],
-            KeyCode::Char(c) if plain && !c.is_control() => vec![Action::PushEditTargetChar(c)],
-            _ => Vec::new(),
+        let matched = km.match_key_in_scopes(&[KeymapScope::TextInput], key, |a| {
+            matches!(
+                a,
+                KeyAction::TextCancel
+                    | KeyAction::TextConfirm
+                    | KeyAction::TextComplete
+                    | KeyAction::TextMoveUp
+                    | KeyAction::TextMoveDown
+                    | KeyAction::TextBackspace
+                    | KeyAction::TextSelectAll
+                    | KeyAction::TextClearLine
+            )
+        });
+        return match matched {
+            Some(KeyAction::TextCancel) => vec![Action::PushEditTargetCancel],
+            Some(KeyAction::TextConfirm) => vec![Action::PushEditTargetConfirm],
+            Some(KeyAction::TextComplete) => vec![Action::PushEditTargetAcceptCompletion(None)],
+            Some(KeyAction::TextMoveUp) => vec![Action::PushEditTargetMoveCompletion(-1)],
+            Some(KeyAction::TextMoveDown) => vec![Action::PushEditTargetMoveCompletion(1)],
+            Some(KeyAction::TextBackspace) => vec![Action::PushEditTargetBackspace],
+            Some(KeyAction::TextSelectAll) => vec![Action::PushEditTargetSelectAll],
+            Some(KeyAction::TextClearLine) => vec![Action::PushEditTargetClear],
+            _ => match key.code {
+                KeyCode::Char(c) if !ctrl && !alt && !c.is_control() => {
+                    vec![Action::PushEditTargetChar(c)]
+                }
+                _ => Vec::new(),
+            },
         };
     }
 
     if pd.picking_remote {
-        return match key.code {
-            KeyCode::Esc => vec![Action::PushToggleRemotePicker],
-            KeyCode::Enter => vec![Action::PushToggleRemotePicker],
-            KeyCode::Up | KeyCode::Char('k') if plain => vec![Action::PushMoveRemotePicker(-1)],
-            KeyCode::Down | KeyCode::Char('j') if plain => vec![Action::PushMoveRemotePicker(1)],
-            _ => Vec::new(),
-        };
-    }
-
-    if ctrl || alt {
-        return match key.code {
-            KeyCode::Esc => vec![Action::PushEscape],
-            KeyCode::Enter if ctrl || alt => vec![Action::PushConfirm],
-            KeyCode::Tab | KeyCode::BackTab => vec![Action::PushFocusPrev],
+        let matched = km.match_key_in_scopes(&[KeymapScope::Modal], key, |a| match a {
+            KeyAction::CursorUp | KeyAction::CursorDown => {
+                !is_plain_char || matches!(key.code, KeyCode::Char('j' | 'k'))
+            }
+            KeyAction::Cancel | KeyAction::Confirm => true,
+            _ => false,
+        });
+        return match matched {
+            Some(KeyAction::Cancel | KeyAction::Confirm) => vec![Action::PushToggleRemotePicker],
+            Some(KeyAction::CursorUp) => vec![Action::PushMoveRemotePicker(-1)],
+            Some(KeyAction::CursorDown) => vec![Action::PushMoveRemotePicker(1)],
             _ => Vec::new(),
         };
     }
 
     use crate::log_view::PushDialogFocus;
     let diff_focused = pd.show_diff && pd.focus == PushDialogFocus::Files;
-    match key.code {
-        KeyCode::Esc => vec![Action::PushEscape],
-        KeyCode::Tab => vec![Action::PushFocusNext],
-        KeyCode::BackTab => vec![Action::PushFocusPrev],
-        KeyCode::Char('e') => vec![Action::PushStartEditTarget],
-        KeyCode::Char('r') if pd.remotes.is_empty() => vec![Action::PushDefineRemote],
-        KeyCode::Char('r') => vec![Action::PushToggleRemotePicker],
-        KeyCode::Char('a') if pd.remotes.is_empty() => vec![Action::PushDefineRemote],
-        KeyCode::Char('t') => vec![Action::PushCycleTags],
-        KeyCode::Char('f') => vec![Action::PushCycleForce],
-        KeyCode::Char('u') => vec![Action::PushToggleSetUpstream],
-        KeyCode::Char('n') => vec![Action::PushToggleNoVerify],
-        KeyCode::Char('d') => vec![Action::PushToggleDiff],
-        KeyCode::Char('S') if pd.show_diff => vec![Action::DiffToggleSideBySide(DiffScope::Push)],
-        KeyCode::Char('c') if pd.show_diff => vec![Action::DiffCycleContext(DiffScope::Push)],
-        KeyCode::Char('[') if pd.show_diff => vec![Action::DiffJumpHunk(DiffScope::Push, -1)],
-        KeyCode::Char(']') if pd.show_diff => vec![Action::DiffJumpHunk(DiffScope::Push, 1)],
-        KeyCode::Char('{') if pd.focus == PushDialogFocus::Files && !pd.show_diff => {
-            vec![Action::PushMoveCommit(-1)]
+    let matched = km.match_key_in_scopes(
+        &[KeymapScope::PushDialog, KeymapScope::Modal],
+        key,
+        |a| match a {
+            KeyAction::ToggleSideBySide
+            | KeyAction::CycleDiffContext
+            | KeyAction::PrevHunk
+            | KeyAction::NextHunk => pd.show_diff,
+            KeyAction::PrevCommit | KeyAction::NextCommit => {
+                pd.focus == PushDialogFocus::Files && !pd.show_diff
+            }
+            KeyAction::Cancel
+            | KeyAction::FocusNext
+            | KeyAction::FocusPrev
+            | KeyAction::PushConfirm
+            | KeyAction::ModalActionAlt
+            | KeyAction::PushEditTarget
+            | KeyAction::PushCycleRemote
+            | KeyAction::PushDefineRemote
+            | KeyAction::PushCycleTags
+            | KeyAction::PushCycleForce
+            | KeyAction::PushToggleUpstream
+            | KeyAction::PushToggleNoVerify
+            | KeyAction::PushToggleDiff
+            | KeyAction::Confirm
+            | KeyAction::CursorDown
+            | KeyAction::CursorUp
+            | KeyAction::PageDown
+            | KeyAction::PageUp
+            | KeyAction::GotoTop
+            | KeyAction::GotoBottom => true,
+            _ => false,
+        },
+    );
+
+    match matched {
+        Some(KeyAction::Cancel) => vec![Action::PushEscape],
+        Some(KeyAction::FocusNext) => vec![Action::PushFocusNext],
+        Some(KeyAction::FocusPrev) => vec![Action::PushFocusPrev],
+        Some(KeyAction::PushConfirm | KeyAction::ModalActionAlt) => vec![Action::PushConfirm],
+        Some(KeyAction::PushEditTarget) => vec![Action::PushStartEditTarget],
+        Some(KeyAction::PushCycleRemote) if pd.remotes.is_empty() => {
+            vec![Action::PushDefineRemote]
         }
-        KeyCode::Char('}') if pd.focus == PushDialogFocus::Files && !pd.show_diff => {
-            vec![Action::PushMoveCommit(1)]
+        Some(KeyAction::PushCycleRemote) => vec![Action::PushToggleRemotePicker],
+        Some(KeyAction::PushDefineRemote) if pd.remotes.is_empty() => {
+            vec![Action::PushDefineRemote]
         }
-        KeyCode::Enter => match pd.focus {
+        Some(KeyAction::PushCycleTags) => vec![Action::PushCycleTags],
+        Some(KeyAction::PushCycleForce) => vec![Action::PushCycleForce],
+        Some(KeyAction::PushToggleUpstream) => vec![Action::PushToggleSetUpstream],
+        Some(KeyAction::PushToggleNoVerify) => vec![Action::PushToggleNoVerify],
+        Some(KeyAction::PushToggleDiff) => vec![Action::PushToggleDiff],
+        Some(KeyAction::ToggleSideBySide) => vec![Action::DiffToggleSideBySide(DiffScope::Push)],
+        Some(KeyAction::CycleDiffContext) => vec![Action::DiffCycleContext(DiffScope::Push)],
+        Some(KeyAction::PrevHunk) => vec![Action::DiffJumpHunk(DiffScope::Push, -1)],
+        Some(KeyAction::NextHunk) => vec![Action::DiffJumpHunk(DiffScope::Push, 1)],
+        Some(KeyAction::PrevCommit) => vec![Action::PushMoveCommit(-1)],
+        Some(KeyAction::NextCommit) => vec![Action::PushMoveCommit(1)],
+        Some(KeyAction::Confirm) => match pd.focus {
             PushDialogFocus::Target => vec![Action::PushStartEditTarget],
             PushDialogFocus::Files => vec![Action::PushToggleDiff],
             PushDialogFocus::Commits => vec![Action::PushConfirm],
         },
-        KeyCode::Down | KeyCode::Char('j') => match pd.focus {
+        Some(KeyAction::CursorDown) => match pd.focus {
             PushDialogFocus::Commits => vec![Action::PushMoveCommit(1)],
             PushDialogFocus::Files if diff_focused => vec![Action::DiffScroll(DiffScope::Push, 1)],
             PushDialogFocus::Files => vec![Action::PushMoveFile(1)],
             PushDialogFocus::Target => vec![Action::PushFocusNext],
         },
-        KeyCode::Up | KeyCode::Char('k') => match pd.focus {
+        Some(KeyAction::CursorUp) => match pd.focus {
             PushDialogFocus::Commits => vec![Action::PushMoveCommit(-1)],
             PushDialogFocus::Files if diff_focused => {
                 vec![Action::DiffScroll(DiffScope::Push, -1)]
@@ -1404,15 +1453,13 @@ fn route_push_dialog_key(key: &KeyEvent, state: &AppState) -> Vec<Action> {
             PushDialogFocus::Files => vec![Action::PushMoveFile(-1)],
             PushDialogFocus::Target => Vec::new(),
         },
-        KeyCode::PageDown => match pd.focus {
+        Some(KeyAction::PageDown) => match pd.focus {
             PushDialogFocus::Commits => vec![Action::PushMoveCommit(10)],
-            PushDialogFocus::Files if diff_focused => {
-                vec![Action::DiffScroll(DiffScope::Push, 10)]
-            }
+            PushDialogFocus::Files if diff_focused => vec![Action::DiffScroll(DiffScope::Push, 10)],
             PushDialogFocus::Files => vec![Action::PushMoveFile(10)],
             PushDialogFocus::Target => Vec::new(),
         },
-        KeyCode::PageUp => match pd.focus {
+        Some(KeyAction::PageUp) => match pd.focus {
             PushDialogFocus::Commits => vec![Action::PushMoveCommit(-10)],
             PushDialogFocus::Files if diff_focused => {
                 vec![Action::DiffScroll(DiffScope::Push, -10)]
@@ -1420,7 +1467,7 @@ fn route_push_dialog_key(key: &KeyEvent, state: &AppState) -> Vec<Action> {
             PushDialogFocus::Files => vec![Action::PushMoveFile(-10)],
             PushDialogFocus::Target => Vec::new(),
         },
-        KeyCode::Home | KeyCode::Char('g') => match pd.focus {
+        Some(KeyAction::GotoTop) => match pd.focus {
             PushDialogFocus::Commits => vec![Action::PushSelectCommit(0)],
             PushDialogFocus::Files if diff_focused => vec![Action::DiffScroll(
                 DiffScope::Push,
@@ -1429,7 +1476,7 @@ fn route_push_dialog_key(key: &KeyEvent, state: &AppState) -> Vec<Action> {
             PushDialogFocus::Files => vec![Action::PushSelectFile(0)],
             PushDialogFocus::Target => Vec::new(),
         },
-        KeyCode::End | KeyCode::Char('G') => match pd.focus {
+        Some(KeyAction::GotoBottom) => match pd.focus {
             PushDialogFocus::Commits => vec![Action::PushSelectCommit(usize::MAX)],
             PushDialogFocus::Files if diff_focused => vec![Action::DiffScroll(
                 DiffScope::Push,
@@ -1447,115 +1494,134 @@ fn route_reflog_key(key: &KeyEvent, state: &AppState) -> Vec<Action> {
     let Some(rf) = state.modal_stack.reflog() else {
         return Vec::new();
     };
+    let km = &state.config.keymap;
     if rf.diff.search.editing {
-        return route_diff_search_editing_key(key, DiffScope::Reflog);
+        return route_diff_search_editing_key(key, DiffScope::Reflog, km);
     }
-    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-    let alt = key.modifiers.contains(KeyModifiers::ALT);
-    let shift = key.modifiers.contains(KeyModifiers::SHIFT);
-    if let Some(action) = splitter_chord_action(key) {
+    if let Some(action) = splitter_action_from_key(key, km) {
         return vec![action];
     }
-    match key.code {
-        KeyCode::Esc if rf.diff.search.active => vec![Action::DiffSearchClose(DiffScope::Reflog)],
-        KeyCode::Esc => vec![Action::CloseReflog],
-        KeyCode::Char('q') if !ctrl && !alt => vec![Action::CloseReflog],
-        KeyCode::Tab => vec![Action::ReflogCycleFocus(false)],
-        KeyCode::BackTab => vec![Action::ReflogCycleFocus(true)],
-        KeyCode::Char('j') | KeyCode::Down => match rf.focus {
+
+    let diff_focused = rf.focus == ReflogFocus::Diff;
+    let matched = if diff_focused
+        && let Some(a) = km.match_key_in_scopes(&[KeymapScope::Diff], key, |a| match a {
+            KeyAction::DiffSearch
+            | KeyAction::DiffScrollLeft
+            | KeyAction::DiffScrollRight
+            | KeyAction::DiffScrollLeftFast
+            | KeyAction::DiffScrollRightFast
+            | KeyAction::PrevHunk
+            | KeyAction::NextHunk => true,
+            KeyAction::DiffSearchNext | KeyAction::DiffSearchPrev => rf.diff.search.active,
+            _ => false,
+        }) {
+        Some(a)
+    } else {
+        km.match_key_in_scopes(
+            &[KeymapScope::Reflog, KeymapScope::Modal],
+            key,
+            |a| match a {
+                KeyAction::PrevCommit | KeyAction::NextCommit => rf.focus == ReflogFocus::Changes,
+                KeyAction::Confirm => rf.focus == ReflogFocus::Entries,
+                KeyAction::Cancel
+                | KeyAction::ModalClose
+                | KeyAction::FocusNext
+                | KeyAction::FocusPrev
+                | KeyAction::CursorDown
+                | KeyAction::CursorUp
+                | KeyAction::PageDown
+                | KeyAction::PageUp
+                | KeyAction::GotoTop
+                | KeyAction::GotoBottom
+                | KeyAction::CycleDiffWhitespace
+                | KeyAction::ToggleDiffSoftWrap
+                | KeyAction::Checkout
+                | KeyAction::NewBranch
+                | KeyAction::ReflogCherryPick
+                | KeyAction::ReflogReset
+                | KeyAction::CopyHash
+                | KeyAction::ReflogLoadMore
+                | KeyAction::ReflogJumpInLog
+                | KeyAction::ToggleSideBySide
+                | KeyAction::CycleDiffContext => true,
+                _ => false,
+            },
+        )
+    };
+
+    match matched {
+        Some(KeyAction::Cancel) if rf.diff.search.active => {
+            vec![Action::DiffSearchClose(DiffScope::Reflog)]
+        }
+        Some(KeyAction::Cancel | KeyAction::ModalClose) => vec![Action::CloseReflog],
+        Some(KeyAction::FocusNext) => vec![Action::ReflogCycleFocus(false)],
+        Some(KeyAction::FocusPrev) => vec![Action::ReflogCycleFocus(true)],
+        Some(KeyAction::CursorDown) => match rf.focus {
             ReflogFocus::Entries => vec![Action::ReflogMove(1)],
             ReflogFocus::Changes => vec![Action::ReflogChangesMove(1)],
             ReflogFocus::Diff => vec![Action::ReflogDiffScroll(1)],
         },
-        KeyCode::Char('k') | KeyCode::Up => match rf.focus {
+        Some(KeyAction::CursorUp) => match rf.focus {
             ReflogFocus::Entries => vec![Action::ReflogMove(-1)],
             ReflogFocus::Changes => vec![Action::ReflogChangesMove(-1)],
             ReflogFocus::Diff => vec![Action::ReflogDiffScroll(-1)],
         },
-        KeyCode::PageDown => match rf.focus {
+        Some(KeyAction::PageDown) => match rf.focus {
             ReflogFocus::Entries => vec![Action::ReflogMove(10)],
             ReflogFocus::Changes => vec![Action::ReflogChangesMove(10)],
             ReflogFocus::Diff => vec![Action::ReflogDiffScroll(12)],
         },
-        KeyCode::PageUp => match rf.focus {
+        Some(KeyAction::PageUp) => match rf.focus {
             ReflogFocus::Entries => vec![Action::ReflogMove(-10)],
             ReflogFocus::Changes => vec![Action::ReflogChangesMove(-10)],
             ReflogFocus::Diff => vec![Action::ReflogDiffScroll(-12)],
         },
-        KeyCode::Home => match rf.focus {
+        Some(KeyAction::GotoTop) => match rf.focus {
             ReflogFocus::Entries => vec![Action::ReflogSelect(0)],
             ReflogFocus::Changes => vec![Action::ReflogChangesSelect(0)],
             ReflogFocus::Diff => vec![Action::ReflogDiffScroll(crate::app::SCROLL_GOTO_TOP)],
         },
-        KeyCode::End | KeyCode::Char('G') => match rf.focus {
+        Some(KeyAction::GotoBottom) => match rf.focus {
             ReflogFocus::Entries => vec![Action::ReflogSelect(usize::MAX)],
             ReflogFocus::Changes => vec![Action::ReflogChangesSelect(usize::MAX)],
             ReflogFocus::Diff => vec![Action::ReflogDiffScroll(crate::app::SCROLL_GOTO_BOTTOM)],
         },
-        KeyCode::Char('/') if !ctrl && !alt && rf.focus == ReflogFocus::Diff => {
-            vec![Action::DiffSearchOpen(DiffScope::Reflog)]
+        Some(KeyAction::DiffSearch) => vec![Action::DiffSearchOpen(DiffScope::Reflog)],
+        Some(KeyAction::DiffSearchNext) => vec![Action::DiffSearchJump {
+            scope: DiffScope::Reflog,
+            delta: 1,
+            wrap: true,
+        }],
+        Some(KeyAction::DiffSearchPrev) => vec![Action::DiffSearchJump {
+            scope: DiffScope::Reflog,
+            delta: -1,
+            wrap: true,
+        }],
+        Some(KeyAction::DiffScrollLeft) => vec![Action::DiffScrollHoriz(DiffScope::Reflog, -4)],
+        Some(KeyAction::DiffScrollRight) => vec![Action::DiffScrollHoriz(DiffScope::Reflog, 4)],
+        Some(KeyAction::DiffScrollLeftFast) => {
+            vec![Action::DiffScrollHoriz(DiffScope::Reflog, -16)]
         }
-        KeyCode::Char('f' | 'F') if ctrl && !alt && rf.focus == ReflogFocus::Diff => {
-            vec![Action::DiffSearchOpen(DiffScope::Reflog)]
+        Some(KeyAction::DiffScrollRightFast) => {
+            vec![Action::DiffScrollHoriz(DiffScope::Reflog, 16)]
         }
-        KeyCode::Char('n')
-            if !ctrl && !alt && rf.focus == ReflogFocus::Diff && rf.diff.search.active =>
-        {
-            vec![Action::DiffSearchJump {
-                scope: DiffScope::Reflog,
-                delta: 1,
-                wrap: true,
-            }]
-        }
-        KeyCode::Char('N')
-            if !ctrl && !alt && rf.focus == ReflogFocus::Diff && rf.diff.search.active =>
-        {
-            vec![Action::DiffSearchJump {
-                scope: DiffScope::Reflog,
-                delta: -1,
-                wrap: true,
-            }]
-        }
-        KeyCode::Char('h') | KeyCode::Left if !ctrl && !alt && rf.focus == ReflogFocus::Diff => {
-            vec![Action::DiffScrollHoriz(
-                DiffScope::Reflog,
-                if shift { -16 } else { -4 },
-            )]
-        }
-        KeyCode::Char('l') | KeyCode::Right if !ctrl && !alt && rf.focus == ReflogFocus::Diff => {
-            vec![Action::DiffScrollHoriz(
-                DiffScope::Reflog,
-                if shift { 16 } else { 4 },
-            )]
-        }
-        KeyCode::Char('[') if !ctrl && !alt && rf.focus == ReflogFocus::Diff => {
-            vec![Action::DiffJumpHunk(DiffScope::Reflog, -1)]
-        }
-        KeyCode::Char(']') if !ctrl && !alt && rf.focus == ReflogFocus::Diff => {
-            vec![Action::DiffJumpHunk(DiffScope::Reflog, 1)]
-        }
-        KeyCode::Char('{') if !ctrl && !alt && rf.focus == ReflogFocus::Changes => {
-            vec![Action::ReflogMove(-1)]
-        }
-        KeyCode::Char('}') if !ctrl && !alt && rf.focus == ReflogFocus::Changes => {
-            vec![Action::ReflogMove(1)]
-        }
-        KeyCode::Char('B') if !ctrl && !alt => {
+        Some(KeyAction::PrevHunk) => vec![Action::DiffJumpHunk(DiffScope::Reflog, -1)],
+        Some(KeyAction::NextHunk) => vec![Action::DiffJumpHunk(DiffScope::Reflog, 1)],
+        Some(KeyAction::PrevCommit) => vec![Action::ReflogMove(-1)],
+        Some(KeyAction::NextCommit) => vec![Action::ReflogMove(1)],
+        Some(KeyAction::CycleDiffWhitespace) => {
             vec![Action::DiffCycleWhitespace(DiffScope::Reflog)]
         }
-        KeyCode::Char('W') if !ctrl && !alt => {
-            vec![Action::DiffToggleSoftWrap(DiffScope::Reflog)]
-        }
-        KeyCode::Char('c') if !ctrl && !alt => vec![Action::ReflogCheckoutSelected],
-        KeyCode::Char('n') if !ctrl && !alt => vec![Action::ReflogNewBranchSelected],
-        KeyCode::Char('p') if !ctrl && !alt => vec![Action::ReflogCherryPickSelected],
-        KeyCode::Char('r') if !ctrl && !alt => vec![Action::ReflogResetSelected],
-        KeyCode::Char('y') if !ctrl && !alt => vec![Action::ReflogCopyHash],
-        KeyCode::Char('m') if !ctrl && !alt => vec![Action::ReflogLoadMore],
-        KeyCode::Char('l') if !ctrl && !alt => vec![Action::ReflogJumpInLog],
-        KeyCode::Enter if rf.focus == ReflogFocus::Entries => vec![Action::ReflogJumpInLog],
-        KeyCode::Char('S') if !ctrl && !alt => vec![Action::ReflogToggleSideBySide],
-        KeyCode::Char('w') if !ctrl && !alt => vec![Action::ReflogCycleContext],
+        Some(KeyAction::ToggleDiffSoftWrap) => vec![Action::DiffToggleSoftWrap(DiffScope::Reflog)],
+        Some(KeyAction::Checkout) => vec![Action::ReflogCheckoutSelected],
+        Some(KeyAction::NewBranch) => vec![Action::ReflogNewBranchSelected],
+        Some(KeyAction::ReflogCherryPick) => vec![Action::ReflogCherryPickSelected],
+        Some(KeyAction::ReflogReset) => vec![Action::ReflogResetSelected],
+        Some(KeyAction::CopyHash) => vec![Action::ReflogCopyHash],
+        Some(KeyAction::ReflogLoadMore) => vec![Action::ReflogLoadMore],
+        Some(KeyAction::ReflogJumpInLog | KeyAction::Confirm) => vec![Action::ReflogJumpInLog],
+        Some(KeyAction::ToggleSideBySide) => vec![Action::ReflogToggleSideBySide],
+        Some(KeyAction::CycleDiffContext) => vec![Action::ReflogCycleContext],
         _ => Vec::new(),
     }
 }

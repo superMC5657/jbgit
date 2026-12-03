@@ -184,9 +184,81 @@ pub fn render_reflog_modal(
         }
     }
 
+    let km = &state.config.keymap;
+    let reflog_scopes = [
+        crate::config::KeymapScope::Reflog,
+        crate::config::KeymapScope::Modal,
+    ];
+    let nav_keys = km.hint_keys_joined(
+        &[crate::config::KeymapScope::Modal],
+        &[
+            crate::keymap::KeyAction::CursorUp,
+            crate::keymap::KeyAction::CursorDown,
+        ],
+        "/",
+    );
+    let commit_keys = km.hint_keys_joined(
+        &[crate::config::KeymapScope::Reflog],
+        &[
+            crate::keymap::KeyAction::PrevCommit,
+            crate::keymap::KeyAction::NextCommit,
+        ],
+        "/",
+    );
+    let hint = state.i18n.t_fmt(
+        "view.reflog.footer_hint",
+        &[
+            ("nav", &nav_keys),
+            (
+                "tab",
+                &km.hint_key(&reflog_scopes, &crate::keymap::KeyAction::FocusNext),
+            ),
+            ("commit", &commit_keys),
+            (
+                "checkout",
+                &km.hint_key(&reflog_scopes, &crate::keymap::KeyAction::Checkout),
+            ),
+            (
+                "new_branch",
+                &km.hint_key(&reflog_scopes, &crate::keymap::KeyAction::NewBranch),
+            ),
+            (
+                "cherry_pick",
+                &km.hint_key(&reflog_scopes, &crate::keymap::KeyAction::ReflogCherryPick),
+            ),
+            (
+                "reset",
+                &km.hint_key(&reflog_scopes, &crate::keymap::KeyAction::ReflogReset),
+            ),
+            (
+                "copy",
+                &km.hint_key(&reflog_scopes, &crate::keymap::KeyAction::CopyHash),
+            ),
+            (
+                "locate",
+                &km.hint_key(&reflog_scopes, &crate::keymap::KeyAction::ReflogJumpInLog),
+            ),
+            (
+                "more",
+                &km.hint_key(&reflog_scopes, &crate::keymap::KeyAction::ReflogLoadMore),
+            ),
+            (
+                "split",
+                &km.hint_key(&reflog_scopes, &crate::keymap::KeyAction::ToggleSideBySide),
+            ),
+            (
+                "context",
+                &km.hint_key(&reflog_scopes, &crate::keymap::KeyAction::CycleDiffContext),
+            ),
+            (
+                "close",
+                &km.hint_key(&reflog_scopes, &crate::keymap::KeyAction::Cancel),
+            ),
+        ],
+    );
     frame.render_widget(
         Paragraph::new(Span::styled(
-            truncate_to_width(ctx.t("view.reflog.footer_hint"), footer_rect.width as usize),
+            truncate_to_width(&hint, footer_rect.width as usize),
             Style::default().fg(ctx.theme.fg_muted),
         ))
         .style(Style::default().bg(ctx.theme.bg_panel)),

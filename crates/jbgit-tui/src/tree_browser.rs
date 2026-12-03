@@ -670,66 +670,146 @@ pub fn tree_command(state: &AppState, cmd: TreeCommand) -> Vec<Action> {
 
 /// Keyboard routing while the Tree Browser is on top.
 pub fn route_tree_browser_key(key: &KeyEvent, state: &AppState) -> Vec<Action> {
+    let km = &state.config.keymap;
     let tb = Action::TreeBrowser;
     if top(state).is_some_and(|s| s.search_open) {
-        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-        let alt = key.modifiers.contains(KeyModifiers::ALT);
-        return match key.code {
-            KeyCode::Esc => vec![tb(TreeBrowserAction::CloseSearch)],
-            KeyCode::Enter => vec![tb(TreeBrowserAction::SearchConfirm)],
-            KeyCode::Down => vec![tb(TreeBrowserAction::SearchMove(1))],
-            KeyCode::Up => vec![tb(TreeBrowserAction::SearchMove(-1))],
-            KeyCode::Char('n') if ctrl => vec![tb(TreeBrowserAction::SearchMove(1))],
-            KeyCode::Char('p') if ctrl => vec![tb(TreeBrowserAction::SearchMove(-1))],
-            KeyCode::PageDown => vec![tb(TreeBrowserAction::SearchMove(10))],
-            KeyCode::PageUp => vec![tb(TreeBrowserAction::SearchMove(-10))],
-            KeyCode::Backspace => vec![tb(TreeBrowserAction::SearchBackspace)],
-            KeyCode::Char('u') if ctrl => vec![tb(TreeBrowserAction::SearchClear)],
-            KeyCode::Char(c) if !ctrl && !alt && !c.is_control() => {
-                vec![tb(TreeBrowserAction::SearchInput(c))]
+        let matched = km.match_key_in_scopes(
+            &[
+                crate::config::KeymapScope::TextInput,
+                crate::config::KeymapScope::Modal,
+            ],
+            key,
+            |a| {
+                matches!(
+                    a,
+                    crate::keymap::KeyAction::TextCancel
+                        | crate::keymap::KeyAction::TextConfirm
+                        | crate::keymap::KeyAction::TextMoveDown
+                        | crate::keymap::KeyAction::TextMoveUp
+                        | crate::keymap::KeyAction::PageDown
+                        | crate::keymap::KeyAction::PageUp
+                        | crate::keymap::KeyAction::TextBackspace
+                        | crate::keymap::KeyAction::TextClearLine
+                )
+            },
+        );
+        return match matched {
+            Some(crate::keymap::KeyAction::TextCancel) => vec![tb(TreeBrowserAction::CloseSearch)],
+            Some(crate::keymap::KeyAction::TextConfirm) => {
+                vec![tb(TreeBrowserAction::SearchConfirm)]
             }
-            _ => Vec::new(),
+            Some(crate::keymap::KeyAction::TextMoveDown) => {
+                vec![tb(TreeBrowserAction::SearchMove(1))]
+            }
+            Some(crate::keymap::KeyAction::TextMoveUp) => {
+                vec![tb(TreeBrowserAction::SearchMove(-1))]
+            }
+            Some(crate::keymap::KeyAction::PageDown) => vec![tb(TreeBrowserAction::SearchMove(10))],
+            Some(crate::keymap::KeyAction::PageUp) => vec![tb(TreeBrowserAction::SearchMove(-10))],
+            Some(crate::keymap::KeyAction::TextBackspace) => {
+                vec![tb(TreeBrowserAction::SearchBackspace)]
+            }
+            Some(crate::keymap::KeyAction::TextClearLine) => {
+                vec![tb(TreeBrowserAction::SearchClear)]
+            }
+            _ => {
+                let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+                let alt = key.modifiers.contains(KeyModifiers::ALT);
+                match key.code {
+                    KeyCode::Char(c) if !ctrl && !alt && !c.is_control() => {
+                        vec![tb(TreeBrowserAction::SearchInput(c))]
+                    }
+                    _ => Vec::new(),
+                }
+            }
         };
     }
 
-    if key.code == KeyCode::Esc {
-        return vec![Action::PopModal];
-    }
+    let matched = km.match_key_in_scopes(
+        &[
+            crate::config::KeymapScope::TreeBrowser,
+            crate::config::KeymapScope::Modal,
+        ],
+        key,
+        |a| {
+            matches!(
+                a,
+                crate::keymap::KeyAction::Cancel
+                    | crate::keymap::KeyAction::ModalClose
+                    | crate::keymap::KeyAction::ScrollPreviewDown
+                    | crate::keymap::KeyAction::ScrollPreviewUp
+                    | crate::keymap::KeyAction::TreeSearch
+                    | crate::keymap::KeyAction::ModalToggle
+                    | crate::keymap::KeyAction::CursorDown
+                    | crate::keymap::KeyAction::CursorUp
+                    | crate::keymap::KeyAction::PageDown
+                    | crate::keymap::KeyAction::PageUp
+                    | crate::keymap::KeyAction::GotoTop
+                    | crate::keymap::KeyAction::GotoBottom
+                    | crate::keymap::KeyAction::NavRight
+                    | crate::keymap::KeyAction::NavLeft
+                    | crate::keymap::KeyAction::Confirm
+                    | crate::keymap::KeyAction::FocusNext
+                    | crate::keymap::KeyAction::FocusPrev
+                    | crate::keymap::KeyAction::CompareFileWithLocal
+                    | crate::keymap::KeyAction::TreeGetVersion
+                    | crate::keymap::KeyAction::Annotate
+                    | crate::keymap::KeyAction::CopyFilePath
+                    | crate::keymap::KeyAction::TreeCopyContent
+                    | crate::keymap::KeyAction::TreeExport
+                    | crate::keymap::KeyAction::FileHistory
+            )
+        },
+    );
 
-    if key
-        .modifiers
-        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
-    {
-        return match key.code {
-            KeyCode::Char('d') => vec![tb(TreeBrowserAction::ScrollPreview(15))],
-            KeyCode::Char('u') => vec![tb(TreeBrowserAction::ScrollPreview(-15))],
-            _ => Vec::new(),
-        };
-    }
-    match key.code {
-        KeyCode::Char('q') => vec![Action::PopModal],
-        KeyCode::Char('/') => vec![tb(TreeBrowserAction::OpenSearch)],
-        KeyCode::Char(' ') => vec![tb(TreeBrowserAction::ToggleMultiSelect)],
-        KeyCode::Down | KeyCode::Char('j') => vec![tb(TreeBrowserAction::Move(1))],
-        KeyCode::Up | KeyCode::Char('k') => vec![tb(TreeBrowserAction::Move(-1))],
-        KeyCode::PageDown => vec![tb(TreeBrowserAction::Move(15))],
-        KeyCode::PageUp => vec![tb(TreeBrowserAction::Move(-15))],
-        KeyCode::Home => vec![tb(TreeBrowserAction::Select(0))],
-        KeyCode::End | KeyCode::Char('G') => vec![tb(TreeBrowserAction::Select(usize::MAX))],
-        KeyCode::Right | KeyCode::Char('l') => vec![tb(TreeBrowserAction::Expand)],
-        KeyCode::Left => vec![tb(TreeBrowserAction::Collapse)],
-        KeyCode::Enter => match top(state).map(|s| s.selected) {
+    match matched {
+        Some(crate::keymap::KeyAction::Cancel | crate::keymap::KeyAction::ModalClose) => {
+            vec![Action::PopModal]
+        }
+        Some(crate::keymap::KeyAction::ScrollPreviewDown) => {
+            vec![tb(TreeBrowserAction::ScrollPreview(15))]
+        }
+        Some(crate::keymap::KeyAction::ScrollPreviewUp) => {
+            vec![tb(TreeBrowserAction::ScrollPreview(-15))]
+        }
+        Some(crate::keymap::KeyAction::TreeSearch) => vec![tb(TreeBrowserAction::OpenSearch)],
+        Some(crate::keymap::KeyAction::ModalToggle) => {
+            vec![tb(TreeBrowserAction::ToggleMultiSelect)]
+        }
+        Some(crate::keymap::KeyAction::CursorDown) => vec![tb(TreeBrowserAction::Move(1))],
+        Some(crate::keymap::KeyAction::CursorUp) => vec![tb(TreeBrowserAction::Move(-1))],
+        Some(crate::keymap::KeyAction::PageDown) => vec![tb(TreeBrowserAction::Move(15))],
+        Some(crate::keymap::KeyAction::PageUp) => vec![tb(TreeBrowserAction::Move(-15))],
+        Some(crate::keymap::KeyAction::GotoTop) => vec![tb(TreeBrowserAction::Select(0))],
+        Some(crate::keymap::KeyAction::GotoBottom) => {
+            vec![tb(TreeBrowserAction::Select(usize::MAX))]
+        }
+        Some(crate::keymap::KeyAction::NavRight) => vec![tb(TreeBrowserAction::Expand)],
+        Some(crate::keymap::KeyAction::NavLeft) => vec![tb(TreeBrowserAction::Collapse)],
+        Some(crate::keymap::KeyAction::Confirm) => match top(state).map(|s| s.selected) {
             Some(i) => vec![tb(TreeBrowserAction::Toggle(i))],
             None => Vec::new(),
         },
-        KeyCode::Tab | KeyCode::BackTab => vec![tb(TreeBrowserAction::ToggleFocus)],
-        KeyCode::Char('c') => tree_command(state, TreeCommand::CompareWithLocal),
-        KeyCode::Char('g') => tree_command(state, TreeCommand::GetVersion),
-        KeyCode::Char('a') => tree_command(state, TreeCommand::Annotate),
-        KeyCode::Char('y') => tree_command(state, TreeCommand::CopyPath),
-        KeyCode::Char('Y') => tree_command(state, TreeCommand::CopyContent),
-        KeyCode::Char('e') => tree_command(state, TreeCommand::ExportToFile),
-        KeyCode::Char('h' | 'H') => tree_command(state, TreeCommand::ShowHistory),
+        Some(crate::keymap::KeyAction::FocusNext | crate::keymap::KeyAction::FocusPrev) => {
+            vec![tb(TreeBrowserAction::ToggleFocus)]
+        }
+        Some(crate::keymap::KeyAction::CompareFileWithLocal) => {
+            tree_command(state, TreeCommand::CompareWithLocal)
+        }
+        Some(crate::keymap::KeyAction::TreeGetVersion) => {
+            tree_command(state, TreeCommand::GetVersion)
+        }
+        Some(crate::keymap::KeyAction::Annotate) => tree_command(state, TreeCommand::Annotate),
+        Some(crate::keymap::KeyAction::CopyFilePath) => tree_command(state, TreeCommand::CopyPath),
+        Some(crate::keymap::KeyAction::TreeCopyContent) => {
+            tree_command(state, TreeCommand::CopyContent)
+        }
+        Some(crate::keymap::KeyAction::TreeExport) => {
+            tree_command(state, TreeCommand::ExportToFile)
+        }
+        Some(crate::keymap::KeyAction::FileHistory) => {
+            tree_command(state, TreeCommand::ShowHistory)
+        }
         _ => Vec::new(),
     }
 }

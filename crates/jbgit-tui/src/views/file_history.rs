@@ -231,16 +231,65 @@ pub fn render_file_history_modal(
         }
     }
 
+    let km = &state.config.keymap;
+    let fh_scopes = [
+        crate::config::KeymapScope::FileHistory,
+        crate::config::KeymapScope::Modal,
+    ];
+    let nav_keys = km.hint_keys_joined(
+        &[crate::config::KeymapScope::Modal],
+        &[
+            crate::keymap::KeyAction::CursorUp,
+            crate::keymap::KeyAction::CursorDown,
+        ],
+        "/",
+    );
+    let search_key = km.hint_key(&fh_scopes, &crate::keymap::KeyAction::LogSpeedSearch);
+    let mark_key = km.hint_key(&fh_scopes, &crate::keymap::KeyAction::FhToggleMarkAnchor);
+    let scope_key = km.hint_key(&fh_scopes, &crate::keymap::KeyAction::FhCycleBranchScope);
+    let repo_ver_key = km.hint_key(&fh_scopes, &crate::keymap::KeyAction::FhViewRepoVersion);
+    let affected_key = km.hint_key(&fh_scopes, &crate::keymap::KeyAction::FhToggleAffected);
+    let details_key = km.hint_key(&fh_scopes, &crate::keymap::KeyAction::FhToggleDetails);
+    let menu_key = km.hint_key(
+        &[crate::config::KeymapScope::Global],
+        &crate::keymap::KeyAction::ContextMenu,
+    );
+    let close_key = km.hint_key(&fh_scopes, &crate::keymap::KeyAction::Cancel);
     let hint = if fh.show_repo_version {
-        ctx.t("view.file_history.footer_repo_version")
+        ctx.t("view.file_history.footer_repo_version").to_string()
     } else if fh.is_selection_history() {
-        ctx.t("view.file_history.selection_footer_hint")
+        state.i18n.t_fmt(
+            "view.file_history.selection_footer_hint",
+            &[
+                ("nav", &nav_keys),
+                ("search", &search_key),
+                ("mark", &mark_key),
+                ("repo_ver", &repo_ver_key),
+                ("affected", &affected_key),
+                ("details", &details_key),
+                ("menu", &menu_key),
+                ("close", &close_key),
+            ],
+        )
     } else {
-        ctx.t("view.file_history.footer_hint")
+        state.i18n.t_fmt(
+            "view.file_history.footer_hint",
+            &[
+                ("nav", &nav_keys),
+                ("search", &search_key),
+                ("mark", &mark_key),
+                ("scope", &scope_key),
+                ("repo_ver", &repo_ver_key),
+                ("affected", &affected_key),
+                ("details", &details_key),
+                ("menu", &menu_key),
+                ("close", &close_key),
+            ],
+        )
     };
     frame.render_widget(
         Paragraph::new(Span::styled(
-            truncate_to_width(hint, footer_rect.width as usize),
+            truncate_to_width(&hint, footer_rect.width as usize),
             Style::default().fg(ctx.theme.fg_muted),
         ))
         .style(Style::default().bg(ctx.theme.bg_panel)),

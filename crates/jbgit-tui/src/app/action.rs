@@ -1,5 +1,3 @@
-use std::time::Instant;
-
 use crossterm::event::KeyEvent;
 use jbgit_core::{
     ConflictChoice, GitOp, MergeOptions, Oid, PaneId, PullOptions, RebaseOptions, RefreshScope,
@@ -126,7 +124,6 @@ pub enum Action {
     StageDiffClearVisualAnchor,
     StageClearBracketJump,
     CommitEditorFocusBody,
-    FileHistorySetPendingG(Option<Instant>),
 
     // ── Branches Dashboard (left pane) ──
     ToggleBranchesPane,
@@ -683,7 +680,6 @@ pub enum Action {
     AnnotateGotoLineBackspace,
     AnnotateGotoLineConfirm,
     AnnotateGotoLineCancel,
-    AnnotateSetPendingG(Option<Instant>),
     AnnotateEscape,
 
     // ── Push modal ──

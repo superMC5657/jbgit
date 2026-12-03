@@ -909,7 +909,7 @@ log_ratio = [1, 0, 0]
                 .keymap
                 .primary_key_for(&[KeymapScope::Global], &KeyAction::NewBranch)
                 .as_deref(),
-            Some("Ctrl+Alt+N")
+            Some("Ctrl+N")
         );
 
         let mut vim_cfg = AppConfig::load_defaults();

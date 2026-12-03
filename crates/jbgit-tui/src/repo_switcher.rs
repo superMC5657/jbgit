@@ -494,43 +494,84 @@ pub fn route_repo_switcher_key(key: &KeyEvent, state: &AppState) -> Vec<Action> 
     };
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     let alt = key.modifiers.contains(KeyModifiers::ALT);
+    let is_plain_char = !ctrl && !alt && matches!(key.code, KeyCode::Char(_));
     let len = rs.visible().len();
     let sel = rs.selected.min(len.saturating_sub(1));
     let query = rs.query.clone();
-    match key.code {
-        KeyCode::Esc => vec![Action::PopModal],
-        KeyCode::Enter => activate_row(rs, sel),
-        KeyCode::Char('o') if ctrl => vec![
+    let matched = state.config.keymap.match_key_in_scopes(
+        &[
+            crate::config::KeymapScope::RepoSwitcher,
+            crate::config::KeymapScope::TextInput,
+            crate::config::KeymapScope::Modal,
+        ],
+        key,
+        |a| match a {
+            crate::keymap::KeyAction::Cancel
+            | crate::keymap::KeyAction::TextCancel
+            | crate::keymap::KeyAction::Confirm
+            | crate::keymap::KeyAction::TextConfirm
+            | crate::keymap::KeyAction::RepoOpenPath
+            | crate::keymap::KeyAction::CloneRepository
+            | crate::keymap::KeyAction::TextClearLine
+            | crate::keymap::KeyAction::TextMoveUp
+            | crate::keymap::KeyAction::CursorUp
+            | crate::keymap::KeyAction::TextMoveDown
+            | crate::keymap::KeyAction::CursorDown
+            | crate::keymap::KeyAction::TextMoveHome
+            | crate::keymap::KeyAction::GotoTop
+            | crate::keymap::KeyAction::TextMoveEnd
+            | crate::keymap::KeyAction::GotoBottom
+            | crate::keymap::KeyAction::RepoForgetRecent
+            | crate::keymap::KeyAction::TextBackspace => !is_plain_char,
+            _ => false,
+        },
+    );
+    match matched {
+        Some(crate::keymap::KeyAction::Cancel | crate::keymap::KeyAction::TextCancel) => {
+            vec![Action::PopModal]
+        }
+        Some(crate::keymap::KeyAction::Confirm | crate::keymap::KeyAction::TextConfirm) => {
+            activate_row(rs, sel)
+        }
+        Some(crate::keymap::KeyAction::RepoOpenPath) => vec![
             Action::PopModal,
             Action::OpenDialog(Box::new(open_path_dialog(&state.i18n))),
         ],
-        KeyCode::Char('l') if ctrl => {
+        Some(crate::keymap::KeyAction::CloneRepository) => {
             vec![Action::PopModal, Action::OpenCloneRepo { base_dir: None }]
         }
-        KeyCode::Char('u') if ctrl => set(String::new(), 0),
-        KeyCode::Up => set(query, sel.saturating_sub(1)),
-        KeyCode::Char('p') if ctrl => set(query, sel.saturating_sub(1)),
-        KeyCode::Down => set(query, (sel + 1).min(len.saturating_sub(1))),
-        KeyCode::Char('n') if ctrl => set(query, (sel + 1).min(len.saturating_sub(1))),
-        KeyCode::Home => set(query, 0),
-        KeyCode::End => set(query, len.saturating_sub(1)),
-        KeyCode::Delete => match rs.selected_item() {
+        Some(crate::keymap::KeyAction::TextClearLine) => set(String::new(), 0),
+        Some(crate::keymap::KeyAction::TextMoveUp | crate::keymap::KeyAction::CursorUp) => {
+            set(query, sel.saturating_sub(1))
+        }
+        Some(crate::keymap::KeyAction::TextMoveDown | crate::keymap::KeyAction::CursorDown) => {
+            set(query, (sel + 1).min(len.saturating_sub(1)))
+        }
+        Some(crate::keymap::KeyAction::TextMoveHome | crate::keymap::KeyAction::GotoTop) => {
+            set(query, 0)
+        }
+        Some(crate::keymap::KeyAction::TextMoveEnd | crate::keymap::KeyAction::GotoBottom) => {
+            set(query, len.saturating_sub(1))
+        }
+        Some(crate::keymap::KeyAction::RepoForgetRecent) => match rs.selected_item() {
             Some(item) if item.source == SwitcherSource::Recent => {
                 vec![Action::ForgetRecentRepo(item.path.clone())]
             }
             _ => Vec::new(),
         },
-        KeyCode::Backspace => {
+        Some(crate::keymap::KeyAction::TextBackspace) => {
             let mut q = query;
             q.pop();
             set(q, 0)
         }
-        KeyCode::Char(c) if !ctrl && !alt => {
-            let mut q = query;
-            q.push(c);
-            set(q, 0)
-        }
-        _ => Vec::new(),
+        _ => match key.code {
+            KeyCode::Char(c) if !ctrl && !alt => {
+                let mut q = query;
+                q.push(c);
+                set(q, 0)
+            }
+            _ => Vec::new(),
+        },
     }
 }
 

@@ -494,31 +494,49 @@ pub fn route_welcome_key(key: &KeyEvent, state: &AppState) -> Vec<Action> {
     let Some(ModalLayer::Welcome(ws)) = state.modal_stack.last() else {
         return Vec::new();
     };
-    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-    let alt = key.modifiers.contains(KeyModifiers::ALT);
-    if ctrl || alt {
-        return Vec::new();
-    }
-    match key.code {
-        KeyCode::Esc | KeyCode::Char('q') => {
+    let matched = state.config.keymap.match_key_in_scopes(
+        &[
+            crate::config::KeymapScope::Menu,
+            crate::config::KeymapScope::Modal,
+        ],
+        key,
+        |a| {
+            matches!(
+                a,
+                crate::keymap::KeyAction::Cancel
+                    | crate::keymap::KeyAction::ModalClose
+                    | crate::keymap::KeyAction::CursorUp
+                    | crate::keymap::KeyAction::CursorDown
+                    | crate::keymap::KeyAction::Confirm
+                    | crate::keymap::KeyAction::ModalToggle
+                    | crate::keymap::KeyAction::WelcomeInit
+                    | crate::keymap::KeyAction::WelcomeClone
+                    | crate::keymap::KeyAction::WelcomeOpen
+            )
+        },
+    );
+    match matched {
+        Some(crate::keymap::KeyAction::Cancel | crate::keymap::KeyAction::ModalClose) => {
             if state.repo_snapshot.is_none() && state.modal_stack.len() == 1 {
                 vec![Action::Quit]
             } else {
                 vec![Action::PopModal]
             }
         }
-        KeyCode::Up | KeyCode::Char('k') => {
+        Some(crate::keymap::KeyAction::CursorUp) => {
             vec![Action::WelcomeSelect(ws.selected.saturating_sub(1))]
         }
-        KeyCode::Down | KeyCode::Char('j') => {
+        Some(crate::keymap::KeyAction::CursorDown) => {
             vec![Action::WelcomeSelect(
                 (ws.selected + 1).min(WELCOME_ENTRY_COUNT - 1),
             )]
         }
-        KeyCode::Enter | KeyCode::Char(' ') => ws.activate_index(ws.selected),
-        KeyCode::Char('i') | KeyCode::Char('I') => ws.activate_index(0),
-        KeyCode::Char('c') | KeyCode::Char('C') => ws.activate_index(1),
-        KeyCode::Char('o') | KeyCode::Char('O') => ws.activate_index(2),
+        Some(crate::keymap::KeyAction::Confirm | crate::keymap::KeyAction::ModalToggle) => {
+            ws.activate_index(ws.selected)
+        }
+        Some(crate::keymap::KeyAction::WelcomeInit) => ws.activate_index(0),
+        Some(crate::keymap::KeyAction::WelcomeClone) => ws.activate_index(1),
+        Some(crate::keymap::KeyAction::WelcomeOpen) => ws.activate_index(2),
         _ => Vec::new(),
     }
 }
@@ -528,39 +546,98 @@ pub fn route_clone_repo_key(key: &KeyEvent, state: &AppState) -> Vec<Action> {
     let Some(ModalLayer::CloneRepo(cd)) = state.modal_stack.last() else {
         return Vec::new();
     };
+    let km = &state.config.keymap;
     if cd.cloning {
-        return match key.code {
-            KeyCode::Esc => vec![Action::CloneRepoCancel],
-            _ => Vec::new(),
-        };
+        if km.matches_action_in_scopes(
+            &[crate::config::KeymapScope::Modal],
+            key,
+            &crate::keymap::KeyAction::Cancel,
+        ) {
+            return vec![Action::CloneRepoCancel];
+        }
+        return Vec::new();
     }
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     let alt = key.modifiers.contains(KeyModifiers::ALT);
-    match key.code {
-        KeyCode::Esc => vec![Action::PopModal],
-        KeyCode::Tab => vec![Action::CloneRepoUpdate(CloneDialogAction::NextField)],
-        KeyCode::BackTab => vec![Action::CloneRepoUpdate(CloneDialogAction::PrevField)],
-        KeyCode::Down => vec![Action::CloneRepoUpdate(CloneDialogAction::MoveField(1))],
-        KeyCode::Up => vec![Action::CloneRepoUpdate(CloneDialogAction::MoveField(-1))],
-        KeyCode::Enter => vec![Action::CloneRepoSubmit],
-        KeyCode::Char('a' | 'A') if ctrl && !alt => {
+    let is_plain_char = !ctrl && !alt && matches!(key.code, KeyCode::Char(_));
+    let on_checkbox = cd.focus == CloneField::RecurseSubmodules;
+    let matched = km.match_key_in_scopes(
+        &[
+            crate::config::KeymapScope::TextInput,
+            crate::config::KeymapScope::Modal,
+        ],
+        key,
+        |a| match a {
+            crate::keymap::KeyAction::ModalToggle => {
+                on_checkbox && (!is_plain_char || matches!(key.code, KeyCode::Char(' ')))
+            }
+            crate::keymap::KeyAction::Cancel
+            | crate::keymap::KeyAction::TextCancel
+            | crate::keymap::KeyAction::TextComplete
+            | crate::keymap::KeyAction::FocusNext
+            | crate::keymap::KeyAction::TextToggleMask
+            | crate::keymap::KeyAction::FocusPrev
+            | crate::keymap::KeyAction::TextMoveDown
+            | crate::keymap::KeyAction::TextMoveUp
+            | crate::keymap::KeyAction::TextConfirm
+            | crate::keymap::KeyAction::Confirm
+            | crate::keymap::KeyAction::TextSelectAll
+            | crate::keymap::KeyAction::TextMoveLeft
+            | crate::keymap::KeyAction::TextMoveRight
+            | crate::keymap::KeyAction::TextMoveHome
+            | crate::keymap::KeyAction::TextMoveEnd
+            | crate::keymap::KeyAction::TextClearLine
+            | crate::keymap::KeyAction::TextBackspace
+            | crate::keymap::KeyAction::TextDelete => !is_plain_char,
+            _ => false,
+        },
+    );
+    match matched {
+        Some(crate::keymap::KeyAction::Cancel | crate::keymap::KeyAction::TextCancel) => {
+            vec![Action::PopModal]
+        }
+        Some(crate::keymap::KeyAction::TextComplete | crate::keymap::KeyAction::FocusNext) => {
+            vec![Action::CloneRepoUpdate(CloneDialogAction::NextField)]
+        }
+        Some(crate::keymap::KeyAction::TextToggleMask | crate::keymap::KeyAction::FocusPrev) => {
+            vec![Action::CloneRepoUpdate(CloneDialogAction::PrevField)]
+        }
+        Some(crate::keymap::KeyAction::TextMoveDown) => {
+            vec![Action::CloneRepoUpdate(CloneDialogAction::MoveField(1))]
+        }
+        Some(crate::keymap::KeyAction::TextMoveUp) => {
+            vec![Action::CloneRepoUpdate(CloneDialogAction::MoveField(-1))]
+        }
+        Some(crate::keymap::KeyAction::TextConfirm | crate::keymap::KeyAction::Confirm) => {
+            vec![Action::CloneRepoSubmit]
+        }
+        Some(crate::keymap::KeyAction::TextSelectAll) => {
             vec![Action::CloneRepoUpdate(CloneDialogAction::SelectAll)]
         }
-        KeyCode::Left | KeyCode::Right | KeyCode::Home | KeyCode::End if cd.selected_all => {
-            vec![Action::CloneRepoUpdate(CloneDialogAction::DeselectAll)]
-        }
-        KeyCode::Char('u' | 'U') if ctrl && !alt => {
+        Some(
+            crate::keymap::KeyAction::TextMoveLeft
+            | crate::keymap::KeyAction::TextMoveRight
+            | crate::keymap::KeyAction::TextMoveHome
+            | crate::keymap::KeyAction::TextMoveEnd,
+        ) if cd.selected_all => vec![Action::CloneRepoUpdate(CloneDialogAction::DeselectAll)],
+        Some(crate::keymap::KeyAction::TextClearLine) => {
             vec![Action::CloneRepoUpdate(CloneDialogAction::ClearField)]
         }
-        KeyCode::Backspace => vec![Action::CloneRepoUpdate(CloneDialogAction::Backspace)],
-        KeyCode::Delete => vec![Action::CloneRepoUpdate(CloneDialogAction::Delete)],
-        KeyCode::Char(' ') if cd.focus == CloneField::RecurseSubmodules && !ctrl && !alt => {
+        Some(crate::keymap::KeyAction::TextBackspace) => {
+            vec![Action::CloneRepoUpdate(CloneDialogAction::Backspace)]
+        }
+        Some(crate::keymap::KeyAction::TextDelete) => {
+            vec![Action::CloneRepoUpdate(CloneDialogAction::Delete)]
+        }
+        Some(crate::keymap::KeyAction::ModalToggle) => {
             vec![Action::CloneRepoUpdate(CloneDialogAction::ToggleSubmodules)]
         }
-        KeyCode::Char(c) if !ctrl && !alt => {
-            vec![Action::CloneRepoUpdate(CloneDialogAction::InsertChar(c))]
-        }
-        _ => Vec::new(),
+        _ => match key.code {
+            KeyCode::Char(c) if !ctrl && !alt && !c.is_control() => {
+                vec![Action::CloneRepoUpdate(CloneDialogAction::InsertChar(c))]
+            }
+            _ => Vec::new(),
+        },
     }
 }
 

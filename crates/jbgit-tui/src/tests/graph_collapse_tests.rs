@@ -111,13 +111,6 @@ fn select(ts: &mut TestSession, n: u8) {
     ts.dispatch(Action::SelectLogRow(row));
 }
 
-fn ctrl_shift(c: char) -> (KeyCode, KeyModifiers) {
-    (
-        KeyCode::Char(c),
-        KeyModifiers::CONTROL | KeyModifiers::SHIFT,
-    )
-}
-
 fn keys(ts: &mut TestSession, seq: &str) {
     for c in seq.chars() {
         let mods = if c.is_ascii_uppercase() {
@@ -135,8 +128,13 @@ fn collapse_all_folds_linear_chains_and_keeps_refs_head_and_selection() {
     assert_eq!(visible_count(&ts), 13);
     select(&mut ts, 20);
 
-    let (code, mods) = ctrl_shift('-');
-    ts.send_key(code, mods);
+    ts.dispatch_many(
+        crate::keymap::catalog::execute_action(
+            &crate::keymap::KeyAction::CollapseAllLinearBranches,
+            ts.state(),
+        )
+        .unwrap(),
+    );
     assert_eq!(ts.state().log.graph.collapse.mode, CollapseMode::All);
     assert_eq!(
         visible_count(&ts),
@@ -154,8 +152,13 @@ fn collapse_all_folds_linear_chains_and_keeps_refs_head_and_selection() {
         .count();
     assert_eq!(markers, 2, "HEAD-row merge and tag row carry fold markers");
 
-    let (code, mods) = ctrl_shift('=');
-    ts.send_key(code, mods);
+    ts.dispatch_many(
+        crate::keymap::catalog::execute_action(
+            &crate::keymap::KeyAction::ExpandAllLinearBranches,
+            ts.state(),
+        )
+        .unwrap(),
+    );
     assert_eq!(ts.state().log.graph.collapse.mode, CollapseMode::None);
     assert_eq!(visible_count(&ts), 13);
     assert_eq!(selected(&ts), Some(oid(20)));
@@ -172,8 +175,21 @@ fn collapse_all_keeps_the_selected_commits_segment_open() {
 }
 
 #[test]
-fn vim_z_chords_fold_and_unfold_segments() {
+fn custom_z_chords_and_palette_fold_and_unfold_segments() {
     let mut ts = log_session(KeymapPreset::Vim);
+    let chord_ov: crate::config::KeymapConfigOverlay = toml::from_str(
+        r#"
+[log]
+prepend_keymap = [
+    { on = [ "z", "c" ], run = "collapse_linear_branch" },
+    { on = [ "z", "o" ], run = "expand_linear_branch" },
+    { on = [ "z", "M" ], run = "collapse_all_linear_branches" },
+    { on = [ "z", "R" ], run = "expand_all_linear_branches" },
+]
+"#,
+    )
+    .unwrap();
+    ts.state_mut().config.keymap.merge_overlay(&chord_ov);
     select(&mut ts, 18);
 
     keys(&mut ts, "zc");
@@ -304,8 +320,13 @@ fn collapsing_is_disabled_while_filtering_or_first_parent_only() {
             .is_some_and(|r| r.contains("filter")),
         "{item:?}"
     );
-    let (code, mods) = ctrl_shift('-');
-    ts.send_key(code, mods);
+    ts.dispatch_many(
+        crate::keymap::catalog::execute_action(
+            &crate::keymap::KeyAction::CollapseAllLinearBranches,
+            ts.state(),
+        )
+        .unwrap(),
+    );
     assert!(
         ts.state()
             .status_notice

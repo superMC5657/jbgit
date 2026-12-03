@@ -131,38 +131,57 @@ impl AppState {
                 }
             }
             ApplyPatchAction::DirEditKey(key) => {
-                if let Some(s) = self.modal_stack.apply_patch_mut()
-                    && let Some(mut draft) = s.editing_dir.take()
+                if let Some(s) = self.modal_stack.apply_patch()
+                    && s.editing_dir.is_some()
                 {
-                    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-                    let alt = key.modifiers.contains(KeyModifiers::ALT);
-                    match key.code {
-                        KeyCode::Esc => {
-                            // Cancel without modifying options.directory.
-                        }
-                        KeyCode::Enter => {
-                            let trimmed = draft.trim().to_string();
-                            let next = (!trimmed.is_empty()).then_some(trimmed);
-                            if next != s.options.directory {
-                                s.options.directory = next;
-                                s.on_path_transform_changed();
-                                s.schedule_check(now);
+                    let matched = self
+                        .config
+                        .keymap
+                        .match_key_in_scopes(&[crate::config::KeymapScope::TextInput], key, |a| {
+                            matches!(
+                                a,
+                                crate::keymap::KeyAction::TextCancel
+                                    | crate::keymap::KeyAction::TextConfirm
+                                    | crate::keymap::KeyAction::TextBackspace
+                                    | crate::keymap::KeyAction::TextClearLine
+                            )
+                        })
+                        .cloned();
+                    if let Some(s) = self.modal_stack.apply_patch_mut()
+                        && let Some(mut draft) = s.editing_dir.take()
+                    {
+                        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+                        let alt = key.modifiers.contains(KeyModifiers::ALT);
+                        match matched {
+                            Some(crate::keymap::KeyAction::TextCancel) => {
+                                // Cancel without modifying options.directory.
                             }
-                        }
-                        KeyCode::Backspace => {
-                            draft.pop();
-                            s.editing_dir = Some(draft);
-                        }
-                        KeyCode::Char('u') if ctrl => {
-                            draft.clear();
-                            s.editing_dir = Some(draft);
-                        }
-                        KeyCode::Char(c) if !ctrl && !alt && !c.is_control() => {
-                            draft.push(c);
-                            s.editing_dir = Some(draft);
-                        }
-                        _ => {
-                            s.editing_dir = Some(draft);
+                            Some(crate::keymap::KeyAction::TextConfirm) => {
+                                let trimmed = draft.trim().to_string();
+                                let next = (!trimmed.is_empty()).then_some(trimmed);
+                                if next != s.options.directory {
+                                    s.options.directory = next;
+                                    s.on_path_transform_changed();
+                                    s.schedule_check(now);
+                                }
+                            }
+                            Some(crate::keymap::KeyAction::TextBackspace) => {
+                                draft.pop();
+                                s.editing_dir = Some(draft);
+                            }
+                            Some(crate::keymap::KeyAction::TextClearLine) => {
+                                draft.clear();
+                                s.editing_dir = Some(draft);
+                            }
+                            _ => match key.code {
+                                KeyCode::Char(c) if !ctrl && !alt && !c.is_control() => {
+                                    draft.push(c);
+                                    s.editing_dir = Some(draft);
+                                }
+                                _ => {
+                                    s.editing_dir = Some(draft);
+                                }
+                            },
                         }
                     }
                 }

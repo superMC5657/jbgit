@@ -783,11 +783,11 @@ fn bisect_banner_symmetric_spacing_and_console_failed_row_layout() {
     let buf = ts.render(140, 40);
     let screen = rendered_screen(&buf);
     assert!(
-        screen.contains("[ Good Alt+Shift+G ]"),
+        screen.contains("[ Good ]"),
         "Bisect Good button must have symmetric inner spaces:\n{screen}"
     );
     assert!(
-        screen.contains("[ 跳过 Alt+Shift+S ]"),
+        screen.contains("[ 跳过 ]"),
         "Bisect Skip button must have symmetric inner spaces:\n{screen}"
     );
 

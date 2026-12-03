@@ -91,6 +91,25 @@ fn scope_label_key(scope: KeymapScope) -> &'static str {
         KeymapScope::Diff => "help.scope.diff",
         KeymapScope::Stash => "help.scope.stash",
         KeymapScope::Console => "help.scope.console",
+        KeymapScope::Notification => "help.scope.notification",
+        KeymapScope::TextInput => "help.scope.text_input",
+        KeymapScope::FilterBar => "help.scope.filter_bar",
+        KeymapScope::Modal => "help.scope.modal",
+        KeymapScope::FileHistory => "help.scope.file_history",
+        KeymapScope::Annotate => "help.scope.annotate",
+        KeymapScope::Reflog => "help.scope.reflog",
+        KeymapScope::TreeBrowser => "help.scope.tree_browser",
+        KeymapScope::ApplyPatch => "help.scope.apply_patch",
+        KeymapScope::Conflict => "help.scope.conflict",
+        KeymapScope::BranchesPopup => "help.scope.branches_popup",
+        KeymapScope::BranchCleanup => "help.scope.branch_cleanup",
+        KeymapScope::Worktrees => "help.scope.worktrees",
+        KeymapScope::Remotes => "help.scope.remotes",
+        KeymapScope::RepoSwitcher => "help.scope.repo_switcher",
+        KeymapScope::PushDialog => "help.scope.push_dialog",
+        KeymapScope::Dialog => "help.scope.dialog",
+        KeymapScope::RebaseTodo => "help.scope.rebase_todo",
+        KeymapScope::Menu => "help.scope.menu",
     }
 }
 
@@ -225,16 +244,16 @@ fn current_context_rows(state: &AppState) -> Vec<HelpRow> {
 
 fn advanced_tool_rows(state: &AppState) -> Vec<HelpRow> {
     let scope = state.i18n.t("help.scope.advanced").to_string();
-    catalog::advanced_tool_actions()
-        .iter()
+    catalog::advanced_tool_actions(&state.config.keymap)
+        .into_iter()
         .map(|run| {
-            let keys = catalog::shortcut_for_action(state, &KeymapScope::ALL, run)
+            let keys = catalog::shortcut_for_action(state, &KeymapScope::WORKSPACE_SCOPES, &run)
                 .unwrap_or_else(|| "—".to_string());
             HelpRow::Entry {
                 keys,
-                desc: localized_action_desc(state, run, None),
+                desc: localized_action_desc(state, &run, None),
                 scope_tag: scope.clone(),
-                run: Some(run.clone()),
+                run: Some(run),
             }
         })
         .collect()
@@ -305,6 +324,18 @@ pub fn build_help_rows(state: &AppState, query: &str) -> Vec<HelpRow> {
             run: None,
         },
     ];
+    let modal_sections: Vec<(String, Vec<HelpRow>)> = KeymapScope::MODAL_SCOPES
+        .iter()
+        .filter_map(|&scope| {
+            let label = i18n.t(scope_label_key(scope));
+            let rows = collect_merged_entries(state, km.bindings_for(scope), label, false);
+            if rows.is_empty() {
+                None
+            } else {
+                Some((format!("── {label} ──"), rows))
+            }
+        })
+        .collect();
 
     if q.is_empty() {
         let mut rows = Vec::new();
@@ -332,6 +363,10 @@ pub fn build_help_rows(state: &AppState, query: &str) -> Vec<HelpRow> {
                 rows.extend(sec_rows);
             }
         }
+        for (title, sec_rows) in modal_sections {
+            rows.push(HelpRow::Section(title));
+            rows.extend(sec_rows);
+        }
         return rows;
     }
 
@@ -349,6 +384,7 @@ pub fn build_help_rows(state: &AppState, query: &str) -> Vec<HelpRow> {
         .chain(console_rows)
         .chain(adv_rows)
         .chain(other_rows)
+        .chain(modal_sections.into_iter().flat_map(|(_, rows)| rows))
     {
         if let HelpRow::Entry {
             ref keys,

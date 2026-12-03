@@ -393,11 +393,52 @@ fn render_shortcuts_help_popup(
         );
     }
 
+    let km = &state.config.keymap;
+    let move_keys = km.hint_keys_joined(
+        &[crate::config::KeymapScope::Modal],
+        &[
+            crate::keymap::KeyAction::CursorUp,
+            crate::keymap::KeyAction::CursorDown,
+        ],
+        "/",
+    );
+    let page_keys = km.hint_keys_joined(
+        &[crate::config::KeymapScope::Modal],
+        &[
+            crate::keymap::KeyAction::PageUp,
+            crate::keymap::KeyAction::PageDown,
+        ],
+        "/",
+    );
+    let confirm_key = km.hint_key(
+        &[crate::config::KeymapScope::Modal],
+        &crate::keymap::KeyAction::Confirm,
+    );
+    let clear_key = km.hint_key(
+        &[crate::config::KeymapScope::TextInput],
+        &crate::keymap::KeyAction::TextClearLine,
+    );
+    let help_key = km.hint_key(
+        &[crate::config::KeymapScope::Global],
+        &crate::keymap::KeyAction::Help,
+    );
+    let cancel_key = km.hint_key(
+        &[crate::config::KeymapScope::Modal],
+        &crate::keymap::KeyAction::Cancel,
+    );
+    let foot_text = state.i18n.t_fmt(
+        "help.footer_hint",
+        &[
+            ("move", &move_keys),
+            ("page", &page_keys),
+            ("confirm", &confirm_key),
+            ("clear", &clear_key),
+            ("help", &help_key),
+            ("cancel", &cancel_key),
+        ],
+    );
     let foot_line = Line::from(Span::styled(
-        truncate_display_width(
-            &format!(" {}", ctx.t("help.footer_hint")),
-            inner.width as usize,
-        ),
+        truncate_display_width(&format!(" {foot_text}"), inner.width as usize),
         Style::default()
             .fg(ctx.theme.fg_muted)
             .bg(ctx.theme.bg_panel),

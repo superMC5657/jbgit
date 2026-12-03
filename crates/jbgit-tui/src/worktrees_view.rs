@@ -6,7 +6,7 @@
 
 use std::path::PathBuf;
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::KeyEvent;
 use jbgit_core::{GitOp, Oid, RefKind, RepoSnapshot, WorktreeBranch, WorktreeInfo};
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -376,24 +376,54 @@ pub fn worktree_command(state: &AppState, cmd: WorktreeCommand) -> Vec<Action> {
 
 /// Keyboard routing while the Worktrees modal is the topmost layer.
 pub fn route_worktrees_key(key: &KeyEvent, state: &AppState) -> Vec<Action> {
-    if key
-        .modifiers
-        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
-    {
-        return Vec::new();
-    }
-    match key.code {
-        KeyCode::Esc | KeyCode::Char('q') => vec![Action::PopModal],
-        KeyCode::Up | KeyCode::Char('k') => vec![Action::WorktreesMove(-1)],
-        KeyCode::Down | KeyCode::Char('j') => vec![Action::WorktreesMove(1)],
-        KeyCode::Home | KeyCode::Char('g') => vec![Action::WorktreesSelect(0)],
-        KeyCode::End | KeyCode::Char('G') => vec![Action::WorktreesSelect(usize::MAX)],
-        KeyCode::Enter | KeyCode::Char('o') => worktree_command(state, WorktreeCommand::Open),
-        KeyCode::Char('n' | 'a') | KeyCode::Insert => worktree_command(state, WorktreeCommand::New),
-        KeyCode::Char('l') => worktree_command(state, WorktreeCommand::ToggleLock),
-        KeyCode::Char('d') | KeyCode::Delete => worktree_command(state, WorktreeCommand::Remove),
-        KeyCode::Char('p') => worktree_command(state, WorktreeCommand::Prune),
-        KeyCode::Char('y') => worktree_command(state, WorktreeCommand::CopyPath),
+    let matched = state.config.keymap.match_key_in_scopes(
+        &[
+            crate::config::KeymapScope::Worktrees,
+            crate::config::KeymapScope::Modal,
+        ],
+        key,
+        |a| {
+            matches!(
+                a,
+                crate::keymap::KeyAction::Cancel
+                    | crate::keymap::KeyAction::ModalClose
+                    | crate::keymap::KeyAction::CursorUp
+                    | crate::keymap::KeyAction::CursorDown
+                    | crate::keymap::KeyAction::GotoTop
+                    | crate::keymap::KeyAction::GotoBottom
+                    | crate::keymap::KeyAction::Confirm
+                    | crate::keymap::KeyAction::WorktreeNew
+                    | crate::keymap::KeyAction::WorktreeToggleLock
+                    | crate::keymap::KeyAction::WorktreeRemove
+                    | crate::keymap::KeyAction::WorktreePrune
+                    | crate::keymap::KeyAction::CopyFilePath
+            )
+        },
+    );
+    match matched {
+        Some(crate::keymap::KeyAction::Cancel | crate::keymap::KeyAction::ModalClose) => {
+            vec![Action::PopModal]
+        }
+        Some(crate::keymap::KeyAction::CursorUp) => vec![Action::WorktreesMove(-1)],
+        Some(crate::keymap::KeyAction::CursorDown) => vec![Action::WorktreesMove(1)],
+        Some(crate::keymap::KeyAction::GotoTop) => vec![Action::WorktreesSelect(0)],
+        Some(crate::keymap::KeyAction::GotoBottom) => vec![Action::WorktreesSelect(usize::MAX)],
+        Some(crate::keymap::KeyAction::Confirm) => worktree_command(state, WorktreeCommand::Open),
+        Some(crate::keymap::KeyAction::WorktreeNew) => {
+            worktree_command(state, WorktreeCommand::New)
+        }
+        Some(crate::keymap::KeyAction::WorktreeToggleLock) => {
+            worktree_command(state, WorktreeCommand::ToggleLock)
+        }
+        Some(crate::keymap::KeyAction::WorktreeRemove) => {
+            worktree_command(state, WorktreeCommand::Remove)
+        }
+        Some(crate::keymap::KeyAction::WorktreePrune) => {
+            worktree_command(state, WorktreeCommand::Prune)
+        }
+        Some(crate::keymap::KeyAction::CopyFilePath) => {
+            worktree_command(state, WorktreeCommand::CopyPath)
+        }
         _ => Vec::new(),
     }
 }
@@ -571,7 +601,67 @@ pub fn render_worktrees_modal(
         }
     }
 
-    let hint = ctx.t("view.worktrees.hint").to_string();
+    let km = &state.config.keymap;
+    let hint = state.i18n.t_fmt(
+        "view.worktrees.hint",
+        &[
+            (
+                "open",
+                &km.hint_key(
+                    &[
+                        crate::config::KeymapScope::Modal,
+                        crate::config::KeymapScope::Worktrees,
+                    ],
+                    &crate::keymap::KeyAction::Confirm,
+                ),
+            ),
+            (
+                "new",
+                &km.hint_key(
+                    &[crate::config::KeymapScope::Worktrees],
+                    &crate::keymap::KeyAction::WorktreeNew,
+                ),
+            ),
+            (
+                "lock",
+                &km.hint_key(
+                    &[crate::config::KeymapScope::Worktrees],
+                    &crate::keymap::KeyAction::WorktreeToggleLock,
+                ),
+            ),
+            (
+                "remove",
+                &km.hint_key(
+                    &[crate::config::KeymapScope::Worktrees],
+                    &crate::keymap::KeyAction::WorktreeRemove,
+                ),
+            ),
+            (
+                "prune",
+                &km.hint_key(
+                    &[crate::config::KeymapScope::Worktrees],
+                    &crate::keymap::KeyAction::WorktreePrune,
+                ),
+            ),
+            (
+                "copy",
+                &km.hint_key(
+                    &[crate::config::KeymapScope::Worktrees],
+                    &crate::keymap::KeyAction::CopyFilePath,
+                ),
+            ),
+            (
+                "close",
+                &km.hint_key(
+                    &[
+                        crate::config::KeymapScope::Modal,
+                        crate::config::KeymapScope::Worktrees,
+                    ],
+                    &crate::keymap::KeyAction::Cancel,
+                ),
+            ),
+        ],
+    );
     frame.render_widget(
         Paragraph::new(Span::styled(
             truncate_to_width(&format!(" {hint}"), width),

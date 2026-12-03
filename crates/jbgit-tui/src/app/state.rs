@@ -13,9 +13,7 @@ use rustc_hash::FxHashMap;
 use crate::console_workbench::ConsoleWorkbench;
 use crate::diff_session::DiffCacheStore;
 use crate::hit_test::{HitTarget, HitTestRegistry};
-use crate::log_view::{
-    AnnotateState, FILE_HISTORY_G_WINDOW, FileHistoryState, LogWorkbench, PushDialogState,
-};
+use crate::log_view::{AnnotateState, FileHistoryState, LogWorkbench, PushDialogState};
 use crate::stage_view::CommitWorkbench;
 use crate::stash_view::StashWorkbench;
 use crate::theme::{BranchColorManager, GlyphMode, ThemePalette};
@@ -822,27 +820,12 @@ impl AppState {
         self.stage_workbench
             .flush_pending(now, &mut self.stage_syntax, syntax_enabled, effects);
         if let Some(fh) = self.modal_stack.file_history_mut()
-            && fh
-                .pending_g
-                .is_some_and(|t| now.saturating_duration_since(t) >= FILE_HISTORY_G_WINDOW)
-        {
-            fh.pending_g = None;
-            self.jump_file_history_to_log(effects);
-        }
-        if let Some(fh) = self.modal_stack.file_history_mut()
             && let Some(key) = fh.diff.flush_due(&self.diff_caches, now)
         {
             effects.push(Effect::RequestFileDiff {
                 slot: RequestSlotId::FileHistoryDiff,
                 key,
             });
-        }
-        if let Some(ann) = self.modal_stack.annotate_mut()
-            && ann
-                .pending_g
-                .is_some_and(|t| now.saturating_duration_since(t) >= FILE_HISTORY_G_WINDOW)
-        {
-            ann.pending_g = None;
         }
         if let Some(ann) = self.modal_stack.annotate_mut()
             && let Some(key) = ann.diff.flush_due(&self.diff_caches, now)

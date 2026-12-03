@@ -571,10 +571,11 @@ fn show_only_affected_changes_filters_tree_and_toggles_with_badge_key_and_config
         "{txt_off}"
     );
 
-    // Pressing `z a` toggles Show Only Affected Changes back ON.
+    // Toggling Show Only Affected Changes via Presentation / action turns it back ON.
     ts.dispatch(Action::FocusPane(PaneId::LogChangesTree));
-    ts.send_key(KeyCode::Char('z'), KeyModifiers::NONE);
-    ts.send_key(KeyCode::Char('a'), KeyModifiers::NONE);
+    ts.dispatch(Action::TogglePresentation(
+        crate::log_view::PresentationToggle::ShowOnlyAffectedChanges,
+    ));
     assert!(ts.state().log.presentation.show_only_affected_changes);
     assert_eq!(
         file_paths(&ts.state().log.details.change_rows(&ts.state().diff_caches)),
@@ -647,31 +648,28 @@ fn issue03_new_log_shortcuts_resolve_without_shadowing_across_all_presets() {
             "Space in LogBranchesTree must remain ToggleFavorite on {preset:?}"
         );
 
-        // 2. `z a` in LogCommitTable / LogChangesTree / LogDetailsDiff -> ToggleOnlyAffectedChanges.
+        // 2. `ToggleOnlyAffectedChanges` & `ToggleBranchCompareTreeDiff` remain reachable via `?` command palette
+        //    and unbound in default 3-tier keymaps (pressing `z` leaves zero pending chord).
         let key_z = KeyEvent::new(KeyCode::Char('z'), KeyModifiers::NONE);
-        let key_a = KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE);
         for pane in [
             PaneId::LogCommitTable,
             PaneId::LogChangesTree,
             PaneId::LogDetailsDiff,
         ] {
             ts.dispatch(Action::FocusPane(pane));
-            let m = check_scopes(&[key_z, key_a], ts.state());
-            assert!(
-                matches!(m, crate::keymap::MatchResult::Exact(b) if b.run == KeyAction::ToggleOnlyAffectedChanges),
-                "`z a` must resolve to ToggleOnlyAffectedChanges on {preset:?} / {pane:?}"
-            );
-            assert_eq!(
-                catalog::shortcut_for_action(
-                    ts.state(),
-                    &crate::keymap::actions::scopes_for_context(ts.state()),
-                    &KeyAction::ToggleOnlyAffectedChanges,
-                )
-                .as_deref(),
-                Some("z a"),
-                "ToggleOnlyAffectedChanges must not be shadowed on {preset:?} / {pane:?}"
-            );
+            assert!(matches!(
+                check_scopes(&[key_z], ts.state()),
+                crate::keymap::MatchResult::None
+            ));
         }
+        let help_rows = crate::keymap::build_help_rows(ts.state(), "affected");
+        assert!(help_rows.iter().any(|r| matches!(
+            r,
+            crate::keymap::HelpRow::Entry {
+                run: Some(KeyAction::ToggleOnlyAffectedChanges),
+                ..
+            }
+        )));
 
         // 3. `x` when CompareVersions is active -> SwapCompareDirection across panes.
         ts.dispatch(Action::CompareVersions {

@@ -323,8 +323,8 @@ fn repo_switcher_lists_recent_worktrees_and_submodules_and_switches() {
     let mut ts = TestSession::with_snapshot(snap.clone());
     ts.state_mut().recent_repos = RecentRepos::load(store_file);
 
-    // <A-o> opens it; the missing repository is pruned and reported.
-    ts.send_key(KeyCode::Char('o'), KeyModifiers::ALT);
+    // `O` opens it; the missing repository is pruned and reported.
+    ts.send_key(KeyCode::Char('O'), KeyModifiers::SHIFT);
     let rs = match ts.state().modal_stack.last() {
         Some(ModalLayer::RepoSwitcher(rs)) => rs.as_ref().clone(),
         other => panic!("expected switcher, got {other:?}"),
@@ -416,8 +416,8 @@ fn worktrees_modal_drives_open_lock_remove_prune_and_new() {
     let feature = snap.worktrees[1].path.clone();
     let mut ts = TestSession::with_snapshot(snap.clone());
 
-    // <A-w> opens on the current working tree.
-    ts.send_key(KeyCode::Char('w'), KeyModifiers::ALT);
+    // `W` opens on the current working tree.
+    ts.send_key(KeyCode::Char('W'), KeyModifiers::SHIFT);
     assert_eq!(worktrees_selected(&ts), 0);
     let text = screen_text(&ts.render(130, 32));
     assert!(text.contains("Working Trees"), "{text}");
@@ -682,7 +682,7 @@ fn worktrees_are_hidden_on_old_git() {
     let (_root, snap) = worktree_fixture();
     let mut ts = TestSession::with_snapshot(snap);
     ts.state_mut().git_version = GitVersion::parse("git version 2.16.2");
-    ts.send_key(KeyCode::Char('w'), KeyModifiers::ALT);
+    ts.send_key(KeyCode::Char('W'), KeyModifiers::SHIFT);
     assert!(ts.state().modal_stack.is_empty());
     assert!(
         ts.state()

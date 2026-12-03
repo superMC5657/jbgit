@@ -61,8 +61,14 @@ fn clipboard_patch_preflight_error_three_way_retry_apply_and_conflicts() {
     ts.dispatch(Action::SwitchTab(WorkspaceTab::Commit));
     let _ = ts.take_requests();
 
-    // `<A-S-p>` = Apply Patch from Clipboard.
-    ts.send_key(KeyCode::Char('p'), KeyModifiers::ALT | KeyModifiers::SHIFT);
+    // Apply Patch from Clipboard via command catalog (`?` palette).
+    ts.dispatch_many(
+        crate::keymap::catalog::execute_action(
+            &crate::keymap::KeyAction::ApplyPatchClipboard,
+            ts.state(),
+        )
+        .unwrap(),
+    );
     assert_eq!(top_apply_patch(&ts).source, PatchInput::Clipboard);
     let (key, epoch) = patch_check_request(&ts);
     assert_eq!(key.options.mode, ApplyMode::WorkingTree);
@@ -379,7 +385,7 @@ fn patch_file_prompt_completes_paths_and_opens_the_dialog() {
 
     // A missing file keeps the prompt open with an inline error.
     ts.dispatch(Action::PopModal);
-    ts.send_key(KeyCode::Char('p'), KeyModifiers::ALT);
+    ts.send_key(KeyCode::Char('p'), KeyModifiers::NONE);
     ts.type_str("nope.patch");
     ts.send_key(KeyCode::Enter, KeyModifiers::NONE);
     assert!(matches!(

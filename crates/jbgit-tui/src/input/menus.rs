@@ -2,7 +2,7 @@
 //! menus, dialogs, the branches popup, the ongoing banner, and the Stash tab.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use jbgit_core::{ConflictChoice, GitOp, OngoingStep, PaneId, WorkspaceTab};
+use jbgit_core::{ConflictChoice, GitOp, OngoingStep, PaneId};
 use ratatui::layout::Rect;
 
 use crate::app::{
@@ -135,32 +135,60 @@ pub fn route_context_menu_key(key: KeyEvent, state: &AppState) -> Vec<Action> {
     };
     let depth = *depth;
     let selected = *selected;
-    match key.code {
-        KeyCode::Esc | KeyCode::Left => vec![Action::PopModal],
-        KeyCode::Up | KeyCode::Char('k') if !items.is_empty() => {
+    let is_plain_char = !key
+        .modifiers
+        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+        && matches!(key.code, KeyCode::Char(_));
+    let matched = state.config.keymap.match_key_in_scopes(
+        &[
+            crate::config::KeymapScope::Menu,
+            crate::config::KeymapScope::Modal,
+        ],
+        &key,
+        |a| match a {
+            crate::keymap::KeyAction::GotoTop | crate::keymap::KeyAction::GotoBottom => {
+                !items.is_empty() && !is_plain_char
+            }
+            crate::keymap::KeyAction::CursorUp | crate::keymap::KeyAction::CursorDown => {
+                !items.is_empty()
+            }
+            crate::keymap::KeyAction::Cancel
+            | crate::keymap::KeyAction::NavLeft
+            | crate::keymap::KeyAction::NavRight
+            | crate::keymap::KeyAction::Confirm
+            | crate::keymap::KeyAction::ModalToggle
+            | crate::keymap::KeyAction::MenuDeleteShortcut => true,
+            _ => false,
+        },
+    );
+    match matched {
+        Some(crate::keymap::KeyAction::Cancel | crate::keymap::KeyAction::NavLeft) => {
+            vec![Action::PopModal]
+        }
+        Some(crate::keymap::KeyAction::CursorUp) if !items.is_empty() => {
             let idx =
                 crate::nav::step_selectable(items, selected, -1, false, |i| !i.is_separator());
             vec![Action::ContextMenuSetSelected { depth, idx }]
         }
-        KeyCode::Down | KeyCode::Char('j') if !items.is_empty() => {
+        Some(crate::keymap::KeyAction::CursorDown) if !items.is_empty() => {
             let idx = crate::nav::step_selectable(items, selected, 1, false, |i| !i.is_separator());
             vec![Action::ContextMenuSetSelected { depth, idx }]
         }
-        KeyCode::Home if !items.is_empty() => {
+        Some(crate::keymap::KeyAction::GotoTop) if !items.is_empty() => {
             let idx = items
                 .iter()
                 .position(|i| !i.is_separator())
                 .unwrap_or(selected);
             vec![Action::ContextMenuSetSelected { depth, idx }]
         }
-        KeyCode::End if !items.is_empty() => {
+        Some(crate::keymap::KeyAction::GotoBottom) if !items.is_empty() => {
             let idx = items
                 .iter()
                 .rposition(|i| !i.is_separator())
                 .unwrap_or(selected);
             vec![Action::ContextMenuSetSelected { depth, idx }]
         }
-        KeyCode::Right => {
+        Some(crate::keymap::KeyAction::NavRight) => {
             if items
                 .get(selected)
                 .is_some_and(|i| matches!(i.kind, ContextMenuEntryKind::Submenu(_)))
@@ -170,33 +198,40 @@ pub fn route_context_menu_key(key: KeyEvent, state: &AppState) -> Vec<Action> {
                 Vec::new()
             }
         }
-        KeyCode::Enter | KeyCode::Char(' ') => activate_top_menu_item(state, selected),
-        KeyCode::Delete => activate_menu_shortcut(state, items, depth, "Del"),
-        KeyCode::F(n)
-            if (1..=12).contains(&n)
-                && !key.modifiers.contains(KeyModifiers::CONTROL)
-                && !key.modifiers.contains(KeyModifiers::ALT)
-                && !key.modifiers.contains(KeyModifiers::SHIFT) =>
-        {
-            let target = format!("F{n}");
-            activate_menu_shortcut(state, items, depth, &target)
+        Some(crate::keymap::KeyAction::Confirm | crate::keymap::KeyAction::ModalToggle) => {
+            activate_top_menu_item(state, selected)
         }
-        KeyCode::Char(ch)
-            if !key.modifiers.contains(KeyModifiers::CONTROL)
-                && !key.modifiers.contains(KeyModifiers::ALT) =>
-        {
-            let target = ch.to_ascii_lowercase();
-            if let Some(idx) = items.iter().position(|i| {
-                !i.is_separator() && i.mnemonic.is_some_and(|m| m.to_ascii_lowercase() == target)
-            }) {
-                let mut out = vec![Action::ContextMenuSetSelected { depth, idx }];
-                out.extend(activate_top_menu_item(state, idx));
-                out
-            } else {
-                Vec::new()
+        Some(crate::keymap::KeyAction::MenuDeleteShortcut) => {
+            activate_menu_shortcut(state, items, depth, "Del")
+        }
+        _ => match key.code {
+            KeyCode::F(n)
+                if (1..=12).contains(&n)
+                    && !key.modifiers.contains(KeyModifiers::CONTROL)
+                    && !key.modifiers.contains(KeyModifiers::ALT)
+                    && !key.modifiers.contains(KeyModifiers::SHIFT) =>
+            {
+                let target = format!("F{n}");
+                activate_menu_shortcut(state, items, depth, &target)
             }
-        }
-        _ => Vec::new(),
+            KeyCode::Char(ch)
+                if !key.modifiers.contains(KeyModifiers::CONTROL)
+                    && !key.modifiers.contains(KeyModifiers::ALT) =>
+            {
+                let target = ch.to_ascii_lowercase();
+                if let Some(idx) = items.iter().position(|i| {
+                    !i.is_separator()
+                        && i.mnemonic.is_some_and(|m| m.to_ascii_lowercase() == target)
+                }) {
+                    let mut out = vec![Action::ContextMenuSetSelected { depth, idx }];
+                    out.extend(activate_top_menu_item(state, idx));
+                    out
+                } else {
+                    Vec::new()
+                }
+            }
+            _ => Vec::new(),
+        },
     }
 }
 
@@ -209,59 +244,94 @@ pub fn route_conflict_merge_key(key: &KeyEvent, state: &AppState) -> Vec<Action>
     {
         return vec![Action::ConflictInlineEditKey(*key)];
     }
-    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-    let alt = key.modifiers.contains(KeyModifiers::ALT);
     let path = state
         .modal_stack
         .conflict_merge()
         .map(|cm| cm.path.clone())
         .unwrap_or_default();
-    match key.code {
-        KeyCode::Esc => vec![Action::PopModal],
-        KeyCode::Enter => vec![Action::ConflictSaveAndStage],
-        KeyCode::Char('s') if ctrl => vec![Action::ConflictSaveAndStage],
-        KeyCode::Down | KeyCode::Char('j') if !ctrl && !alt => vec![Action::ConflictScroll(1)],
-        KeyCode::Up | KeyCode::Char('k') if !ctrl && !alt => vec![Action::ConflictScroll(-1)],
-        KeyCode::Left | KeyCode::Char('h') if !ctrl && !alt => {
-            vec![Action::ConflictHorizontalScroll(-4)]
+    let matched = state.config.keymap.match_key_in_scopes(
+        &[
+            crate::config::KeymapScope::Conflict,
+            crate::config::KeymapScope::Modal,
+        ],
+        key,
+        |a| {
+            matches!(
+                a,
+                crate::keymap::KeyAction::Cancel
+                    | crate::keymap::KeyAction::ConflictSaveStage
+                    | crate::keymap::KeyAction::CursorDown
+                    | crate::keymap::KeyAction::CursorUp
+                    | crate::keymap::KeyAction::NavLeft
+                    | crate::keymap::KeyAction::NavRight
+                    | crate::keymap::KeyAction::PageDown
+                    | crate::keymap::KeyAction::PageUp
+                    | crate::keymap::KeyAction::ConflictNextBlock
+                    | crate::keymap::KeyAction::FocusNext
+                    | crate::keymap::KeyAction::ConflictPrevBlock
+                    | crate::keymap::KeyAction::FocusPrev
+                    | crate::keymap::KeyAction::ConflictAutoResolve
+                    | crate::keymap::KeyAction::ConflictToggleBase
+                    | crate::keymap::KeyAction::ConflictChooseOurs
+                    | crate::keymap::KeyAction::ConflictChooseTheirs
+                    | crate::keymap::KeyAction::ConflictChooseBoth
+                    | crate::keymap::KeyAction::ConflictChooseNeither
+                    | crate::keymap::KeyAction::ConflictChooseUnresolved
+                    | crate::keymap::KeyAction::ConflictInlineEdit
+                    | crate::keymap::KeyAction::ConflictAcceptAllOurs
+                    | crate::keymap::KeyAction::ConflictAcceptAllTheirs
+                    | crate::keymap::KeyAction::ConflictMergetool
+                    | crate::keymap::KeyAction::ConflictExternalMergetool
+                    | crate::keymap::KeyAction::EditFile
+            )
+        },
+    );
+    match matched {
+        Some(crate::keymap::KeyAction::Cancel) => vec![Action::PopModal],
+        Some(crate::keymap::KeyAction::ConflictSaveStage) => vec![Action::ConflictSaveAndStage],
+        Some(crate::keymap::KeyAction::CursorDown) => vec![Action::ConflictScroll(1)],
+        Some(crate::keymap::KeyAction::CursorUp) => vec![Action::ConflictScroll(-1)],
+        Some(crate::keymap::KeyAction::NavLeft) => vec![Action::ConflictHorizontalScroll(-4)],
+        Some(crate::keymap::KeyAction::NavRight) => vec![Action::ConflictHorizontalScroll(4)],
+        Some(crate::keymap::KeyAction::PageDown) => vec![Action::ConflictScroll(10)],
+        Some(crate::keymap::KeyAction::PageUp) => vec![Action::ConflictScroll(-10)],
+        Some(crate::keymap::KeyAction::ConflictNextBlock | crate::keymap::KeyAction::FocusNext) => {
+            vec![Action::ConflictSelectBlock(1)]
         }
-        KeyCode::Right | KeyCode::Char('l') if !ctrl && !alt => {
-            vec![Action::ConflictHorizontalScroll(4)]
-        }
-        KeyCode::PageDown => vec![Action::ConflictScroll(10)],
-        KeyCode::PageUp => vec![Action::ConflictScroll(-10)],
-        KeyCode::Char('n') | KeyCode::Tab if !ctrl && !alt => vec![Action::ConflictSelectBlock(1)],
-        KeyCode::Char('p') | KeyCode::BackTab if !ctrl && !alt => {
+        Some(crate::keymap::KeyAction::ConflictPrevBlock | crate::keymap::KeyAction::FocusPrev) => {
             vec![Action::ConflictSelectBlock(-1)]
         }
-        KeyCode::Char('a') if !ctrl && !alt => vec![Action::ConflictApplyNonConflicting],
-        KeyCode::Char('b') if !ctrl && !alt => vec![Action::ConflictToggleBase],
-        KeyCode::Char('1' | 'y') if !ctrl && !alt => {
+        Some(crate::keymap::KeyAction::ConflictAutoResolve) => {
+            vec![Action::ConflictApplyNonConflicting]
+        }
+        Some(crate::keymap::KeyAction::ConflictToggleBase) => vec![Action::ConflictToggleBase],
+        Some(crate::keymap::KeyAction::ConflictChooseOurs) => {
             vec![Action::ConflictApplyChoice(ConflictChoice::Ours)]
         }
-        KeyCode::Char('2' | 't') if !ctrl && !alt => {
+        Some(crate::keymap::KeyAction::ConflictChooseTheirs) => {
             vec![Action::ConflictApplyChoice(ConflictChoice::Theirs)]
         }
-        KeyCode::Char('3' | 'B') if !ctrl && !alt => {
+        Some(crate::keymap::KeyAction::ConflictChooseBoth) => {
             vec![Action::ConflictApplyChoice(ConflictChoice::BothOursFirst)]
         }
-        KeyCode::Char('4' | 'd') if !ctrl && !alt => {
+        Some(crate::keymap::KeyAction::ConflictChooseNeither) => {
             vec![Action::ConflictApplyChoice(ConflictChoice::Neither)]
         }
-        KeyCode::Char('0' | 'x' | 'u') if !ctrl && !alt => {
+        Some(crate::keymap::KeyAction::ConflictChooseUnresolved) => {
             vec![Action::ConflictApplyChoice(ConflictChoice::Unresolved)]
         }
-        KeyCode::Char('e') if !ctrl && !alt => vec![Action::ConflictStartInlineEdit],
-        KeyCode::Char('Y') if !ctrl && !alt => {
+        Some(crate::keymap::KeyAction::ConflictInlineEdit) => vec![Action::ConflictStartInlineEdit],
+        Some(crate::keymap::KeyAction::ConflictAcceptAllOurs) => {
             vec![Action::ConflictAcceptAll(ConflictChoice::Ours)]
         }
-        KeyCode::Char('T') if !ctrl && !alt => {
+        Some(crate::keymap::KeyAction::ConflictAcceptAllTheirs) => {
             vec![Action::ConflictAcceptAll(ConflictChoice::Theirs)]
         }
-        KeyCode::Char('m') if !ctrl && !alt && !path.is_empty() => {
-            vec![Action::OpenExternalMergetool(path)]
-        }
-        KeyCode::Char('E') if !ctrl && !alt && !path.is_empty() => {
+        Some(
+            crate::keymap::KeyAction::ConflictMergetool
+            | crate::keymap::KeyAction::ConflictExternalMergetool,
+        ) if !path.is_empty() => vec![Action::OpenExternalMergetool(path)],
+        Some(crate::keymap::KeyAction::EditFile) if !path.is_empty() => {
             vec![Action::OpenExternalEditorFile(Some(path))]
         }
         _ => Vec::new(),
@@ -269,28 +339,64 @@ pub fn route_conflict_merge_key(key: &KeyEvent, state: &AppState) -> Vec<Action>
 }
 
 /// Keyboard routing for the multi-file Conflict Queue modal.
-pub fn route_conflict_queue_key(key: &KeyEvent) -> Vec<Action> {
-    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-    let alt = key.modifiers.contains(KeyModifiers::ALT);
-    match key.code {
-        KeyCode::Esc => vec![Action::PopModal],
-        KeyCode::Down | KeyCode::Char('j') if !ctrl && !alt => vec![Action::ConflictQueueMove(1)],
-        KeyCode::Up | KeyCode::Char('k') if !ctrl && !alt => vec![Action::ConflictQueueMove(-1)],
-        KeyCode::PageDown => vec![Action::ConflictQueueMove(10)],
-        KeyCode::PageUp => vec![Action::ConflictQueueMove(-10)],
-        KeyCode::Home | KeyCode::Char('g') if !ctrl && !alt => vec![Action::ConflictQueueSelect(0)],
-        KeyCode::End | KeyCode::Char('G') if !ctrl && !alt => {
+pub fn route_conflict_queue_key(key: &KeyEvent, state: &AppState) -> Vec<Action> {
+    let matched = state.config.keymap.match_key_in_scopes(
+        &[
+            crate::config::KeymapScope::Conflict,
+            crate::config::KeymapScope::Modal,
+        ],
+        key,
+        |a| {
+            matches!(
+                a,
+                crate::keymap::KeyAction::Cancel
+                    | crate::keymap::KeyAction::CursorDown
+                    | crate::keymap::KeyAction::CursorUp
+                    | crate::keymap::KeyAction::PageDown
+                    | crate::keymap::KeyAction::PageUp
+                    | crate::keymap::KeyAction::GotoTop
+                    | crate::keymap::KeyAction::GotoBottom
+                    | crate::keymap::KeyAction::ModalToggle
+                    | crate::keymap::KeyAction::ConflictAutoResolve
+                    | crate::keymap::KeyAction::ConflictSaveStage
+                    | crate::keymap::KeyAction::ConflictMergetool
+                    | crate::keymap::KeyAction::ConflictChooseOurs
+                    | crate::keymap::KeyAction::ConflictChooseTheirs
+                    | crate::keymap::KeyAction::ConflictRevertResolved
+                    | crate::keymap::KeyAction::ConflictExternalMergetool
+            )
+        },
+    );
+    match matched {
+        Some(crate::keymap::KeyAction::Cancel) => vec![Action::PopModal],
+        Some(crate::keymap::KeyAction::CursorDown) => vec![Action::ConflictQueueMove(1)],
+        Some(crate::keymap::KeyAction::CursorUp) => vec![Action::ConflictQueueMove(-1)],
+        Some(crate::keymap::KeyAction::PageDown) => vec![Action::ConflictQueueMove(10)],
+        Some(crate::keymap::KeyAction::PageUp) => vec![Action::ConflictQueueMove(-10)],
+        Some(crate::keymap::KeyAction::GotoTop) => vec![Action::ConflictQueueSelect(0)],
+        Some(crate::keymap::KeyAction::GotoBottom) => {
             vec![Action::ConflictQueueSelect(usize::MAX)]
         }
-        KeyCode::Char(' ') if !ctrl && !alt => vec![Action::ConflictQueueToggleSelect],
-        KeyCode::Char('a') if !alt => vec![Action::ConflictQueueToggleSelectAll],
-        KeyCode::Enter | KeyCode::Char('m') if !ctrl && !alt => {
-            vec![Action::ConflictQueueMergeSelected]
+        Some(crate::keymap::KeyAction::ModalToggle) => vec![Action::ConflictQueueToggleSelect],
+        Some(crate::keymap::KeyAction::ConflictAutoResolve) => {
+            vec![Action::ConflictQueueToggleSelectAll]
         }
-        KeyCode::Char('y') if !ctrl && !alt => vec![Action::ConflictQueueAcceptSide(true)],
-        KeyCode::Char('t') if !ctrl && !alt => vec![Action::ConflictQueueAcceptSide(false)],
-        KeyCode::Char('r') if !ctrl && !alt => vec![Action::ConflictQueueRevertResolved],
-        KeyCode::Char('M') if !ctrl && !alt => vec![Action::ConflictQueueMergetool],
+        Some(
+            crate::keymap::KeyAction::ConflictSaveStage
+            | crate::keymap::KeyAction::ConflictMergetool,
+        ) => vec![Action::ConflictQueueMergeSelected],
+        Some(crate::keymap::KeyAction::ConflictChooseOurs) => {
+            vec![Action::ConflictQueueAcceptSide(true)]
+        }
+        Some(crate::keymap::KeyAction::ConflictChooseTheirs) => {
+            vec![Action::ConflictQueueAcceptSide(false)]
+        }
+        Some(crate::keymap::KeyAction::ConflictRevertResolved) => {
+            vec![Action::ConflictQueueRevertResolved]
+        }
+        Some(crate::keymap::KeyAction::ConflictExternalMergetool) => {
+            vec![Action::ConflictQueueMergetool]
+        }
         _ => Vec::new(),
     }
 }
@@ -636,43 +742,6 @@ pub fn route_overlay_and_stash_click(
         _ => return None,
     };
     Some(actions)
-}
-
-/// Stash tab structural fallbacks (after dynamic keymap routing).
-pub fn route_stash_fallback_key(key: &KeyEvent, state: &AppState) -> Vec<Action> {
-    if state.active_tab != WorkspaceTab::Stash
-        || key.modifiers.contains(KeyModifiers::CONTROL)
-        || key.modifiers.contains(KeyModifiers::ALT)
-    {
-        return Vec::new();
-    }
-    match state.focused_pane {
-        PaneId::StashList => match key.code {
-            KeyCode::PageDown => vec![Action::StashMove(10)],
-            KeyCode::PageUp => vec![Action::StashMove(-10)],
-            KeyCode::Enter | KeyCode::Right => vec![Action::FocusPane(PaneId::StashDiffPreview)],
-            _ => Vec::new(),
-        },
-        PaneId::StashDiffPreview => {
-            let shift = key.modifiers.contains(KeyModifiers::SHIFT);
-            match key.code {
-                KeyCode::Left if shift => vec![Action::DiffScrollHoriz(DiffScope::Stash, -16)],
-                KeyCode::Right if shift => vec![Action::DiffScrollHoriz(DiffScope::Stash, 16)],
-                KeyCode::Right => vec![Action::ChangesExpand(ChangesHost::Stash, true)],
-                KeyCode::Left => vec![Action::ChangesExpand(ChangesHost::Stash, false)],
-                KeyCode::PageDown | KeyCode::Char(' ') => {
-                    vec![Action::DiffScroll(DiffScope::Stash, 10)]
-                }
-                KeyCode::PageUp => vec![Action::DiffScroll(DiffScope::Stash, -10)],
-                KeyCode::Esc if state.stash.diff().search.active => {
-                    vec![Action::DiffSearchClose(DiffScope::Stash)]
-                }
-                KeyCode::Esc => vec![Action::FocusPane(PaneId::StashList)],
-                _ => Vec::new(),
-            }
-        }
-        _ => Vec::new(),
-    }
 }
 
 pub(crate) fn keyboard_context_menu(state: &AppState) -> Option<Vec<Action>> {

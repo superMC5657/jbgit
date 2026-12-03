@@ -155,7 +155,7 @@ fn annotate_entry_points_menus_and_alt_g_open_blame_modal() {
     assert!(ann_item.is_enabled());
     assert_eq!(ann_item.shortcut.as_deref(), Some("b"));
 
-    ts.send_key(KeyCode::Char('g'), KeyModifiers::ALT);
+    ts.send_key(KeyCode::Char('b'), KeyModifiers::NONE);
     assert!(matches!(
         ts.state().modal_stack.last(),
         Some(ModalLayer::Annotate(ann))
@@ -169,9 +169,9 @@ fn annotate_entry_points_menus_and_alt_g_open_blame_modal() {
     ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
     assert!(ts.state().modal_stack.is_empty());
 
-    // LogDetailsDiff + <A-g>
+    // LogDetailsDiff + `b`
     ts.dispatch(Action::FocusPane(PaneId::LogDetailsDiff));
-    ts.send_key(KeyCode::Char('g'), KeyModifiers::ALT);
+    ts.send_key(KeyCode::Char('b'), KeyModifiers::NONE);
     assert!(ts.state().modal_stack.annotate().is_some());
     ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
 
@@ -228,7 +228,7 @@ fn annotate_entry_points_menus_and_alt_g_open_blame_modal() {
 
     ts.dispatch(Action::SelectCommitStageRow(tracked_idx));
     let _ = ts.take_requests();
-    ts.send_key(KeyCode::Char('g'), KeyModifiers::ALT);
+    ts.send_key(KeyCode::Char('b'), KeyModifiers::NONE);
     assert!(matches!(
         ts.state().modal_stack.last(),
         Some(ModalLayer::Annotate(ann)) if ann.key.path == "src/auth.rs" && ann.key.rev.is_none()
@@ -430,32 +430,11 @@ fn annotate_renders_hunk_dedup_uncommitted_toggles_prev_rev_diff_goto_and_errors
         crate::log_view::AnnotateFocus::Code
     );
 
-    // Single 'g' timeout ONLY clears pending_g in Annotate (must NOT close modal or jump to Log)
+    // Single 'g' immediately jumps back to line 0 in Annotate (without closing modal or jumping to Log)
     ts.send_key(KeyCode::Char('j'), KeyModifiers::NONE);
     assert_eq!(ts.state().modal_stack.annotate().unwrap().cursor, 1);
     ts.send_key(KeyCode::Char('g'), KeyModifiers::NONE);
-    assert!(
-        ts.state()
-            .modal_stack
-            .annotate()
-            .unwrap()
-            .pending_g
-            .is_some()
-    );
-    ts.advance_by(crate::log_view::FILE_HISTORY_G_WINDOW);
     assert!(ts.state().modal_stack.annotate().is_some());
-    assert!(
-        ts.state()
-            .modal_stack
-            .annotate()
-            .unwrap()
-            .pending_g
-            .is_none()
-    );
-
-    // Double 'gg' jumps back to line 0
-    ts.send_key(KeyCode::Char('g'), KeyModifiers::NONE);
-    ts.send_key(KeyCode::Char('g'), KeyModifiers::NONE);
     assert_eq!(ts.state().modal_stack.annotate().unwrap().cursor, 0);
 
     // Enter on uncommitted line sets notice; Enter on c2 jumps to Log

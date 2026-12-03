@@ -392,14 +392,14 @@ fn alt_u_runs_update_project_in_every_preset_and_jetbrains_ctrl_t_stays_pull() {
         ] {
             ts.dispatch(Action::SwitchTab(tab));
             ts.dispatch(Action::FocusPane(pane));
-            let k = KeyEvent::new(KeyCode::Char('u'), KeyModifiers::ALT);
+            let k = KeyEvent::new(KeyCode::Char('U'), KeyModifiers::SHIFT);
             let m = check_scopes(&[k], ts.state());
             assert!(
                 matches!(m, crate::keymap::MatchResult::Exact(b) if b.run == KeyAction::UpdateProject),
-                "<A-u> on {preset:?} / {tab:?}"
+                "`U` on {preset:?} / {tab:?}"
             );
         }
-        ts.send_key(KeyCode::Char('u'), KeyModifiers::ALT);
+        ts.send_key(KeyCode::Char('U'), KeyModifiers::SHIFT);
         assert_eq!(
             ts.take_git_ops(),
             vec![GitOp::UpdateProject {

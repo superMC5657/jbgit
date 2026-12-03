@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use jbgit_core::{
     DEFAULT_FILE_HISTORY_LIMIT, DetailsKey, DiffContext, FileChange, FileDiff, FileDiffKey,
@@ -10,9 +10,6 @@ use jbgit_core::{
 use crate::app::ScrollViewport;
 use crate::diff_session::{DiffCacheStore, DiffRow, DiffSession};
 use crate::syntax::{HighlightedDiff, HighlightedFile};
-
-/// Chord window in `ModalLayer::FileHistory` to disambiguate `gg` (jump to top) from `g` (locate in log).
-pub const FILE_HISTORY_G_WINDOW: Duration = Duration::from_millis(350);
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum FileHistoryFocus {
@@ -39,7 +36,6 @@ pub struct FileHistoryState {
     pub compare_with_local: bool,
     pub focus: FileHistoryFocus,
     pub diff: DiffSession,
-    pub pending_g: Option<Instant>,
     pub range_diff: Option<(Oid, Arc<FileDiff>)>,
     pub range_syntax: Option<(Oid, Arc<HighlightedDiff>)>,
     /// Inline fuzzy search over history commits (`/` when Commits pane focused).
@@ -87,7 +83,6 @@ impl FileHistoryState {
             compare_with_local: false,
             focus: FileHistoryFocus::Commits,
             diff: DiffSession::from_prefs(diff_context, diff_whitespace, diff_soft_wrap),
-            pending_g: None,
             range_diff: None,
             range_syntax: None,
             search_active: false,
@@ -391,13 +386,7 @@ impl FileHistoryState {
     }
 
     pub fn next_deadline(&self) -> Option<Instant> {
-        [
-            self.diff.next_deadline(),
-            self.pending_g.map(|t| t + FILE_HISTORY_G_WINDOW),
-        ]
-        .into_iter()
-        .flatten()
-        .min()
+        self.diff.next_deadline()
     }
 
     fn apply_selection(&mut self, next: usize, extend: bool) {

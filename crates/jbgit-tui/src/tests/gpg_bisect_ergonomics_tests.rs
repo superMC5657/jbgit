@@ -597,7 +597,8 @@ fn issue_14_keymaps_and_i18n_have_no_conflicts_across_all_presets() {
                 .any(|b| b.on.as_slice() == ["B"] && b.run != KeyAction::ToggleBranchesPopup),
             "preset {preset:?}: [diff] must not bind `B` and shadow [global] toggle_branches_popup"
         );
-        // Verify Bisect global shortcuts are bound in every preset.
+        // Verify Bisect actions are registered in `?` command palette across every preset.
+        let adv = crate::keymap::catalog::advanced_tool_actions(&km);
         for ka in [
             KeyAction::BisectGood,
             KeyAction::BisectBad,
@@ -605,9 +606,8 @@ fn issue_14_keymaps_and_i18n_have_no_conflicts_across_all_presets() {
             KeyAction::BisectReset,
         ] {
             assert!(
-                km.primary_key_for(&[crate::config::KeymapScope::Global], &ka)
-                    .is_some(),
-                "preset {preset:?}: missing global keybinding for {ka:?}"
+                adv.contains(&ka),
+                "preset {preset:?}: missing {ka:?} in advanced_tool_actions"
             );
         }
     }
