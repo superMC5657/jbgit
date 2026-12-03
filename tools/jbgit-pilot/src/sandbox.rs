@@ -358,7 +358,7 @@ fn init_multi_repo_scenario(dir: &Path, wt_dir: &Path, b_dir: &Path) -> Result<(
 }
 
 /// Seeds `recent-repos.toml` in the isolated config dir with `repos`
-/// (newest first) so the repository switcher (`Alt+O`) lists them.
+/// (newest first) so the repository switcher (`O`) lists them.
 pub fn write_recent_repos(cfg_dir: &Path, repos: &[PathBuf]) -> Result<()> {
     fs::create_dir_all(cfg_dir)?;
     let mut body = String::new();
