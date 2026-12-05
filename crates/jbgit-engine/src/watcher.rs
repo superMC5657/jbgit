@@ -7,8 +7,12 @@ use std::time::{Duration, Instant};
 
 use git2::Repository;
 use jbgit_core::RefreshScope;
-use notify::RecursiveMode;
-use notify_debouncer_mini::{DebouncedEvent, DebouncedEventKind, Debouncer, new_debouncer};
+use notify::event::{AccessKind, AccessMode};
+use notify::{Event, EventHandler, EventKind, PathsMut, RecursiveMode, Watcher, WatcherKind};
+use notify_debouncer_mini::{
+    Config as DebouncerConfig, DebounceEventHandler, DebouncedEvent, DebouncedEventKind, Debouncer,
+    new_debouncer_opt,
+};
 
 use crate::error::EngineError;
 use crate::probe::RepoLocation;
@@ -116,12 +120,85 @@ impl Drop for MutationToken {
     }
 }
 
+/// Returns `true` for filesystem events that may represent a mutation.
+///
+/// Linux `inotify` enables `IN_OPEN` and `IN_CLOSE_NOWRITE` in its default
+/// watch mask (`EventKind::Access(AccessKind::Open(_))` and
+/// `AccessKind::Close(AccessMode::Read)`), which `notify-debouncer-mini`
+/// otherwise folds into `DebouncedEventKind::Any`. Filtering non-write access
+/// events prevents read-only snapshot/status refreshes (opening `.git/HEAD`,
+/// `.git/refs/*`, `.git/index`, or worktree files) from re-triggering the
+/// watcher in a feedback loop, while preserving `AccessKind::Close(Write)`
+/// (`IN_CLOSE_WRITE`).
+fn is_mutating_notify_event(event: &Event) -> bool {
+    !matches!(
+        event.kind,
+        EventKind::Access(kind) if !matches!(kind, AccessKind::Close(AccessMode::Write))
+    )
+}
+
+/// [`Watcher`] wrapper that drops non-mutating access events before they reach
+/// `notify-debouncer-mini`.
+struct MutatingEventWatcher {
+    inner: notify::RecommendedWatcher,
+}
+
+impl Watcher for MutatingEventWatcher {
+    fn new<F: EventHandler>(mut event_handler: F, config: notify::Config) -> notify::Result<Self>
+    where
+        Self: Sized,
+    {
+        let inner = notify::RecommendedWatcher::new(
+            move |res: notify::Result<Event>| match res {
+                Ok(ev) if !is_mutating_notify_event(&ev) => {}
+                other => event_handler.handle_event(other),
+            },
+            config,
+        )?;
+        Ok(Self { inner })
+    }
+
+    fn watch(&mut self, path: &Path, recursive_mode: RecursiveMode) -> notify::Result<()> {
+        self.inner.watch(path, recursive_mode)
+    }
+
+    fn unwatch(&mut self, path: &Path) -> notify::Result<()> {
+        self.inner.unwatch(path)
+    }
+
+    fn paths_mut<'me>(&'me mut self) -> Box<dyn PathsMut + 'me> {
+        self.inner.paths_mut()
+    }
+
+    fn configure(&mut self, option: notify::Config) -> notify::Result<bool> {
+        self.inner.configure(option)
+    }
+
+    fn kind() -> WatcherKind
+    where
+        Self: Sized,
+    {
+        notify::RecommendedWatcher::kind()
+    }
+}
+
+fn new_mutating_debouncer<F: DebounceEventHandler>(
+    timeout: Duration,
+    event_handler: F,
+) -> Result<Debouncer<MutatingEventWatcher>, EngineError> {
+    new_debouncer_opt::<F, MutatingEventWatcher>(
+        DebouncerConfig::default().with_timeout(timeout),
+        event_handler,
+    )
+    .map_err(|e| EngineError::Watcher(e.to_string()))
+}
+
 /// Dual-cadence debounced repository watcher:
 /// - `.git/` metadata (`HEAD`, `refs/`, `packed-refs`, `index`, `MERGE_HEAD`, etc.): 100ms
 /// - Worktree files (filtering `.git/`, `target/`, `node_modules/`, `.gitignore`): 250ms
 pub struct RepoWatcher {
-    _git_debouncer: Debouncer<notify::RecommendedWatcher>,
-    _worktree_debouncer: Option<Debouncer<notify::RecommendedWatcher>>,
+    _git_debouncer: Debouncer<MutatingEventWatcher>,
+    _worktree_debouncer: Option<Debouncer<MutatingEventWatcher>>,
 }
 
 impl RepoWatcher {
@@ -140,7 +217,7 @@ impl RepoWatcher {
         let guard_git = Arc::clone(&guard);
         let on_refresh_git = on_refresh.clone();
 
-        let mut git_debouncer = new_debouncer(
+        let mut git_debouncer = new_mutating_debouncer(
             Duration::from_millis(100),
             move |res: Result<Vec<DebouncedEvent>, notify::Error>| {
                 if let Ok(events) = res {
@@ -164,8 +241,7 @@ impl RepoWatcher {
                     }
                 }
             },
-        )
-        .map_err(|e| EngineError::Watcher(e.to_string()))?;
+        )?;
 
         // Kept recursive on purpose: Windows `ReadDirectoryChangesW` watches a whole
         // tree (it cannot exclude `objects/`), entries such as `MERGE_HEAD` or
@@ -192,7 +268,7 @@ impl RepoWatcher {
             let guard_wt = Arc::clone(&guard);
             let on_refresh_wt = on_refresh;
 
-            let mut wt_debouncer = new_debouncer(
+            let mut wt_debouncer = new_mutating_debouncer(
                 Duration::from_millis(250),
                 move |res: Result<Vec<DebouncedEvent>, notify::Error>| {
                     if let Ok(events) = res {
@@ -206,8 +282,7 @@ impl RepoWatcher {
                         }
                     }
                 },
-            )
-            .map_err(|e| EngineError::Watcher(e.to_string()))?;
+            )?;
 
             wt_debouncer
                 .watcher()
@@ -930,6 +1005,85 @@ mod tests {
                 common
             ),
             RefreshScope::None
+        );
+    }
+
+    #[test]
+    fn non_write_access_events_are_filtered_out() {
+        use notify::event::{CreateKind, DataChange, ModifyKind, RemoveKind};
+
+        assert!(!is_mutating_notify_event(&Event::new(EventKind::Access(
+            AccessKind::Open(AccessMode::Any),
+        ))));
+        assert!(!is_mutating_notify_event(&Event::new(EventKind::Access(
+            AccessKind::Close(AccessMode::Read),
+        ))));
+        assert!(!is_mutating_notify_event(&Event::new(EventKind::Access(
+            AccessKind::Read,
+        ))));
+        assert!(!is_mutating_notify_event(&Event::new(EventKind::Access(
+            AccessKind::Any,
+        ))));
+
+        assert!(is_mutating_notify_event(&Event::new(EventKind::Access(
+            AccessKind::Close(AccessMode::Write),
+        ))));
+        assert!(is_mutating_notify_event(&Event::new(EventKind::Modify(
+            ModifyKind::Data(DataChange::Any),
+        ))));
+        assert!(is_mutating_notify_event(&Event::new(EventKind::Create(
+            CreateKind::File,
+        ))));
+        assert!(is_mutating_notify_event(&Event::new(EventKind::Remove(
+            RemoveKind::File,
+        ))));
+        assert!(is_mutating_notify_event(&Event::new(EventKind::Any)));
+    }
+
+    #[test]
+    fn reading_git_metadata_does_not_trigger_repo_watcher() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().to_path_buf();
+        let repo = Repository::init(&root).unwrap();
+        let workdir = repo.workdir().unwrap().to_path_buf();
+        std::fs::write(workdir.join("a.txt"), "hello\n").unwrap();
+        let mut idx = repo.index().unwrap();
+        idx.add_path(Path::new("a.txt")).unwrap();
+        idx.write().unwrap();
+        let tree_id = idx.write_tree().unwrap();
+        let tree = repo.find_tree(tree_id).unwrap();
+        let sig = git2::Signature::now("Test", "t@example.com").unwrap();
+        repo.commit(Some("HEAD"), &sig, &sig, "init", &tree, &[])
+            .unwrap();
+        drop(tree);
+        drop(idx);
+        drop(repo);
+
+        let loc = RepoLocation::discover(&workdir).unwrap();
+        let guard = Arc::new(MutationGuard::new());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _watcher = RepoWatcher::start(loc.clone(), guard, move |scope| {
+            let _ = tx.send(scope);
+        })
+        .unwrap();
+
+        // Read metadata and worktree files repeatedly; none of these opens/reads
+        // may trigger an external refresh notification.
+        for _ in 0..3 {
+            let _ = std::fs::read(loc.git_dir.join("HEAD"));
+            let _ = std::fs::read(loc.git_dir.join("index"));
+            if let Ok(entries) = std::fs::read_dir(loc.git_dir.join("refs/heads")) {
+                for entry in entries.flatten() {
+                    let _ = std::fs::read(entry.path());
+                }
+            }
+            let _ = std::fs::read(loc.workdir.join("a.txt"));
+        }
+
+        let got = rx.recv_timeout(Duration::from_millis(400));
+        assert!(
+            got.is_err(),
+            "read-only file opens must not emit watcher refresh: {got:?}"
         );
     }
 }

@@ -427,12 +427,13 @@ fn build_single_details(
                 .graph
                 .cached
                 .as_ref()
+                .filter(|c| std::sync::Arc::ptr_eq(&c.snapshot, snap))
                 .and_then(|c| c.ref_kind_by_name.get(n).copied())
                 .or_else(|| snap.refs.iter().find(|r| r.name == n).map(|r| r.kind))
         };
         let branches: Vec<&str> = names
             .iter()
-            .filter(|n| kind_of(n) != Some(RefKind::Tag))
+            .filter(|n| matches!(kind_of(n), Some(kind) if kind != RefKind::Tag))
             .map(String::as_str)
             .collect();
         let tags: Vec<&str> = names

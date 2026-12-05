@@ -154,18 +154,27 @@ impl DetailsPaneState {
         .min()
     }
 
+    /// Invalidates the per-snapshot containing-branch memo and any in-flight
+    /// walk while keeping the last resolved `containing` tuple as a display
+    /// fallback until the refreshed walk completes, preventing the Branches row
+    /// from blinking out on snapshot reloads.
     pub fn reset_containing(&mut self) {
-        self.containing = None;
         self.containing_cache.clear();
         self.containing_slot.invalidate();
     }
 
     pub fn request_containing_branches(&mut self, oid: Oid) -> Option<EpochToken> {
-        if self.pending.is_some() || self.containing.as_ref().is_some_and(|(o, _)| *o == oid) {
+        if self.pending.is_some() {
             return None;
         }
-        if let Some(names) = self.containing_cache.get(&oid).cloned() {
-            self.containing = Some((oid, names));
+        if let Some(names) = self.containing_cache.get(&oid) {
+            if !self
+                .containing
+                .as_ref()
+                .is_some_and(|(o, cur)| *o == oid && cur == names)
+            {
+                self.containing = Some((oid, names.clone()));
+            }
             return None;
         }
         self.containing_slot.begin_token(oid)
