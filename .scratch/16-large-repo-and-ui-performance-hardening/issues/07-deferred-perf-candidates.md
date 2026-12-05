@@ -24,8 +24,9 @@ Priority: P2
 
 ## 2. 产品决策（非性能项）
 
-- **`recurse_untracked_dirs` 默认值**（`scan_config.rs`，当前 `StatusScanMode::Always`）：改为 `Auto` 会改变未跟踪目录在变更列表中的展示方式（目录折叠 vs 逐文件列出），需要产品层面决定，不作为性能修复处理。
+- **`recurse_untracked_dirs` 默认值**（`scan_config.rs`、`jbgit.default.toml`，当前 `StatusScanMode::Always` / `"always"`）：**已拍板确认维持默认 `"always"`**——默认始终逐文件展开未跟踪目录以对齐直觉与 IDEA 体验；遇到超大规模未跟踪目录的仓库可通过 `jbgit.toml` 手动设为 `"auto"`。
 
 ## Comments
 
 - **2026-11-28**：随 Spec 16 范围修订创建，汇总 `03` / `04` / `06` 中暂缓的候选项。
+- **2026-12-05**：已确认 `recurse_untracked_dirs` 默认值维持 `"always"`（`StatusScanMode::Always`）；其余 8 项性能候选项保持按需评估（`needs-triage`）。

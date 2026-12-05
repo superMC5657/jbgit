@@ -1,6 +1,6 @@
-# Spec: Full Keyboard Reachability, Three-Tier Default Keymap & 27-Scope TOML Keybinding System
+# Spec 17: Full Keyboard Reachability, Three-Tier Default Keymap & 27-Scope TOML Keybinding System
 
-- **Feature Slug**: `toml-driven-keymap`
+- **Feature Slug**: `17-toml-driven-keymap`
 - **Baseline Commit**: `32ece56` (`fix(engine,tui): apply rustfmt and stabilize repo switcher filter test`)
 - **Covered Commits**: `0e51f58` (`feat(tui,docs): make all UI actions and splitters fully keyboard-reachable`) + `HEAD` (`feat(tui,docs): redesign default keymap and make all 27 scopes TOML-driven`)
 
