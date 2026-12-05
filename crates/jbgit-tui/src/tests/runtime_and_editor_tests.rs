@@ -1773,6 +1773,204 @@ fn commit_tab_diff_lru_cache_invalidation_debounce_and_effect_coalescing() {
     )));
 }
 
+#[test]
+fn commit_tab_diff_preview_keeps_stale_diff_across_reloads_without_loading_flicker() {
+    let mut ts = TestSession::new(super::test_state(".".into()));
+    ts.host.defer_async_jobs = true;
+    ts.dispatch(Action::SwitchTab(WorkspaceTab::Commit));
+    ts.dispatch(Action::StageToggleGroupByDir);
+
+    let make_stage_diff = |path: &str, local_body: &[u8]| {
+        let vcs = b"fn x() {\n    let a = 1;\n    let b = 2;\n}\n";
+        let staged = b"fn x() {\n    let a = 1;\n    let b = 2;\n}\n";
+        let tracker = jbgit_core::StageLineTracker::new(vcs, staged, local_body);
+        let (hunks, is_truncated) =
+            tracker.build_interactive_hunks(false, DiffContext::Three, 20_000);
+        Arc::new(ThreeDocStageDiff {
+            key: StageDiffKey {
+                path: path.into(),
+                old_path: None,
+                side: StageDiffSide::Unstaged,
+                context: DiffContext::Three,
+                whitespace: jbgit_core::WhitespaceMode::Default,
+            },
+            vcs_exists: true,
+            staged_exists: true,
+            local_exists: true,
+            vcs_bytes: vcs.to_vec(),
+            staged_bytes: staged.to_vec(),
+            local_bytes: local_body.to_vec(),
+            file_mode: 0o100644,
+            mode_change: None,
+            is_symlink: false,
+            is_binary: false,
+            binary: None,
+            is_conflicted: false,
+            submodule: None,
+            lfs: None,
+            tracker,
+            hunks,
+            is_truncated,
+            is_too_large: false,
+        })
+    };
+
+    let status1 = Arc::new(StageStatusSnapshot {
+        unstaged: vec![
+            StageEntry {
+                path: "a.rs".into(),
+                old_path: None,
+                kind: FileStatusKind::Modified,
+            },
+            StageEntry {
+                path: "b.rs".into(),
+                old_path: None,
+                kind: FileStatusKind::Modified,
+            },
+        ],
+        ..Default::default()
+    });
+    ts.deliver_engine_event(EngineEvent::StageStatusLoaded {
+        status: Arc::clone(&status1),
+        epoch: 1,
+    });
+    let ep_diff1 = ts
+        .state()
+        .request_slots
+        .latest(jbgit_core::RequestSlotId::StageFileDiff);
+    let diff_a_v1 = make_stage_diff("a.rs", b"fn x() {\n    let a = 99;\n    let b = 2;\n}\n");
+    ts.deliver_engine_event(EngineEvent::StageFileDiffLoaded {
+        diff: Arc::clone(&diff_a_v1),
+        epoch: ep_diff1,
+    });
+    for job in std::mem::take(&mut ts.host.pending_syntax) {
+        if let Some(ev) = job.run() {
+            ts.deliver_ui_async(ev);
+        }
+    }
+    assert!(ts.state().stage_workbench.diff_syntax().is_some());
+
+    // Scroll/move diff cursor on a.rs before reload.
+    ts.dispatch(Action::FocusPane(PaneId::CommitDiffPreview));
+    ts.dispatch(Action::StageDiffMoveCursor(2));
+    let cursor_before_reload = ts.state().stage_workbench.diff_cursor_row();
+    assert!(cursor_before_reload > 0);
+    let _ = ts.take_requests();
+
+    // 1. Changed StageStatusLoaded (b.rs staged, a.rs still unstaged) must keep
+    //    a.rs diff + syntax + cursor visible while requesting a fresh StageFileDiff.
+    let status2 = Arc::new(StageStatusSnapshot {
+        staged: vec![StageEntry {
+            path: "b.rs".into(),
+            old_path: None,
+            kind: FileStatusKind::Modified,
+        }],
+        unstaged: vec![StageEntry {
+            path: "a.rs".into(),
+            old_path: None,
+            kind: FileStatusKind::Modified,
+        }],
+        ..Default::default()
+    });
+    ts.deliver_engine_event(EngineEvent::StageStatusLoaded {
+        status: status2,
+        epoch: 2,
+    });
+    assert!(ts.state().stage_workbench.is_current_diff_stale_for_test());
+    assert!(ts.state().stage_workbench.current_diff().is_some());
+    assert!(ts.state().stage_workbench.diff_syntax().is_some());
+    assert_eq!(
+        ts.state().stage_workbench.diff_cursor_row(),
+        cursor_before_reload,
+        "scroll/cursor in unchanged selected file must survive status reload"
+    );
+    let mid_screen = super::screen_text(&ts.render(120, 30));
+    assert!(
+        !mid_screen.contains("Loading three-document diff"),
+        "commit diff preview must not flash loading text during reload:\n{mid_screen}"
+    );
+    assert!(
+        mid_screen.contains("let a = 99;"),
+        "previous diff must remain visible during reload:\n{mid_screen}"
+    );
+    assert!(ts.take_requests().iter().any(|(r, _)| matches!(
+        r,
+        TaskRequest::LoadStageFileDiff { key } if key.path == "a.rs"
+    )));
+
+    // Double-staging while diff is stale must be ignored until fresh diff loads.
+    ts.dispatch(Action::StageDiffStageSelection);
+    assert!(
+        !ts.take_requests()
+            .iter()
+            .any(|(r, _)| matches!(r, TaskRequest::ApplyStageBuffer { .. })),
+        "partial stage mutation must wait until stale diff finishes reloading"
+    );
+
+    // Identical reloaded diff reuses existing syntax highlight without re-scheduling syntect.
+    ts.host.pending_syntax.clear();
+    let ep_diff2 = ts
+        .state()
+        .request_slots
+        .latest(jbgit_core::RequestSlotId::StageFileDiff);
+    ts.deliver_engine_event(EngineEvent::StageFileDiffLoaded {
+        diff: make_stage_diff("a.rs", b"fn x() {\n    let a = 99;\n    let b = 2;\n}\n"),
+        epoch: ep_diff2,
+    });
+    assert!(!ts.state().stage_workbench.is_current_diff_stale_for_test());
+    assert!(ts.state().stage_workbench.diff_syntax().is_some());
+    assert!(
+        ts.host.pending_syntax.is_empty(),
+        "identical reloaded diff should reuse previous syntax highlight"
+    );
+
+    // 2. Partial stage invalidation keeps diff visible while ApplyStageBuffer is in flight,
+    //    and an updated StageFileDiffLoaded replaces it and schedules fresh syntax.
+    let _ = ts.take_requests();
+    ts.dispatch(Action::StageDiffStageSelection);
+    assert!(ts.take_requests().iter().any(|(r, _)| matches!(
+        r,
+        TaskRequest::ApplyStageBuffer { path, .. } if path == "a.rs"
+    )));
+    assert!(ts.state().stage_workbench.is_current_diff_stale_for_test());
+    let mid_stage_screen = super::screen_text(&ts.render(120, 30));
+    assert!(
+        !mid_stage_screen.contains("Loading three-document diff")
+            && mid_stage_screen.contains("let a = 99;"),
+        "partial stage reload must keep stale diff visible:\n{mid_stage_screen}"
+    );
+
+    // Simulate updated diff arriving from the worker.
+    let ep_diff3 = ts
+        .state()
+        .request_slots
+        .latest(jbgit_core::RequestSlotId::StageFileDiff);
+    ts.deliver_engine_event(EngineEvent::StageFileDiffLoaded {
+        diff: make_stage_diff("a.rs", b"fn x() {\n    let a = 123;\n    let b = 2;\n}\n"),
+        epoch: ep_diff3,
+    });
+    assert!(!ts.state().stage_workbench.is_current_diff_stale_for_test());
+    assert!(
+        !ts.host.pending_syntax.is_empty(),
+        "changed diff content must schedule fresh syntax highlight"
+    );
+    let updated_screen = super::screen_text(&ts.render(120, 30));
+    assert!(updated_screen.contains("let a = 123;"), "{updated_screen}");
+
+    // 3. Cycling context on the same file/side keeps the prior diff visible while loading.
+    ts.dispatch(Action::DiffCycleContext(crate::app::DiffScope::Stage));
+    assert!(ts.state().stage_workbench.is_current_diff_stale_for_test());
+    assert!(ts.state().stage_workbench.current_diff().is_some());
+
+    // 4. Clearing all changes from status clears current_diff cleanly (no ghost diff).
+    ts.deliver_engine_event(EngineEvent::StageStatusLoaded {
+        status: Arc::new(StageStatusSnapshot::default()),
+        epoch: 3,
+    });
+    assert!(ts.state().stage_workbench.current_diff().is_none());
+    assert!(!ts.state().stage_workbench.is_current_diff_stale_for_test());
+}
+
 #[tokio::test]
 async fn coalescing_event_stream_does_not_poison_single_flight_waker() {
     struct SharedQueue {

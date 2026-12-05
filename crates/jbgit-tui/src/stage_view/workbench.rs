@@ -121,6 +121,54 @@ impl DraftPersistence {
     }
 }
 
+/// Display slot for the currently selected stage diff. `Stale` preserves the
+/// previous diff across cache invalidation until the refreshed diff arrives.
+#[derive(Debug, Default)]
+enum LoadedStageDiff {
+    #[default]
+    Empty,
+    Fresh(Arc<ThreeDocStageDiff>),
+    Stale(Arc<ThreeDocStageDiff>),
+}
+
+impl LoadedStageDiff {
+    fn as_ref(&self) -> Option<&Arc<ThreeDocStageDiff>> {
+        match self {
+            Self::Empty => None,
+            Self::Fresh(diff) | Self::Stale(diff) => Some(diff),
+        }
+    }
+
+    fn as_fresh(&self) -> Option<&Arc<ThreeDocStageDiff>> {
+        match self {
+            Self::Fresh(diff) => Some(diff),
+            Self::Empty | Self::Stale(_) => None,
+        }
+    }
+
+    #[cfg(test)]
+    fn is_stale(&self) -> bool {
+        matches!(self, Self::Stale(_))
+    }
+
+    fn needs_reload(&self) -> bool {
+        matches!(self, Self::Empty | Self::Stale(_))
+    }
+
+    fn mark_stale(&mut self) {
+        *self = match std::mem::take(self) {
+            Self::Empty => Self::Empty,
+            Self::Fresh(diff) | Self::Stale(diff) => Self::Stale(diff),
+        };
+    }
+}
+
+struct StageSyntaxCtx<'a> {
+    slot: &'a mut RequestSlot<StageDiffKey>,
+    enabled: bool,
+    effects: &'a mut Vec<Effect>,
+}
+
 #[derive(Debug)]
 pub struct CommitWorkbench {
     tree_opts: StageTreeOptions,
@@ -146,7 +194,7 @@ pub struct CommitWorkbench {
     requested_diff: Option<StageDiffKey>,
     pending_diff: Option<(StageDiffKey, Instant)>,
     pending_select_immediate: bool,
-    current_diff: Option<Arc<ThreeDocStageDiff>>,
+    current_diff: LoadedStageDiff,
     diff_syntax: Option<Arc<HighlightedDiff>>,
     diff_cache: LruCache<StageDiffKey, Arc<ThreeDocStageDiff>>,
     diff_syntax_cache: LruCache<StageDiffKey, Arc<HighlightedDiff>>,
@@ -218,7 +266,7 @@ impl Default for CommitWorkbench {
             requested_diff: None,
             pending_diff: None,
             pending_select_immediate: false,
-            current_diff: None,
+            current_diff: LoadedStageDiff::Empty,
             diff_syntax: None,
             diff_cache: LruCache::new(STAGE_DIFF_CACHE_CAPACITY),
             diff_syntax_cache: LruCache::new(STAGE_DIFF_CACHE_CAPACITY),
@@ -533,7 +581,12 @@ impl CommitWorkbench {
 
     #[cfg(test)]
     pub(crate) fn set_diff_for_test(&mut self, diff: Option<Arc<ThreeDocStageDiff>>) {
-        self.current_diff = diff;
+        self.current_diff = diff.map_or(LoadedStageDiff::Empty, LoadedStageDiff::Fresh);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_current_diff_stale_for_test(&self) -> bool {
+        self.current_diff.is_stale()
     }
 
     #[cfg(test)]
@@ -662,9 +715,6 @@ impl CommitWorkbench {
         self.status = Some(status);
         if changed || had_status {
             self.invalidate_all_diff_caches();
-            if changed {
-                self.current_diff_key = None;
-            }
             self.pending_select_immediate = true;
         }
         self.rebuild_rows_internal();
@@ -842,6 +892,12 @@ impl CommitWorkbench {
         .min()
     }
 
+    fn mark_current_diff_stale(&mut self) {
+        self.requested_diff = None;
+        self.pending_diff = None;
+        self.current_diff.mark_stale();
+    }
+
     pub fn invalidate_diff_cache_for_path(&mut self, path: &str) {
         self.diff_cache.retain(|k, _| k.path != path);
         self.diff_syntax_cache.retain(|k, _| k.path != path);
@@ -850,19 +906,14 @@ impl CommitWorkbench {
             .as_ref()
             .is_some_and(|k| k.path == path)
         {
-            self.current_diff = None;
-            self.diff_syntax = None;
-            self.requested_diff = None;
+            self.mark_current_diff_stale();
         }
     }
 
     pub fn invalidate_all_diff_caches(&mut self) {
         self.diff_cache.clear();
         self.diff_syntax_cache.clear();
-        self.current_diff = None;
-        self.diff_syntax = None;
-        self.requested_diff = None;
-        self.pending_diff = None;
+        self.mark_current_diff_stale();
     }
 
     fn rebuild_rows_internal(&mut self) {
@@ -1148,7 +1199,7 @@ impl CommitWorkbench {
     }
 
     pub fn diff_rows(&self) -> Arc<[DiffRow]> {
-        let Some(diff) = &self.current_diff else {
+        let Some(diff) = self.current_diff.as_ref() else {
             return Arc::from([]);
         };
         {
@@ -1548,7 +1599,9 @@ impl CommitWorkbench {
             self.diff_syntax_cache
                 .insert(key.clone(), Arc::clone(&highlighted));
         }
-        if self.current_diff_key.as_ref() == Some(&key) {
+        if self.current_diff_key.as_ref() == Some(&key)
+            && self.current_diff.as_ref().is_some_and(|d| d.key == key)
+        {
             self.diff_syntax = Some(highlighted);
             true
         } else {
@@ -1556,13 +1609,8 @@ impl CommitWorkbench {
         }
     }
 
-    fn schedule_syntax(
-        diff: Arc<ThreeDocStageDiff>,
-        stage_syntax: &mut RequestSlot<StageDiffKey>,
-        syntax_enabled: bool,
-        effects: &mut Vec<Effect>,
-    ) {
-        if !syntax_enabled
+    fn schedule_syntax(diff: Arc<ThreeDocStageDiff>, syntax: &mut StageSyntaxCtx<'_>) {
+        if !syntax.enabled
             || diff.is_binary
             || diff.is_too_large
             || diff.is_symlink
@@ -1572,12 +1620,51 @@ impl CommitWorkbench {
         {
             return;
         }
-        if let Some((epoch, cancel)) = stage_syntax.begin_cancelable(diff.key.clone()) {
-            effects.push(Effect::RequestSyntaxHighlight(SyntaxJob {
-                epoch,
-                target: SyntaxTarget::Stage(diff),
-                cancel,
-            }));
+        if let Some((epoch, cancel)) = syntax.slot.begin_cancelable(diff.key.clone()) {
+            syntax
+                .effects
+                .push(Effect::RequestSyntaxHighlight(SyntaxJob {
+                    epoch,
+                    target: SyntaxTarget::Stage(diff),
+                    cancel,
+                }));
+        }
+    }
+
+    fn install_cached_diff(
+        &mut self,
+        cached: Arc<ThreeDocStageDiff>,
+        clamp_cursor: bool,
+        syntax: &mut StageSyntaxCtx<'_>,
+    ) {
+        self.pending_diff = None;
+        self.requested_diff = None;
+        self.diff_syntax = self.diff_syntax_cache.get(&cached.key).cloned();
+        self.current_diff = LoadedStageDiff::Fresh(Arc::clone(&cached));
+        if clamp_cursor {
+            let len = self.diff_rows().len();
+            if len > 0 {
+                self.diff_cursor_row = self.diff_cursor_row.min(len - 1);
+            }
+        }
+        if self.diff_syntax.is_none() {
+            Self::schedule_syntax(cached, syntax);
+        }
+    }
+
+    fn enqueue_diff_request(
+        &mut self,
+        key: StageDiffKey,
+        immediate: bool,
+        now: Instant,
+        effects: &mut Vec<Effect>,
+    ) {
+        if immediate {
+            self.pending_diff = None;
+            self.requested_diff = Some(key.clone());
+            effects.push(Effect::RequestStageFileDiff(key));
+        } else {
+            self.pending_diff = Some((key, now + crate::log_view::DETAILS_DEBOUNCE));
         }
     }
 
@@ -1597,9 +1684,14 @@ impl CommitWorkbench {
         }
         let immediate = std::mem::take(&mut self.pending_select_immediate);
         let desired = self.desired_diff_key(self.selected_idx, self.status.as_deref());
+        let mut syntax = StageSyntaxCtx {
+            slot: stage_syntax,
+            enabled: syntax_enabled,
+            effects,
+        };
 
         if desired != self.current_diff_key {
-            stage_syntax.invalidate();
+            syntax.slot.invalidate();
             self.current_diff_key = desired.clone();
             self.diff_scroll.reset();
             self.diff_horiz_scroll = 0;
@@ -1612,63 +1704,45 @@ impl CommitWorkbench {
 
             if let Some(k) = desired {
                 if let Some(cached) = self.diff_cache.get(&k).cloned() {
-                    self.pending_diff = None;
-                    self.requested_diff = None;
-                    self.diff_syntax = self.diff_syntax_cache.get(&k).cloned();
-                    self.current_diff = Some(Arc::clone(&cached));
-                    let len = self.diff_rows().len();
-                    if len > 0 {
-                        self.diff_cursor_row = self.diff_cursor_row.min(len - 1);
-                    }
-                    if self.diff_syntax.is_none() {
-                        Self::schedule_syntax(cached, stage_syntax, syntax_enabled, effects);
-                    }
+                    self.install_cached_diff(cached, true, &mut syntax);
                 } else {
-                    self.current_diff = None;
-                    self.diff_syntax = None;
-                    if immediate {
-                        self.pending_diff = None;
-                        self.requested_diff = Some(k.clone());
-                        effects.push(Effect::RequestStageFileDiff(k));
+                    let same_file_side = self
+                        .current_diff
+                        .as_ref()
+                        .is_some_and(|d| d.key.path == k.path && d.key.side == k.side);
+                    if same_file_side {
+                        // Keep the previous context/whitespace diff visible until the
+                        // newly parameterized diff arrives, avoiding a Loading flash.
+                        self.current_diff.mark_stale();
                     } else {
-                        self.pending_diff = Some((k, now + crate::log_view::DETAILS_DEBOUNCE));
+                        self.current_diff = LoadedStageDiff::Empty;
+                        self.diff_syntax = None;
                     }
+                    self.enqueue_diff_request(k, immediate, now, syntax.effects);
                 }
             } else {
-                self.current_diff = None;
+                self.current_diff = LoadedStageDiff::Empty;
                 self.diff_syntax = None;
                 self.requested_diff = None;
                 self.pending_diff = None;
             }
         } else if let Some(k) = desired {
-            if self.current_diff.is_none() {
+            if self.current_diff.needs_reload() {
                 if let Some(cached) = self.diff_cache.get(&k).cloned() {
-                    self.pending_diff = None;
-                    self.requested_diff = None;
-                    self.diff_syntax = self.diff_syntax_cache.get(&k).cloned();
-                    self.current_diff = Some(Arc::clone(&cached));
-                    if self.diff_syntax.is_none() {
-                        Self::schedule_syntax(cached, stage_syntax, syntax_enabled, effects);
-                    }
+                    self.install_cached_diff(cached, false, &mut syntax);
                 } else if self.requested_diff.as_ref() != Some(&k)
                     && self.pending_diff.as_ref().map(|(pk, _)| pk) != Some(&k)
                 {
-                    if immediate {
-                        self.pending_diff = None;
-                        self.requested_diff = Some(k.clone());
-                        effects.push(Effect::RequestStageFileDiff(k));
-                    } else {
-                        self.pending_diff = Some((k, now + crate::log_view::DETAILS_DEBOUNCE));
-                    }
+                    self.enqueue_diff_request(k, immediate, now, syntax.effects);
                 }
             } else if self.diff_syntax.is_none()
                 && let Some(cached_hl) = self.diff_syntax_cache.get(&k).cloned()
             {
                 self.diff_syntax = Some(cached_hl);
             } else if self.diff_syntax.is_none()
-                && let Some(diff) = self.current_diff.clone()
+                && let Some(diff) = self.current_diff.as_ref().cloned()
             {
-                Self::schedule_syntax(diff, stage_syntax, syntax_enabled, effects);
+                Self::schedule_syntax(diff, &mut syntax);
             }
         }
     }
@@ -1685,11 +1759,12 @@ impl CommitWorkbench {
             if at <= now {
                 if let Some(cached) = self.diff_cache.get(&key).cloned() {
                     if self.current_diff_key.as_ref() == Some(&key) {
-                        self.diff_syntax = self.diff_syntax_cache.get(&key).cloned();
-                        self.current_diff = Some(Arc::clone(&cached));
-                        if self.diff_syntax.is_none() {
-                            Self::schedule_syntax(cached, stage_syntax, syntax_enabled, effects);
-                        }
+                        let mut syntax = StageSyntaxCtx {
+                            slot: stage_syntax,
+                            enabled: syntax_enabled,
+                            effects,
+                        };
+                        self.install_cached_diff(cached, false, &mut syntax);
                     }
                 } else if self.requested_diff.as_ref() != Some(&key) {
                     self.requested_diff = Some(key.clone());
@@ -1743,8 +1818,25 @@ impl CommitWorkbench {
                 let is_wanted = self.current_diff_key.as_ref() == Some(&diff.key);
                 self.diff_cache.insert(diff.key.clone(), Arc::clone(&diff));
                 if is_wanted {
-                    self.diff_syntax = self.diff_syntax_cache.get(&diff.key).cloned();
-                    self.current_diff = Some(Arc::clone(&diff));
+                    let prev_same_diff = self
+                        .current_diff
+                        .as_ref()
+                        .is_some_and(|prev| prev.as_ref() == diff.as_ref());
+                    let reused_syntax = if prev_same_diff && syntax_enabled {
+                        self.diff_syntax.clone()
+                    } else {
+                        None
+                    };
+                    self.diff_syntax = self
+                        .diff_syntax_cache
+                        .get(&diff.key)
+                        .cloned()
+                        .or(reused_syntax);
+                    if let Some(hl) = &self.diff_syntax {
+                        self.diff_syntax_cache
+                            .insert(diff.key.clone(), Arc::clone(hl));
+                    }
+                    self.current_diff = LoadedStageDiff::Fresh(Arc::clone(&diff));
                     let len = self.diff_rows().len();
                     if len == 0 {
                         self.diff_cursor_row = 0;
@@ -1753,7 +1845,12 @@ impl CommitWorkbench {
                         self.diff_cursor_row = self.diff_cursor_row.min(len - 1);
                     }
                     if self.diff_syntax.is_none() {
-                        Self::schedule_syntax(diff, stage_syntax, syntax_enabled, ctx.effects);
+                        let mut syntax = StageSyntaxCtx {
+                            slot: stage_syntax,
+                            enabled: syntax_enabled,
+                            effects: ctx.effects,
+                        };
+                        Self::schedule_syntax(diff, &mut syntax);
                     }
                 }
                 None
@@ -2348,7 +2445,7 @@ impl CommitWorkbench {
             }
             Action::StageDiffUndoRollback => {
                 if let Some(entry) = self.rollback_undo_stack.pop() {
-                    let diff_mismatch = self.current_diff.as_ref().is_some_and(|d| {
+                    let diff_mismatch = self.current_diff.as_fresh().is_some_and(|d| {
                         d.key.path == entry.path && d.local_bytes != entry.post_rollback_bytes
                     });
                     let disk_mismatch = ctx
@@ -2403,7 +2500,7 @@ impl CommitWorkbench {
                 let hunk_idx = *hunk_idx;
                 match kind {
                     DiffHunkActionKind::Inspect3Way => {
-                        if let Some(diff) = &self.current_diff
+                        if let Some(diff) = self.current_diff.as_ref()
                             && let Some(hunk) = diff.hunks.get(hunk_idx)
                             && let Some(sr_idx) =
                                 hunk.line_meta.iter().find_map(|m| m.staged_range_idx)
@@ -2513,7 +2610,7 @@ impl CommitWorkbench {
         sel: LineSelection,
         ctx: &mut CommitContext<'_>,
     ) {
-        let Some(diff) = self.current_diff.as_ref().cloned() else {
+        let Some(diff) = self.current_diff.as_fresh().cloned() else {
             return;
         };
         if diff.key.side == StageDiffSide::AmendCommit {
