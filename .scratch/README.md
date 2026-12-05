@@ -1,6 +1,6 @@
 # jbgit Feature Specs & Issue Tracker 目录索引
 
-> 本目录为 `jbgit` 项目的本地需求工单与技术规格索引（遵循 [`docs/agents/issue-tracker.md`](../docs/agents/issue-tracker.md) 与 [`AGENTS.md`](../AGENTS.md)），按执行时序汇总 **17 个特性与治理专题（共 82 个原子工单）** 及其架构演进取舍。
+> 本目录为 `jbgit` 项目的本地需求工单与技术规格索引（遵循 [`docs/agents/issue-tracker.md`](../docs/agents/issue-tracker.md) 与 [`AGENTS.md`](../AGENTS.md)），按执行时序汇总 **18 个特性与治理专题（#00–#17，其中 #00–#16 共 82 个原子工单，#17 为 Spec-only 专题）** 及其架构演进取舍。
 
 ---
 
@@ -31,10 +31,11 @@
 | **#10** | Phase 5: 性能架构治理与交互零卡顿优化 | [`10-diff-switching-and-render-performance`](./10-diff-switching-and-render-performance/spec.md) | Diff 切换延迟治理、异步语法高亮、每帧渲染缓存与大仓库性能优化 | 2026-11-21 | `8c0ae20`, `01f2791` | M7 (`core` / `engine` / `tui`) | 5 / 5 Resolved |
 | **#11** | Phase 6: 深模块架构治理与测试面收敛 | [`11-deep-module-architecture-hardening`](./11-deep-module-architecture-hardening/spec.md) | 统一命令目录与纯路由、消费者级单飞槽、共享 Diff 会话、深工作台封装与确定性 `TuiSession` | 2026-11-22 | — | M8 (`core` / `engine` / `tui` / `pilot`) | 6 / 6 Resolved |
 | **#12** | Phase 7: 对齐 reference 基线的功能缺口补齐 | [`12-reference-parity-gap-closure`](./12-reference-parity-gap-closure/spec.md) | Annotate、选区历史、Tag 管理、完整 Push / Merge 对话框、Update Project、远端与凭据、仓库切换、Worktree、多仓库决策、图谱折叠、应用 Patch / 按版本浏览、仓库能力感知 | 2026-11-24 | `77a4a68`..`2b834cd` | M9 (`core` / `engine` / `tui` / `pilot`) | 13 / 14 Resolved（1 wontfix） |
-| **#13** | Phase 8: 对齐 reference 基线的深度补齐与正确性加固 | [`13-reference-parity-depth-and-correctness`](./13-reference-parity-depth-and-correctness/spec.md) | Commit/Stage/冲突/选区 P0 正确性修复、Diff 空白/横滚/搜索、Pull/Rebase 选项弹窗、Upstream/分支清理/选项补齐、Commit 模板与 Push 加固、FileHistory/Annotate 深化、真正 3-Way 合并队列、Patch/Tree 增强、高亮器/LinearBek/Reflog、增量刷新分页、Clone/Init/CRLF、GPG/Bisect/细节三件套 | 规划中（2026-11-24） | — | M10 (`core` / `engine` / `tui` / `pilot`) | 0 / 14 Open（全部 `ready-for-agent`） |
+| **#13** | Phase 8: 对齐 reference 基线的深度补齐与正确性加固 | [`13-reference-parity-depth-and-correctness`](./13-reference-parity-depth-and-correctness/spec.md) | Commit/Stage/冲突/选区 P0 正确性修复、Diff 空白/横滚/搜索、Pull/Rebase 选项弹窗、Upstream/分支清理/选项补齐、Commit 模板与 Push 加固、FileHistory/Annotate 深化、真正 3-Way 合并队列、Patch/Tree 增强、高亮器/LinearBek/Reflog、增量刷新分页、Clone/Init/CRLF、GPG/Bisect/细节三件套 | 2026-11-24 ~ 2026-11-25 | `4541b65`..`cc6f1cb`, `637e13a` | M10 (`core` / `engine` / `tui` / `pilot`) | 14 / 14 Resolved |
 | **#14** | Phase 9: 探索性 TUI QA（Round 1）缺陷修复 | [`14-pilot-qa-bugfix-and-ergonomics`](./14-pilot-qa-bugfix-and-ergonomics/spec.md) | Windows `\\?\` Clone 路径、`--unshallow` 图谱刷新、暂存 spinner / `UD` 冲突重置 / FileHistory 范围、变更树与分支快捷键、ConPTY 按键编码、筛选栏与弹窗打磨（19 项） | 2026-11-25 | `15d8358`..`2760aea` | M11 (`core` / `engine` / `tui` / `pilot`) | 6 / 6 Resolved |
-| **#15** | Phase 10: 工作流正确性与 UI 交互加固 | [`15-ui-and-workflow-hardening`](./15-ui-and-workflow-hardening/spec.md) | Smart Merge 2 空格文件名解析与 Stash 恢复失败分类、Commit 初始文件选中与弹窗 `Ctrl+a` 全选统一、窄屏弹窗/对比栏/边框对齐与菜单宽度、Hover 反馈一致性 | 规划中（2026-11-25） | — | M12 (`core` / `engine` / `tui`) | 0 / 4 Open（全部 `ready-for-agent`） |
-| **#16** | Phase 11: 大仓库与渲染/并发性能二期治理 | [`16-large-repo-and-ui-performance-hardening`](./16-large-repo-and-ui-performance-hardening/spec.md) | 消除 `with_thread_repo` 强刷索引、`SnapshotCommitCache` `Arc` 共享与全仓 Copy 扫描；`recommended_track_width` 单趟线性化；三方冲突 `O(L²)` / 视口投影与惰性滚动 / Diff 二分搜索；`Resize` 合并与 Watcher 过滤 / `Added`/`Deleted` 快速路径 | 2026-11-28 | `1f8c349`..`5ca7228` | M13 (`core` / `engine` / `tui`) | 5 / 6 Resolved（1 needs-triage） |
+| **#15** | Phase 10: 工作流正确性与 UI 交互加固 | [`15-ui-and-workflow-hardening`](./15-ui-and-workflow-hardening/spec.md) | Smart Merge 2 空格文件名解析与 Stash 恢复失败分类、Commit 初始文件选中与弹窗 `Ctrl+a` 全选统一、窄屏弹窗/对比栏/边框对齐与菜单宽度、Hover 反馈一致性 | 2026-11-25 | `ad2bdfa` | M12 (`core` / `engine` / `tui`) | 4 / 4 Resolved |
+| **#16** | Phase 11: 大仓库与渲染/并发性能二期治理 | [`16-large-repo-and-ui-performance-hardening`](./16-large-repo-and-ui-performance-hardening/spec.md) | 消除 `with_thread_repo` 强刷索引、`SnapshotCommitCache` `Arc` 共享与全仓 Copy 扫描；`recommended_track_width` 单趟线性化；三方冲突 `O(L²)` / 视口投影与惰性滚动 / Diff 二分搜索；`Resize` 合并与 Watcher 过滤 / `Added`/`Deleted` 快速路径 | 2026-11-28 | `0d94bee`..`9e76d21`, `98b26ca` | M13 (`core` / `engine` / `tui`) | 5 / 6 Resolved（1 needs-triage） |
+| **#17** | Phase 12: 全键盘可达性与 27 作用域 TOML 键位重构 | [`17-toml-driven-keymap`](./17-toml-driven-keymap/spec.md) | 全 UI 动作与分隔线键盘可达、三层零和弦 `default` 预设、27 作用域 TOML 键位引擎、动态提示生成与 `?` 命令面板自动收录 | 2026-12-03 | `0e51f58`..`b038d6b` | M14 (`tui` / `pilot` / `docs`) | Resolved（Spec-only） |
 
 ---
 
@@ -189,12 +190,12 @@
 
 ---
 
-### Phase 8: 对齐 reference 基线的深度补齐与正确性加固（规划中，2026-11-24）
+### Phase 8: 对齐 reference 基线的深度补齐与正确性加固（2026-11-24 ~ 2026-11-25）
 
-在 Spec 12 落地后对照 `reference/` 做二次全量源码审计（日常单仓库工作流 ≈ 90%–95%，终端可适用功能面 ≈ 75%–82%）。本阶段先消除 4 类 P0 正确性边界缺陷，再按高频程度补齐选项深度、真正 3-way 合并、图谱保真度与 Reflog，目标将终端可适用覆盖度推至 ≈ 92%+。
+在 Spec 12 落地后对照 `reference/` 做二次全量源码审计，先消除 4 类 P0 正确性边界缺陷，再按高频程度补齐选项深度、真正 3-way 合并、图谱保真度、Reflog 与仓库生命周期能力，14 个工单全部落地并经 Code Review 收口（Commits `4541b65`..`cc6f1cb`、`637e13a`）。
 
 #### #13 · `13-reference-parity-depth-and-correctness`
-- **定位**：reference 深度对齐与正确性加固路线图（0 / 14 Open，全部 `ready-for-agent`；SQLite 持久化索引与 In-Memory Rebase 已拍板 `wontfix`）。
+- **定位**：reference 深度对齐与正确性加固路线图（14 / 14 Resolved；SQLite 持久化索引与 In-Memory Rebase 已拍板 `wontfix`）。
 - **原子工单**：
   - [`01-commit-sequencer-and-stage-correctness.md`](./13-reference-parity-depth-and-correctness/issues/01-commit-sequencer-and-stage-correctness.md) — P0：修复 Merge/Sequencer 状态走 `git2` 丢父提交、linked worktree hooks 路径、Symlink/权限/未追踪目录与 Copy 处理。
   - [`02-conflict-semantics-crlf-and-delete-modify.md`](./13-reference-parity-depth-and-correctness/issues/02-conflict-semantics-crlf-and-delete-modify.md) — P0：修复 Rebase 冲突 Ours/Theirs 反转、Delete/Modify `AcceptSide` 走 `git rm`、CRLF 保留、二进制冲突护栏与选块滚屏。
@@ -229,7 +230,7 @@
   - [`06-modal-banner-console-and-ux-polish.md`](./14-pilot-qa-bugfix-and-ergonomics/issues/06-modal-banner-console-and-ux-polish.md) — P3（Resolved）：身份弹窗延迟校验、Welcome 占位符与重复报错去重、Bisect/Console 排版与通用弹窗 `Ctrl+a` / 自身分支菜单 / Hunk 回滚文案。
 
 #### #15 · `15-ui-and-workflow-hardening`
-- **定位**：工作流正确性与 UI 交互加固（0 / 4 Open，全部 `ready-for-agent`）。
+- **定位**：工作流正确性与 UI 交互加固（4 / 4 Resolved，Commit `ad2bdfa`）。
 - **原子工单**：
   - [`01-smart-merge-blocked-files-and-stash-restore-failure.md`](./15-ui-and-workflow-hardening/issues/01-smart-merge-blocked-files-and-stash-restore-failure.md) — P2：修复 `git merge` ort 2 空格缩进文件名解析遗漏及 `stash pop` 未跟踪文件恢复失败误报为 `GitFailure::Conflicts`。
   - [`02-commit-initial-selection-and-unified-ctrl-a.md`](./15-ui-and-workflow-hardening/issues/02-commit-initial-selection-and-unified-ctrl-a.md) — P2：`[1] 提交` 首次载入默认选中首条文件行对齐右侧 Diff 预览，补齐 `PushDialog` 与剩余弹窗内嵌文本行 `Ctrl+a` 全选。
@@ -243,14 +244,22 @@
 在 Spec 10 落地及 Spec 12–15 补齐增量刷新、真正 3-Way 合并、Diff 软换行/搜索、Annotate、LinearBek 与 Update Project 后，开展全仓库三层 Crate 二期源码性能审计，系统消除大仓库（5 万–20 万 commits / 1 万–5 万文件，含 Windows）、高帧率渲染、矢量图滚动与长会话内存保留中的 P0/P1 瓶颈。
 
 #### #16 · `16-large-repo-and-ui-performance-hardening`
-- **定位**：大仓库、渲染热路径与引擎并发性能二期治理（5 / 6 Resolved，1 needs-triage，分支 `spec16-perf`）。
+- **定位**：大仓库、渲染热路径与引擎并发性能二期治理（5 / 6 Resolved，1 needs-triage，已合入主干）。
 - **原子工单**：
   - [`01-engine-index-reload-snapshot-arc-and-copy-scan.md`](./16-large-repo-and-ui-performance-hardening/issues/01-engine-index-reload-snapshot-arc-and-copy-scan.md) — P0（resolved，`0d94bee`）：消除 `with_thread_repo` 强制 `index.read(true)`（写路径按 CS-4.1 显式刷新）、`SnapshotCommitCache`/`joiner.rs` 多副本深拷贝阻塞 Tokio 与点击 Untracked 文件触发全仓 `copies_from_unmodified` 扫描。
   - [`02-core-dag-edges-filter-and-visible-graph-perf.md`](./16-large-repo-and-ui-performance-hardening/issues/02-core-dag-edges-filter-and-visible-graph-perf.md) — P0（resolved，`a4b0cc6`）：`recommended_track_width` 改为单趟 `O(V+E)` 差分扫描（190 ms → 0.35 ms）并补齐 `graph_layout` Criterion 基准。
   - [`03-conflict-merge-and-diff-soft-wrap-search-perf.md`](./16-large-repo-and-ui-performance-hardening/issues/03-conflict-merge-and-diff-soft-wrap-search-perf.md) — P0（resolved，`013495f`）：修复三方冲突 `Custom` `O(L²)` 克隆并改为视口窗口投影、惰性滚动 fallback、`DiffSearchState::ranges_for` 二分查找、模态搜索粘贴单次重算与 4 MiB 回归测试。
   - [`05-vector-graph-scroll-blit-and-resize-coalescing.md`](./16-large-repo-and-ui-performance-hardening/issues/05-vector-graph-scroll-blit-and-resize-coalescing.md) — P1（resolved，`042aa3b`）：`GraphRenderer::set_capabilities` 能力未变不作废、`collapse_ready_resizes` 合并连续 `Resize` 与 `invalidate_emission`。
   - [`06-engine-tokio-unblock-windows-scaling-and-benchmarks.md`](./16-large-repo-and-ui-performance-hardening/issues/06-engine-tokio-unblock-windows-scaling-and-benchmarks.md) — P1（resolved，`9e76d21`）：Watcher 早期路径过滤 + 祖先目录忽略缓存 + Windows `\\?\`/盘符及 linked worktree `git_dir` 归一化、Added/Deleted 直接计行快速路径与 `CompareWithLocal` 大索引护栏。
-  - [`07-deferred-perf-candidates.md`](./16-large-repo-and-ui-performance-hardening/issues/07-deferred-perf-candidates.md) — P2（needs-triage）：暂缓的特定场景候选项与 `recurse_untracked_dirs` 默认值产品决策。
+  - [`07-deferred-perf-candidates.md`](./16-large-repo-and-ui-performance-hardening/issues/07-deferred-perf-candidates.md) — P2（needs-triage）：暂缓的特定场景候选项（`recurse_untracked_dirs` 已确认维持默认 `"always"`）。
+
+---
+
+### Phase 12: 全键盘可达性与 27 作用域 TOML 键位重构（2026-12-03）
+
+#### #17 · `17-toml-driven-keymap`
+- **定位**：全 UI 控件/分隔线键盘可达性、三层零和弦 `default` 预设、27 作用域 TOML 键位路由与动态提示生成（Spec-only，Commits `0e51f58`..`b038d6b`）。
+- **核心变更**：[`17-toml-driven-keymap/spec.md`](./17-toml-driven-keymap/spec.md) — `KeymapScope` 扩充至 8 个工作区作用域 + 19 个模态/输入作用域，支持 `run = "noop"` 精准解绑并自动晋升至 `?` 命令面板，消除 Rust 硬编码快捷键与静态键位提示。
 
 ---
 
@@ -286,7 +295,7 @@ jbgit/
 ├── docs/
 │   ├── manual.md               # 用户操作与 TOML 配置手册
 │   └── agents/                 # Agent 协作指引（issue-tracker / triage-labels / domain / ai-exploratory-testing）
-└── .scratch/                   # 按执行时序组织的 Feature Specs (#00 ~ #16) 与原子 Issues
+└── .scratch/                   # 按执行时序组织的 Feature Specs (#00 ~ #17) 与原子 Issues
 ```
 
 ---
