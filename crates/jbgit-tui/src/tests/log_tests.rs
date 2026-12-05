@@ -1132,7 +1132,136 @@ fn containing_branches_are_computed_off_thread_and_memoised() {
     ts.dispatch(Action::SelectLogRow(row));
     ts.advance_by(Duration::from_millis(35));
     assert!(ts.host.pending_containing.is_empty());
+    assert_eq!(
+        ts.state().log.details.containing,
+        Some((oid(A2), names.clone()))
+    );
+
+    // A snapshot reload clears the cache and schedules a fresh walk while keeping
+    // the previous containing-branch display until the refreshed result lands.
+    let mut reloaded = (**ts.state().repo_snapshot.as_ref().unwrap()).clone();
+    reloaded.refs.push(RefInfo {
+        name: "release".into(),
+        full_name: "refs/heads/release".into(),
+        target_oid: oid(A2),
+        kind: RefKind::LocalBranch,
+        upstream: None,
+        ahead_behind: None,
+        is_head: false,
+    });
+    ts.host.pending_containing.clear();
+    ts.deliver_engine_event(EngineEvent::RepoSnapshotLoaded {
+        snapshot: Arc::new(reloaded),
+        epoch: 2,
+    });
     assert_eq!(ts.state().log.details.containing, Some((oid(A2), names)));
+    assert!(
+        ts.state()
+            .log
+            .details
+            .containing_cache
+            .peek(&oid(A2))
+            .is_none()
+    );
+    let refresh_job = ts
+        .host
+        .pending_containing
+        .pop()
+        .expect("snapshot reload must recompute containing branches");
+    let updated_names = refresh_job.run().expect("fresh token");
+    assert!(updated_names.iter().any(|n| n == "release"));
+    ts.deliver_ui_async(crate::app::UiAsyncEvent::ContainingBranches {
+        oid: refresh_job.oid,
+        token: refresh_job.token,
+        names: updated_names.clone(),
+    });
+    assert_eq!(
+        ts.state().log.details.containing,
+        Some((oid(A2), updated_names))
+    );
+}
+
+#[test]
+fn deleted_refs_and_dropped_commits_never_render_stale_containing_branches() {
+    let mut ts = fixture_session();
+    ts.host.defer_async_jobs = true;
+    let _ = ts.render(140, 40);
+
+    let key = DetailsKey::single(oid(B1));
+    ts.deliver_engine_event(EngineEvent::CommitDetailsLoaded {
+        slot: jbgit_core::RequestSlotId::LogCommitDetails,
+        bundle: bundle_for(key, vec![]),
+        epoch: 1,
+    });
+    ts.dispatch(Action::SelectLogRow(row_of(&ts, B1)));
+    ts.advance_by(Duration::from_millis(35));
+    let job = ts.host.pending_containing.pop().unwrap();
+    let names = job.run().unwrap();
+    assert!(names.iter().any(|n| n == "bugfix/ui"));
+    ts.deliver_ui_async(crate::app::UiAsyncEvent::ContainingBranches {
+        oid: job.oid,
+        token: job.token,
+        names,
+    });
+
+    // 1. Deleted ref disappears immediately on render before async re-walk lands.
+    let mut no_bugfix = (**ts.state().repo_snapshot.as_ref().unwrap()).clone();
+    no_bugfix.refs.retain(|r| r.name != "bugfix/ui");
+    ts.host.pending_containing.clear();
+    ts.deliver_engine_event(EngineEvent::RepoSnapshotLoaded {
+        snapshot: Arc::new(no_bugfix.clone()),
+        epoch: 2,
+    });
+    let pending_job = ts
+        .host
+        .pending_containing
+        .pop()
+        .expect("re-walk scheduled for surviving commit");
+    let screen = screen_text(&ts.render(140, 40)).join("\n");
+    let not_on_branch = ts
+        .state()
+        .i18n
+        .t("view.log_details.not_on_branch")
+        .to_string();
+    assert!(screen.contains(&not_on_branch), "{screen}");
+    let refreshed_names = pending_job.run().unwrap();
+    ts.deliver_ui_async(crate::app::UiAsyncEvent::ContainingBranches {
+        oid: pending_job.oid,
+        token: pending_job.token,
+        names: refreshed_names,
+    });
+
+    // 2. Dropped commit viewed via CompareWithLocal clears stale `containing`.
+    let mut dropped_b1 = no_bugfix;
+    dropped_b1.commits = Arc::new(
+        dropped_b1
+            .commits
+            .iter()
+            .filter(|c| c.oid != oid(B1))
+            .cloned()
+            .collect(),
+    );
+    ts.state_mut().log.details.compare_override = Some(DetailsKey::compare_with_local(oid(B1)));
+    ts.state_mut().log.details.containing = Some((oid(B1), vec!["bugfix/ui".into()]));
+    let cmp_key = DetailsKey::compare_with_local(oid(B1));
+    ts.deliver_engine_event(EngineEvent::CommitDetailsLoaded {
+        slot: jbgit_core::RequestSlotId::LogCommitDetails,
+        bundle: bundle_for(cmp_key, vec![]),
+        epoch: 3,
+    });
+    ts.host.pending_containing.clear();
+    ts.deliver_engine_event(EngineEvent::RepoSnapshotLoaded {
+        snapshot: Arc::new(dropped_b1),
+        epoch: 3,
+    });
+    assert!(ts.host.pending_containing.is_empty());
+    assert_eq!(
+        ts.state().log.details.containing,
+        Some((oid(B1), Vec::new()))
+    );
+
+    let screen = screen_text(&ts.render(140, 40)).join("\n");
+    assert!(screen.contains(&not_on_branch), "{screen}");
 }
 
 #[test]
@@ -1234,6 +1363,81 @@ fn large_graph_rebuild_offloads_off_thread_and_drops_stale_epochs() {
         rebuilt2,
     )));
     assert_eq!(ts.state().log.graph.visible_count(), 1);
+
+    // Reloading a large snapshot defers ComputeContainingBranches until the
+    // matching async LogGraphRebuilt lands so stale permanent graphs cannot
+    // poison `containing_cache`.
+    ts.dispatch(Action::FilterTextClear);
+    let clear_job = ts.host.pending_graph_rebuilds.pop().unwrap();
+    let clear_rebuilt = clear_job.run().unwrap();
+    ts.deliver_ui_async(crate::app::UiAsyncEvent::LogGraphRebuilt(Box::new(
+        clear_rebuilt,
+    )));
+    ts.dispatch(Action::SelectLogRow(0));
+    ts.advance_by(Duration::from_millis(35));
+    let c_job = ts
+        .host
+        .pending_containing
+        .pop()
+        .expect("initial containing job for large repo");
+    assert_eq!(c_job.oid, oid_u(0));
+    let c_names = c_job.run().unwrap();
+    ts.deliver_ui_async(crate::app::UiAsyncEvent::ContainingBranches {
+        oid: c_job.oid,
+        token: c_job.token,
+        names: c_names.clone(),
+    });
+    assert_eq!(
+        ts.state().log.details.containing,
+        Some((oid_u(0), c_names.clone()))
+    );
+
+    let mut snap2 = (*snap).clone();
+    snap2.refs.push(RefInfo {
+        name: "release".into(),
+        full_name: "refs/heads/release".into(),
+        target_oid: oid_u(0),
+        kind: RefKind::LocalBranch,
+        upstream: None,
+        ahead_behind: None,
+        is_head: false,
+    });
+    ts.host.pending_containing.clear();
+    ts.host.pending_graph_rebuilds.clear();
+    ts.deliver_engine_event(EngineEvent::RepoSnapshotLoaded {
+        snapshot: Arc::new(snap2),
+        epoch: 2,
+    });
+    assert!(
+        ts.host.pending_containing.is_empty(),
+        "must not compute containing branches against stale graph while RebuildLogGraph is in flight"
+    );
+    assert_eq!(ts.state().log.details.containing, Some((oid_u(0), c_names)));
+    let rebuild2 = ts
+        .host
+        .pending_graph_rebuilds
+        .pop()
+        .expect("rebuild job for updated snapshot");
+    let rebuilt_snap2 = rebuild2.run().unwrap();
+    ts.deliver_ui_async(crate::app::UiAsyncEvent::LogGraphRebuilt(Box::new(
+        rebuilt_snap2,
+    )));
+    let refreshed_c_job = ts
+        .host
+        .pending_containing
+        .pop()
+        .expect("containing job runs once matching graph is installed");
+    let refreshed_names = refreshed_c_job.run().unwrap();
+    assert!(refreshed_names.iter().any(|n| n == "release"));
+    ts.deliver_ui_async(crate::app::UiAsyncEvent::ContainingBranches {
+        oid: refreshed_c_job.oid,
+        token: refreshed_c_job.token,
+        names: refreshed_names.clone(),
+    });
+    assert_eq!(
+        ts.state().log.details.containing,
+        Some((oid_u(0), refreshed_names))
+    );
 }
 
 #[test]

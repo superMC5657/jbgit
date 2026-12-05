@@ -1872,18 +1872,27 @@ impl LogWorkbench {
         if let Some(key) = &self.details.changes.current_key
             && let [oid] = key.oids.as_slice()
             && let (Some(s), Some(cached)) = (ctx.snap, &self.graph.cached)
-            && let Some(node) = cached.permanent.linear.node_of_oid(oid)
+            && Arc::ptr_eq(&cached.snapshot, s)
         {
             let oid = *oid;
-            if let Some(token) = self.details.request_containing_branches(oid) {
-                ctx.effects
-                    .push(Effect::ComputeContainingBranches(ContainingBranchesJob {
-                        oid,
-                        node,
-                        token,
-                        graph: Arc::clone(&cached.permanent),
-                        snapshot: Arc::clone(s),
-                    }));
+            if let Some(node) = cached.permanent.linear.node_of_oid(&oid) {
+                if let Some(token) = self.details.request_containing_branches(oid) {
+                    ctx.effects
+                        .push(Effect::ComputeContainingBranches(ContainingBranchesJob {
+                            oid,
+                            node,
+                            token,
+                            graph: Arc::clone(&cached.permanent),
+                            snapshot: Arc::clone(s),
+                        }));
+                }
+            } else if self
+                .details
+                .containing
+                .as_ref()
+                .is_some_and(|(o, names)| *o == oid && !names.is_empty())
+            {
+                self.details.containing = Some((oid, Vec::new()));
             }
         }
 
