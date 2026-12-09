@@ -22,6 +22,7 @@ mod patch_view;
 mod remotes_view;
 pub mod repo_lifecycle;
 mod repo_switcher;
+pub mod self_update;
 pub mod session;
 mod stage_view;
 mod stash_view;

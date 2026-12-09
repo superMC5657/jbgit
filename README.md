@@ -144,8 +144,9 @@ jbgit /path/to/repo
 # 在用户配置目录下生成默认配置文件（jbgit.toml / themes/*.toml / keymaps/*.toml）
 jbgit --init-config
 
-# 查看内置默认配置或命令行帮助
-jbgit --print-default-config jbgit     # 可选: jbgit | theme | keymap | jetbrains | vim
+# 查看版本信息、自更新或命令行帮助
+jbgit --version                        # 或 jbgit -V / jbgit version
+jbgit --update                         # 检查并更新到最新 GitHub Release（--check 仅检查）
 jbgit --help
 ```
 

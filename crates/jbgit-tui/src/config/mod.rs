@@ -313,34 +313,6 @@ impl AppConfig {
         }
     }
 
-    /// Returns the embedded TOML content for the requested default configuration.
-    pub fn default_config_content(which: Option<&str>) -> &'static str {
-        match which.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
-            Some("theme" | "theme.toml" | "themes/darcula" | "themes/darcula.toml" | "darcula") => {
-                BUILTIN_THEME_DARCULA_TOML
-            }
-            Some(
-                "themes/catppuccin-mocha" | "themes/catppuccin-mocha.toml" | "catppuccin-mocha",
-            ) => BUILTIN_THEME_CATPPUCCIN_MOCHA_TOML,
-            Some("themes/gruvbox-dark" | "themes/gruvbox-dark.toml" | "gruvbox-dark") => {
-                BUILTIN_THEME_GRUVBOX_DARK_TOML
-            }
-            Some("keymap" | "keymaps/default" | "keymaps/default.toml") => {
-                BUILTIN_KEYMAP_DEFAULT_TOML
-            }
-            Some("keymaps/jetbrains" | "keymaps/jetbrains.toml" | "jetbrains") => {
-                BUILTIN_KEYMAP_JETBRAINS_TOML
-            }
-            Some("keymaps/vim" | "keymaps/vim.toml" | "vim") => BUILTIN_KEYMAP_VIM_TOML,
-            _ => DEFAULT_JBGIT_TOML,
-        }
-    }
-
-    /// Prints the requested default configuration to standard output.
-    pub fn print_default_config(which: Option<&str>) {
-        print!("{}", Self::default_config_content(which));
-    }
-
     /// Initializes default configuration files in the destination directory,
     /// returning `(dir, [(filename, created)])` without writing to stdout.
     pub fn init_config_detailed(
@@ -1730,7 +1702,7 @@ prepend_keymap = [
     }
 
     #[test]
-    fn test_safe_preset_filename_and_default_config_content() {
+    fn test_safe_preset_filename() {
         assert_eq!(safe_preset_filename("darcula"), Some("darcula.toml".into()));
         assert_eq!(
             safe_preset_filename("catppuccin-mocha"),
@@ -1742,40 +1714,6 @@ prepend_keymap = [
         assert_eq!(safe_preset_filename("a/b"), None);
         assert_eq!(safe_preset_filename(r"a\b"), None);
         assert_eq!(safe_preset_filename("C:foo"), None);
-
-        assert_eq!(AppConfig::default_config_content(None), DEFAULT_JBGIT_TOML);
-        assert_eq!(
-            AppConfig::default_config_content(Some("theme")),
-            BUILTIN_THEME_DARCULA_TOML
-        );
-        assert_eq!(
-            AppConfig::default_config_content(Some("keymap")),
-            BUILTIN_KEYMAP_DEFAULT_TOML
-        );
-        assert_eq!(
-            AppConfig::default_config_content(Some("darcula")),
-            BUILTIN_THEME_DARCULA_TOML
-        );
-        assert_eq!(
-            AppConfig::default_config_content(Some("themes/catppuccin-mocha.toml")),
-            BUILTIN_THEME_CATPPUCCIN_MOCHA_TOML
-        );
-        assert_eq!(
-            AppConfig::default_config_content(Some("gruvbox-dark")),
-            BUILTIN_THEME_GRUVBOX_DARK_TOML
-        );
-        assert_eq!(
-            AppConfig::default_config_content(Some("keymaps/default")),
-            BUILTIN_KEYMAP_DEFAULT_TOML
-        );
-        assert_eq!(
-            AppConfig::default_config_content(Some("jetbrains")),
-            BUILTIN_KEYMAP_JETBRAINS_TOML
-        );
-        assert_eq!(
-            AppConfig::default_config_content(Some("vim")),
-            BUILTIN_KEYMAP_VIM_TOML
-        );
     }
 
     #[test]

@@ -19,8 +19,10 @@ futures.workspace = true
 ratatui.workspace = true
 rustc-hash.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 syntect.workspace = true
 two-face.workspace = true
+tempfile.workspace = true
 tokio.workspace = true
 toml.workspace = true
 unicode-width.workspace = true
@@ -34,4 +36,3 @@ graphics-protocol = ["dep:tiny-skia", "dep:png"]
 
 [dev-dependencies]
 insta.workspace = true
-tempfile.workspace = true

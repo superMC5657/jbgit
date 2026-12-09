@@ -19,7 +19,7 @@
   - [文件历史与冲突合并 (File History & Conflict Merge)](#文件历史与冲突合并-file-history--conflict-merge)
   - [菜单、命令面板与交互对话框 (Menus, Command Palette & Dialogs)](#菜单命令面板与交互对话框-menus-command-palette--dialogs)
 - [三、配置体系指南 (Configuration)](#三配置体系指南-configuration)
-  - [1. 配置文件生成与查看](#1-配置文件生成与查看)
+  - [1. 配置文件生成](#1-配置文件生成)
   - [2. 配置文件路径与 4 级覆盖优先级](#2-配置文件路径与-4-级覆盖优先级)
   - [3. `jbgit.toml`：通用行为、图谱与布局比例](#3-jbgittoml通用行为图谱与布局比例)
   - [4. `theme.toml`：主题预设与语义配色](#4-themetoml主题预设与语义配色)
@@ -311,20 +311,11 @@ jbgit 默认采用**三层零冲突单键体系（`preset = "default"`）**：**
 
 jbgit 采用与 Yazi 类似的**多文件 TOML + 分层覆盖**配置体系，所有配置文件均可按需缺省或仅写需修改的字段。
 
-### 1. 配置文件生成与查看
+### 1. 配置文件生成
 
 ```bash
 # 在全局用户配置目录下生成主配置 jbgit.toml 及全部主题与快捷键预设（themes/*.toml、keymaps/*.toml，已存在的文件会跳过）
 jbgit --init-config
-
-# 将内置默认配置或预设打印到标准输出
-jbgit --print-default-config jbgit            # 打印 jbgit.toml 默认内容
-jbgit --print-default-config darcula          # 打印 themes/darcula.toml 完整配色（亦可用 theme）
-jbgit --print-default-config catppuccin-mocha # 打印 themes/catppuccin-mocha.toml
-jbgit --print-default-config gruvbox-dark     # 打印 themes/gruvbox-dark.toml
-jbgit --print-default-config keymaps/default  # 打印 keymaps/default.toml 完整底表（亦可用 keymap）
-jbgit --print-default-config jetbrains        # 打印 keymaps/jetbrains.toml
-jbgit --print-default-config vim              # 打印 keymaps/vim.toml
 ```
 
 ### 2. 配置文件路径与 4 级覆盖优先级
