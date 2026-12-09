@@ -139,10 +139,69 @@ pub fn build_syntect_theme(palette: &SyntaxPalette) -> Theme {
 }
 
 static SYNTAX_SET: OnceLock<SyntaxSet> = OnceLock::new();
+static POWERSHELL_SYNTAX_SET: OnceLock<Option<SyntaxSet>> = OnceLock::new();
 static THEME_CACHE: OnceLock<Mutex<FxHashMap<SyntaxPalette, Arc<Theme>>>> = OnceLock::new();
 
 fn syntax_set() -> &'static SyntaxSet {
-    SYNTAX_SET.get_or_init(load_extended_syntax_set)
+    SYNTAX_SET.get_or_init(two_face::syntax::extra_newlines)
+}
+
+fn powershell_fallback_syntax_set() -> Option<&'static SyntaxSet> {
+    POWERSHELL_SYNTAX_SET
+        .get_or_init(|| {
+            let ps_syntax =
+                SyntaxDefinition::load_from_str(POWERSHELL_FALLBACK_SYNTAX, true, None).ok()?;
+            let mut builder = syntect::parsing::SyntaxSetBuilder::new();
+            builder.add_plain_text_syntax();
+            builder.add(ps_syntax);
+            Some(builder.build())
+        })
+        .as_ref()
+}
+
+fn has_powershell_extension(path: &str) -> bool {
+    let file_name = path
+        .split(['/', '\\'])
+        .rfind(|seg| !seg.is_empty())
+        .unwrap_or("");
+    let stem = file_name.trim_start_matches('.');
+    if let Some((prefix, ext)) = stem.rsplit_once('.')
+        && !prefix.is_empty()
+    {
+        return matches!(ext.to_ascii_lowercase().as_str(), "ps1" | "psm1" | "psd1");
+    }
+    false
+}
+
+fn resolve_syntax(
+    path: &str,
+    first_line: Option<&str>,
+) -> (&'static SyntaxSet, &'static SyntaxReference) {
+    let ss = syntax_set();
+    // 1. Path rules on primary bundle
+    if let Some(syn) = find_syntax_by_path(ss, path) {
+        return (ss, syn);
+    }
+    // 2. Path rules on lazy PowerShell fallback (beats shebang, never shadows primary bundle)
+    if has_powershell_extension(path)
+        && let Some(ps_ss) = powershell_fallback_syntax_set()
+        && let Some(ps_syn) = find_syntax_by_path(ps_ss, path)
+    {
+        return (ps_ss, ps_syn);
+    }
+    // 3. Shebang rules on primary bundle
+    if let Some(syn) = find_syntax_by_first_line(ss, first_line) {
+        return (ss, syn);
+    }
+    // 4. Shebang rules on lazy PowerShell fallback
+    if first_line.is_some_and(|l| l.starts_with("#!") && l.contains("pwsh"))
+        && let Some(ps_ss) = powershell_fallback_syntax_set()
+        && let Some(ps_syn) = find_syntax_by_first_line(ps_ss, first_line)
+    {
+        return (ps_ss, ps_syn);
+    }
+    // 5. Plain Text fallback
+    (ss, ss.find_syntax_plain_text())
 }
 
 fn cached_syntect_theme(palette: &SyntaxPalette) -> Arc<Theme> {
@@ -223,19 +282,6 @@ contexts:
       pop: true
 "#;
 
-fn load_extended_syntax_set() -> SyntaxSet {
-    let ss = two_face::syntax::extra_newlines();
-    if ss.find_syntax_by_extension("ps1").is_some() {
-        return ss;
-    }
-    if let Ok(ps_syntax) = SyntaxDefinition::load_from_str(POWERSHELL_FALLBACK_SYNTAX, true, None) {
-        let mut builder = ss.into_builder();
-        builder.add(ps_syntax);
-        return builder.build();
-    }
-    ss
-}
-
 /// Pre-warms bundled syntax grammars & default Darcula theme off the UI thread at startup.
 pub fn warmup_syntax_assets() {
     let _ = syntax_set();
@@ -305,7 +351,7 @@ fn extension_alias(ext_lower: &str) -> Option<&'static str> {
     }
 }
 
-fn find_syntax<'a>(ss: &'a SyntaxSet, path: &str, first_line: Option<&str>) -> &'a SyntaxReference {
+fn find_syntax_by_path<'a>(ss: &'a SyntaxSet, path: &str) -> Option<&'a SyntaxReference> {
     let file_name = path
         .split(['/', '\\'])
         .rfind(|seg| !seg.is_empty())
@@ -314,12 +360,12 @@ fn find_syntax<'a>(ss: &'a SyntaxSet, path: &str, first_line: Option<&str>) -> &
     if !file_name.is_empty() {
         // 1. Exact full filename match (handles Makefile, Gemfile, .bashrc, CMakeLists.txt, etc.)
         if let Some(syn) = ss.find_syntax_by_extension(file_name) {
-            return syn;
+            return Some(syn);
         }
 
         // 2. Common filename / prefix aliases (Dockerfile.*, Makefile.*, .env.*, Cargo.lock, etc.)
         if let Some(syn) = find_syntax_by_filename_pattern(ss, file_name) {
-            return syn;
+            return Some(syn);
         }
 
         let stem_for_ext = file_name.trim_start_matches('.');
@@ -333,14 +379,14 @@ fn find_syntax<'a>(ss: &'a SyntaxSet, path: &str, first_line: Option<&str>) -> &
             {
                 let compound = &stem_for_ext[dot1 + 1..];
                 if let Some(syn) = ss.find_syntax_by_extension(compound) {
-                    return syn;
+                    return Some(syn);
                 }
             }
 
             // 4. Single extension exact match
             let ext = &stem_for_ext[dot2 + 1..];
             if let Some(syn) = ss.find_syntax_by_extension(ext) {
-                return syn;
+                return Some(syn);
             }
 
             // 5. Modern extension alias table (fallback only; never shadows exact grammar defs)
@@ -350,22 +396,30 @@ fn find_syntax<'a>(ss: &'a SyntaxSet, path: &str, first_line: Option<&str>) -> &
                     .find_syntax_by_extension(alias)
                     .or_else(|| ss.find_syntax_by_name(alias))
             {
-                return syn;
+                return Some(syn);
             }
         }
     }
+    None
+}
 
-    // 6. First-line shebang detection (only when path rules did not match)
-    if let Some(line) = first_line
-        && !line.is_empty()
-        && line.len() <= MAX_SYNTAX_LINE_BYTES
-        && let Some(syn) = ss.find_syntax_by_first_line(line)
-    {
-        return syn;
+fn find_syntax_by_first_line<'a>(
+    ss: &'a SyntaxSet,
+    first_line: Option<&str>,
+) -> Option<&'a SyntaxReference> {
+    let line = first_line?;
+    if !line.is_empty() && line.len() <= MAX_SYNTAX_LINE_BYTES {
+        ss.find_syntax_by_first_line(line)
+    } else {
+        None
     }
+}
 
-    // 7. Plain Text fallback
-    ss.find_syntax_plain_text()
+#[cfg(test)]
+fn find_syntax<'a>(ss: &'a SyntaxSet, path: &str, first_line: Option<&str>) -> &'a SyntaxReference {
+    find_syntax_by_path(ss, path)
+        .or_else(|| find_syntax_by_first_line(ss, first_line))
+        .unwrap_or_else(|| ss.find_syntax_plain_text())
 }
 
 /// One highlighted token within a diff line: byte range + optional fg + font style.
@@ -459,7 +513,6 @@ impl HighlightedDiff {
         if cancel.load(Ordering::Relaxed) {
             return None;
         }
-        let ss = syntax_set();
         let theme = cached_syntect_theme(palette);
         let mut hunks_iter = hunks_iter.into_iter().peekable();
         let first_line = hunks_iter.peek().and_then(|first_hunk| {
@@ -473,7 +526,7 @@ impl HighlightedDiff {
             };
             extract(|l| l.new_lineno == Some(1)).or_else(|| extract(|l| l.old_lineno == Some(1)))
         });
-        let syntax = find_syntax(ss, path, first_line);
+        let (ss, syntax) = resolve_syntax(path, first_line);
 
         let mut hunks = Vec::with_capacity(hunk_count);
         let mut line_buf = String::with_capacity(256);
@@ -571,14 +624,13 @@ impl HighlightedFile {
                 lines: vec![Vec::new(); line_count],
             });
         }
-        let ss = syntax_set();
         let theme = cached_syntect_theme(palette);
         let first_line = content
             .split('\n')
             .next()
             .map(|l| l.trim_end_matches('\r'))
             .filter(|l| !l.is_empty() && l.len() <= MAX_SYNTAX_LINE_BYTES);
-        let syntax = find_syntax(ss, path, first_line);
+        let (ss, syntax) = resolve_syntax(path, first_line);
         let mut hl = HighlightLines::new(syntax, &theme);
         let mut lines = Vec::with_capacity(line_count);
         let mut line_buf = String::with_capacity(256);
@@ -644,8 +696,7 @@ pub fn highlight_single_line(path: &str, line: &str, palette: &SyntaxPalette) ->
     if line.is_empty() || line.len() > MAX_SYNTAX_LINE_BYTES {
         return Vec::new();
     }
-    let ss = syntax_set();
-    let syntax = find_syntax(ss, path, None);
+    let (ss, syntax) = resolve_syntax(path, None);
     if syntax.name == "Plain Text" {
         return Vec::new();
     }
@@ -1652,7 +1703,7 @@ mod tests {
 
         let mut failures = Vec::new();
         for &(path, sample) in cases {
-            let syn = find_syntax(ss, path, None);
+            let (_, syn) = resolve_syntax(path, None);
             if syn.name == "Plain Text" {
                 failures.push(format!("{path}: Plain Text"));
                 continue;
@@ -1748,6 +1799,26 @@ mod tests {
             "unexpected node shebang syntax: {}",
             node_syn.name
         );
+        let (_, pwsh_syn) = resolve_syntax("scripts/run", Some("#!/usr/bin/env pwsh"));
+        assert!(
+            pwsh_syn.name.to_ascii_lowercase().contains("powershell"),
+            "unexpected pwsh shebang syntax: {}",
+            pwsh_syn.name
+        );
+        // `.ps1` extension must take precedence over an unrelated shebang,
+        // while a dot-only `.ps1` filename stays Plain Text.
+        let (_, ps1_over_shebang) =
+            resolve_syntax("scripts/deploy.ps1", Some("#!/usr/bin/env bash"));
+        assert!(
+            ps1_over_shebang
+                .name
+                .to_ascii_lowercase()
+                .contains("powershell"),
+            "`.ps1` extension must win over bash shebang: {}",
+            ps1_over_shebang.name
+        );
+        let (_, dot_ps1) = resolve_syntax(".ps1", None);
+        assert_eq!(dot_ps1.name, "Plain Text");
 
         // HighlightedFile picks up shebang for extensionless script
         let py_script = "#!/usr/bin/env python3\ndef greet(name):\n    return \"hello\"\n";
