@@ -16,7 +16,7 @@ use crate::graph::state::LogGraphRebuilt;
 use crate::hit_test::HitTarget;
 use crate::log_view::{DiffPreviewDock, FilterField};
 use crate::syntax::{HighlightedDiff, HighlightedFile};
-use crate::theme::{BranchColorManager, GlyphMode, ThemePalette};
+use crate::theme::{BranchColorManager, GlyphMode, SyntaxPalette, ThemePalette};
 
 use super::Action;
 
@@ -768,13 +768,29 @@ pub struct SyntaxJob {
     pub epoch: u64,
     pub target: SyntaxTarget,
     pub cancel: Arc<AtomicBool>,
+    pub palette: SyntaxPalette,
 }
 
 impl SyntaxJob {
+    /// Creates a syntax-highlight job; [`execute_effects_with_host`] stamps the active theme's
+    /// [`SyntaxPalette`] onto `job.palette` immediately before dispatching it.
+    pub fn new(epoch: u64, target: SyntaxTarget, cancel: Arc<AtomicBool>) -> Self {
+        Self {
+            epoch,
+            target,
+            cancel,
+            palette: SyntaxPalette::darcula(),
+        }
+    }
+
     pub fn run(self) -> Option<UiAsyncEvent> {
         match self.target {
             SyntaxTarget::File { key, diff } => {
-                let highlighted = HighlightedDiff::build_cancellable_file(&diff, &self.cancel)?;
+                let highlighted = HighlightedDiff::build_cancellable_file_with_palette(
+                    &diff,
+                    &self.palette,
+                    &self.cancel,
+                )?;
                 Some(UiAsyncEvent::SyntaxHighlighted {
                     key,
                     epoch: self.epoch,
@@ -782,7 +798,11 @@ impl SyntaxJob {
                 })
             }
             SyntaxTarget::Stage(diff) => {
-                let highlighted = HighlightedDiff::build_cancellable_stage(&diff, &self.cancel)?;
+                let highlighted = HighlightedDiff::build_cancellable_stage_with_palette(
+                    &diff,
+                    &self.palette,
+                    &self.cancel,
+                )?;
                 Some(UiAsyncEvent::SyntaxHighlighted {
                     key: SyntaxJobKey::Stage(diff.key.clone()),
                     epoch: self.epoch,
@@ -790,10 +810,11 @@ impl SyntaxJob {
                 })
             }
             SyntaxTarget::Blame(bundle) => {
-                let highlighted = HighlightedFile::build_cancellable(
+                let highlighted = HighlightedFile::build_cancellable_with_palette(
                     &bundle.key.path,
                     &bundle.content,
                     bundle.lines.len(),
+                    &self.palette,
                     &self.cancel,
                 )?;
                 Some(UiAsyncEvent::BlameSyntaxHighlighted {
@@ -806,10 +827,11 @@ impl SyntaxJob {
                 let jbgit_core::TreeBlobContent::Text(text) = &blob.content else {
                     return None;
                 };
-                let highlighted = HighlightedFile::build_cancellable(
+                let highlighted = HighlightedFile::build_cancellable_with_palette(
                     &blob.key.path,
                     text,
                     text.lines().count(),
+                    &self.palette,
                     &self.cancel,
                 )?;
                 Some(UiAsyncEvent::TreeBlobSyntaxHighlighted {

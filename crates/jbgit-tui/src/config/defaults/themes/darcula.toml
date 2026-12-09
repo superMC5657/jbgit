@@ -58,3 +58,19 @@ tracks = [
     { fg = "#ECCA88", muted_bg = "#594D36" }, # 12 Wheat / Honey
     { fg = "#B8BDC9", muted_bg = "#494B57" }, # 13 Slate / Silver
 ]
+
+[syntax]
+foreground = "#BCBEC4"
+comment = "#7A7E85"
+string = "#6AAB73"
+constant = "#2AACB8"
+keyword = "#CF8E6D"
+function = "#56A8F5"
+type_name = "#B3AE60"
+variable = "#C77DBB"
+tag = "#D5B778"
+attribute = "#93A6F5"
+property = "#B88CE0"
+decorator = "#D9C756"
+markup_heading = "#CF8E6D"
+markup_link = "#548AF7"

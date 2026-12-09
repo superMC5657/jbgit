@@ -19,8 +19,8 @@ pub use keymap_config::{
     KeyBindingConfig, KeymapConfig, KeymapConfigOverlay, KeymapPreset, KeymapScope,
 };
 pub use theme_config::{
-    GlyphsSection, GraphThemeSection, PaletteSection, RefStyleConfig, RefsSection, ThemeConfig,
-    ThemeConfigOverlay, ThemeFlavorData, TrackColorConfig,
+    GlyphsSection, GraphThemeSection, PaletteSection, RefStyleConfig, RefsSection, SyntaxSection,
+    ThemeConfig, ThemeConfigOverlay, ThemeFlavorData, TrackColorConfig,
 };
 
 pub const DEFAULT_JBGIT_TOML: &str = include_str!("defaults/jbgit.default.toml");

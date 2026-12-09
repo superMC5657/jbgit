@@ -57,3 +57,19 @@ tracks = [
     { fg = "#689D6A", muted_bg = "#2B3C2D" }, # 12 Neutral Aqua
     { fg = "#D65D0E", muted_bg = "#4E2916" }, # 13 Neutral Orange
 ]
+
+[syntax]
+foreground = "#EBDBB2"
+comment = "#928374"
+string = "#B8BB26"
+constant = "#D3869B"
+keyword = "#FB4934"
+function = "#8EC07C"
+type_name = "#FABD2F"
+variable = "#83A598"
+tag = "#FE8019"
+attribute = "#D79921"
+property = "#83A598"
+decorator = "#FE8019"
+markup_heading = "#FB4934"
+markup_link = "#83A598"

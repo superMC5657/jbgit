@@ -1623,11 +1623,11 @@ impl CommitWorkbench {
         if let Some((epoch, cancel)) = syntax.slot.begin_cancelable(diff.key.clone()) {
             syntax
                 .effects
-                .push(Effect::RequestSyntaxHighlight(SyntaxJob {
+                .push(Effect::RequestSyntaxHighlight(SyntaxJob::new(
                     epoch,
-                    target: SyntaxTarget::Stage(diff),
+                    SyntaxTarget::Stage(diff),
                     cancel,
-                }));
+                )));
         }
     }
 

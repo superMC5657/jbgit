@@ -545,6 +545,23 @@ mode = "nerd_font"
 [graph]
 # 图谱 14 条轨道配色覆写示例:
 # tracks = [ { fg = "#FF6285", muted_bg = "#603239" } ]
+
+[syntax]
+# 代码语法高亮语义配色覆写（均可选，未指定项继承当前 flavor 预设，foreground 默认回落至 palette.fg_primary）:
+# foreground = "#BCBEC4"     # 默认代码前景色
+# comment = "#7A7E85"        # 注释（斜体）
+# string = "#6AAB73"         # 字符串 / Markdown 行内代码
+# constant = "#2AACB8"       # 数字 / 布尔 / 转义字符 / 正则
+# keyword = "#CF8E6D"        # 关键字 / storage 修饰符
+# function = "#56A8F5"       # 函数名 / 函数调用 / 宏
+# type_name = "#B3AE60"      # 类型 / 类 / 接口 / 结构体 / Trait / React 组件
+# variable = "#C77DBB"       # 参数 / 成员 / 常量引用
+# tag = "#D5B778"            # HTML / XML / JSX / TSX 标签名
+# attribute = "#93A6F5"      # HTML / JSX / TSX 属性名 / CSS 选择器
+# property = "#B88CE0"       # JSON / YAML / TOML / CSS 键名与配置节名
+# decorator = "#D9C756"      # 装饰器 / 注解
+# markup_heading = "#CF8E6D" # Markdown 标题（粗体）
+# markup_link = "#548AF7"    # Markdown 链接
 ```
 
 ### 5. `keymaps/<preset>.toml`：快捷键预设与增量覆盖

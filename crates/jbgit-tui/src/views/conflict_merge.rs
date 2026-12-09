@@ -48,83 +48,96 @@ fn is_conflict_placeholder(text: &str) -> bool {
         || text.starts_with("Non-conflicting (")
 }
 
-#[allow(clippy::too_many_arguments)]
-fn build_pane_spans(
-    prefix: &str,
-    text: &str,
-    path: &str,
+struct PaneRenderCtx<'a> {
+    path: &'a str,
+    syntax_on: bool,
+    syntax_palette: &'a crate::theme::SyntaxPalette,
+    tab_size: usize,
+    true_color: bool,
+}
+
+struct PaneLine<'a> {
+    prefix: &'a str,
+    text: &'a str,
     h_scroll: usize,
-    word_ranges: &[(usize, usize)],
+    word_ranges: &'a [(usize, usize)],
     col_w: u16,
     base_style: Style,
     word_bg: Color,
-    syntax_on: bool,
-    tab_size: usize,
-    true_color: bool,
-) -> Vec<Span<'static>> {
-    let w = col_w as usize;
-    if w == 0 {
-        return Vec::new();
-    }
-    let prefix_w = prefix.width();
-    let mut spans = Vec::new();
-    if prefix_w > 0 && prefix_w <= w {
-        spans.push(Span::styled(prefix.to_string(), base_style));
-    }
-    let content_w = w.saturating_sub(prefix_w);
-    if content_w == 0 {
-        return spans;
-    }
+    allow_syntax: bool,
+}
 
-    let is_placeholder = is_conflict_placeholder(text);
-    let use_syntax = syntax_on && !is_placeholder && !text.is_empty();
-    let raw_tokens = if use_syntax {
-        highlight_single_line(path, text)
-    } else {
-        Vec::new()
-    };
+impl PaneRenderCtx<'_> {
+    fn build_spans(&self, line: PaneLine<'_>) -> Vec<Span<'static>> {
+        let w = line.col_w as usize;
+        if w == 0 {
+            return Vec::new();
+        }
+        let prefix_w = line.prefix.width();
+        let mut spans = Vec::new();
+        if prefix_w > 0 && prefix_w <= w {
+            spans.push(Span::styled(line.prefix.to_string(), line.base_style));
+        }
+        let content_w = w.saturating_sub(prefix_w);
+        if content_w == 0 {
+            return spans;
+        }
 
-    let byte_skip = skip_display_cols(text, h_scroll, tab_size);
-    let visible = &text[byte_skip..];
-    let shifted_tokens: Vec<_> = raw_tokens
-        .into_iter()
-        .filter_map(|mut t| {
-            if t.end <= byte_skip {
-                return None;
-            }
-            t.start = t.start.saturating_sub(byte_skip);
-            t.end = t.end.saturating_sub(byte_skip);
-            (t.start < t.end).then_some(t)
-        })
-        .collect();
-    let shifted_words: Vec<(usize, usize)> = word_ranges
-        .iter()
-        .filter_map(|&(s, e)| {
-            if e <= byte_skip {
-                return None;
-            }
-            let ns = s.saturating_sub(byte_skip);
-            let ne = e.saturating_sub(byte_skip);
-            (ns < ne).then_some((ns, ne))
-        })
-        .collect();
+        let is_placeholder = is_conflict_placeholder(line.text);
+        let use_syntax =
+            self.syntax_on && line.allow_syntax && !is_placeholder && !line.text.is_empty();
+        let raw_tokens = if use_syntax {
+            highlight_single_line(self.path, line.text, self.syntax_palette)
+        } else {
+            Vec::new()
+        };
 
-    let mut content_spans = render_diff_line_spans_with_tab(
-        visible,
-        &shifted_tokens,
-        &shifted_words,
-        content_w,
-        tab_size,
-        base_style,
-        word_bg,
-        true_color,
-    );
-    let rendered_w: usize = content_spans.iter().map(|s| s.content.width()).sum();
-    if rendered_w < content_w {
-        content_spans.push(Span::styled(" ".repeat(content_w - rendered_w), base_style));
+        let byte_skip = skip_display_cols(line.text, line.h_scroll, self.tab_size);
+        let visible = &line.text[byte_skip..];
+        let shifted_tokens: Vec<_> = raw_tokens
+            .into_iter()
+            .filter_map(|mut t| {
+                if t.end <= byte_skip {
+                    return None;
+                }
+                t.start = t.start.saturating_sub(byte_skip);
+                t.end = t.end.saturating_sub(byte_skip);
+                (t.start < t.end).then_some(t)
+            })
+            .collect();
+        let shifted_words: Vec<(usize, usize)> = line
+            .word_ranges
+            .iter()
+            .filter_map(|&(s, e)| {
+                if e <= byte_skip {
+                    return None;
+                }
+                let ns = s.saturating_sub(byte_skip);
+                let ne = e.saturating_sub(byte_skip);
+                (ns < ne).then_some((ns, ne))
+            })
+            .collect();
+
+        let mut content_spans = render_diff_line_spans_with_tab(
+            visible,
+            &shifted_tokens,
+            &shifted_words,
+            content_w,
+            self.tab_size,
+            line.base_style,
+            line.word_bg,
+            self.true_color,
+        );
+        let rendered_w: usize = content_spans.iter().map(|s| s.content.width()).sum();
+        if rendered_w < content_w {
+            content_spans.push(Span::styled(
+                " ".repeat(content_w - rendered_w),
+                line.base_style,
+            ));
+        }
+        spans.extend(content_spans);
+        spans
     }
-    spans.extend(content_spans);
-    spans
 }
 
 pub fn render_conflict_merge_modal(
@@ -196,9 +209,13 @@ pub fn render_conflict_merge_modal(
         return;
     };
 
-    let syntax_on = ctx.diff_syntax_enabled();
-    let tab_size = ctx.diff_tab_size();
-    let true_color = ctx.theme.true_color;
+    let pane_ctx = PaneRenderCtx {
+        path: &cm.path,
+        syntax_on: ctx.diff_syntax_enabled(),
+        syntax_palette: &ctx.theme.syntax,
+        tab_size: ctx.diff_tab_size(),
+        true_color: ctx.theme.true_color,
+    };
 
     let col_w = (inner.width.saturating_sub(2)) / 3;
     let right_w = inner.width.saturating_sub(col_w * 2 + 2);
@@ -554,53 +571,44 @@ pub fn render_conflict_merge_modal(
             (Vec::new(), Vec::new())
         };
 
-        let mut line_spans = build_pane_spans(
-            marker,
-            &ours_text,
-            &cm.path,
-            cm.h_scroll,
-            &ours_words,
+        let mut line_spans = pane_ctx.build_spans(PaneLine {
+            prefix: marker,
+            text: &ours_text,
+            h_scroll: cm.h_scroll,
+            word_ranges: &ours_words,
             col_w,
-            Style::default().fg(ctx.theme.fg_primary).bg(ours_bg),
-            ctx.theme.diff_add_word_bg,
-            syntax_on && !row.ours_deleted_placeholder,
-            tab_size,
-            true_color,
-        );
+            base_style: Style::default().fg(ctx.theme.fg_primary).bg(ours_bg),
+            word_bg: ctx.theme.diff_add_word_bg,
+            allow_syntax: !row.ours_deleted_placeholder,
+        });
         line_spans.push(Span::styled(
             "│",
             Style::default().fg(ctx.theme.border_splitter),
         ));
-        line_spans.extend(build_pane_spans(
-            " ",
-            &merged_text,
-            &cm.path,
-            cm.h_scroll,
-            &[],
+        line_spans.extend(pane_ctx.build_spans(PaneLine {
+            prefix: " ",
+            text: &merged_text,
+            h_scroll: cm.h_scroll,
+            word_ranges: &[],
             col_w,
-            Style::default().fg(mid_fg).bg(mid_bg),
-            ctx.theme.diff_add_word_bg,
-            syntax_on && row.merged_placeholder.is_none(),
-            tab_size,
-            true_color,
-        ));
+            base_style: Style::default().fg(mid_fg).bg(mid_bg),
+            word_bg: ctx.theme.diff_add_word_bg,
+            allow_syntax: row.merged_placeholder.is_none(),
+        }));
         line_spans.push(Span::styled(
             "│",
             Style::default().fg(ctx.theme.border_splitter),
         ));
-        line_spans.extend(build_pane_spans(
-            " ",
-            &theirs_text,
-            &cm.path,
-            cm.h_scroll,
-            &theirs_words,
-            right_w,
-            Style::default().fg(ctx.theme.fg_primary).bg(theirs_bg),
-            ctx.theme.diff_del_word_bg,
-            syntax_on && !row.theirs_deleted_placeholder,
-            tab_size,
-            true_color,
-        ));
+        line_spans.extend(pane_ctx.build_spans(PaneLine {
+            prefix: " ",
+            text: &theirs_text,
+            h_scroll: cm.h_scroll,
+            word_ranges: &theirs_words,
+            col_w: right_w,
+            base_style: Style::default().fg(ctx.theme.fg_primary).bg(theirs_bg),
+            word_bg: ctx.theme.diff_del_word_bg,
+            allow_syntax: !row.theirs_deleted_placeholder,
+        }));
 
         frame.render_widget(Paragraph::new(Line::from(line_spans)), line_rect);
         if let Some(bid) = row.block_idx {
@@ -647,21 +655,18 @@ pub fn render_conflict_merge_modal(
             }
         } else {
             for (idx, line) in base_lines.iter().take(content_rows).enumerate() {
-                let spans = build_pane_spans(
-                    " ",
-                    line,
-                    &cm.path,
-                    cm.h_scroll,
-                    &[],
-                    inner.width,
-                    Style::default()
+                let spans = pane_ctx.build_spans(PaneLine {
+                    prefix: " ",
+                    text: line,
+                    h_scroll: cm.h_scroll,
+                    word_ranges: &[],
+                    col_w: inner.width,
+                    base_style: Style::default()
                         .fg(ctx.theme.fg_primary)
                         .bg(ctx.theme.bg_canvas),
-                    ctx.theme.diff_add_word_bg,
-                    syntax_on,
-                    tab_size,
-                    true_color,
-                );
+                    word_bg: ctx.theme.diff_add_word_bg,
+                    allow_syntax: true,
+                });
                 frame.render_widget(
                     Paragraph::new(Line::from(spans)),
                     Rect::new(inner.x, base_y + 1 + idx as u16, inner.width, 1),
@@ -713,19 +718,16 @@ pub fn render_conflict_merge_modal(
                 ctx.theme.bg_canvas
             };
             let prefix = format!("{:>3} ", line_idx + 1);
-            let spans = build_pane_spans(
-                &prefix,
-                line,
-                &cm.path,
-                ed.h_scroll,
-                &[],
-                inner.width,
-                Style::default().fg(ctx.theme.fg_bright).bg(row_bg),
-                ctx.theme.diff_add_word_bg,
-                syntax_on,
-                tab_size,
-                true_color,
-            );
+            let spans = pane_ctx.build_spans(PaneLine {
+                prefix: &prefix,
+                text: line,
+                h_scroll: ed.h_scroll,
+                word_ranges: &[],
+                col_w: inner.width,
+                base_style: Style::default().fg(ctx.theme.fg_bright).bg(row_bg),
+                word_bg: ctx.theme.diff_add_word_bg,
+                allow_syntax: true,
+            });
             frame.render_widget(Paragraph::new(Line::from(spans)), row_rect);
             if is_cur_row {
                 let cur_col = ed.cursor_display_col().saturating_sub(ed.h_scroll);

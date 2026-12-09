@@ -1,9 +1,9 @@
 //! Darcula syntax highlighting for `FrameDiffPreview` via `syntect`.
 
 use std::cell::RefCell;
-use std::io::Cursor;
+use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use jbgit_core::{
     DiffHunk, DiffLine, DiffLineKind, FileDiff, MAX_DIFF_FILE_BYTES, paired_line_in_hunk,
@@ -13,11 +13,13 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Span;
 use rustc_hash::FxHashMap;
 use syntect::easy::HighlightLines;
-use syntect::highlighting::{FontStyle, Theme, ThemeSet};
-use syntect::parsing::SyntaxSet;
+use syntect::highlighting::{
+    Color as SynColor, FontStyle, ScopeSelectors, StyleModifier, Theme, ThemeItem, ThemeSettings,
+};
+use syntect::parsing::{SyntaxDefinition, SyntaxReference, SyntaxSet};
 use unicode_width::UnicodeWidthChar;
 
-use crate::theme::to_color;
+use crate::theme::{Rgb, SyntaxPalette, to_color};
 
 /// Lines longer than 2 KiB skip `syntect` tokenization to avoid `fancy-regex` backtracking stalls
 /// on minified JS/JSON/SVG bundles.
@@ -25,72 +27,345 @@ pub const MAX_SYNTAX_LINE_BYTES: usize = 2048;
 
 const CHECK_CANCEL_EVERY_LINES: usize = 64;
 
-const DARCULA_TM_THEME: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>name</key><string>Darcula</string>
-  <key>settings</key>
-  <array>
-    <dict><key>settings</key><dict>
-      <key>background</key><string>#1E1F22</string>
-      <key>foreground</key><string>#BCBEC4</string>
-    </dict></dict>
-    <dict><key>scope</key><string>comment, punctuation.definition.comment</string>
-      <key>settings</key><dict><key>foreground</key><string>#7A7E85</string><key>fontStyle</key><string>italic</string></dict></dict>
-    <dict><key>scope</key><string>string, constant.other.symbol</string>
-      <key>settings</key><dict><key>foreground</key><string>#6AAB73</string></dict></dict>
-    <dict><key>scope</key><string>constant.numeric, constant.language, constant.character</string>
-      <key>settings</key><dict><key>foreground</key><string>#2AACB8</string></dict></dict>
-    <dict><key>scope</key><string>keyword, storage.type, storage.modifier</string>
-      <key>settings</key><dict><key>foreground</key><string>#CF8E6D</string></dict></dict>
-    <dict><key>scope</key><string>entity.name.function, support.function, meta.function-call</string>
-      <key>settings</key><dict><key>foreground</key><string>#56A8F5</string></dict></dict>
-    <dict><key>scope</key><string>entity.name.type, entity.name.struct, entity.name.enum, entity.name.trait, support.type</string>
-      <key>settings</key><dict><key>foreground</key><string>#B3AE60</string></dict></dict>
-    <dict><key>scope</key><string>variable.parameter, variable.other.member, support.constant</string>
-      <key>settings</key><dict><key>foreground</key><string>#C77DBB</string></dict></dict>
-  </array>
-</dict>
-</plist>"#;
-
-struct SyntaxAssets {
-    ss: SyntaxSet,
-    theme: Theme,
+fn syn_rgb((r, g, b): Rgb) -> SynColor {
+    SynColor { r, g, b, a: 0xFF }
 }
 
-static ASSETS: OnceLock<SyntaxAssets> = OnceLock::new();
-
-fn assets() -> &'static SyntaxAssets {
-    ASSETS.get_or_init(|| {
-        let ss = SyntaxSet::load_defaults_newlines();
-        let theme =
-            ThemeSet::load_from_reader(&mut Cursor::new(DARCULA_TM_THEME)).unwrap_or_else(|_| {
-                ThemeSet::load_defaults()
-                    .themes
-                    .into_values()
-                    .next()
-                    .unwrap_or_default()
-            });
-        SyntaxAssets { ss, theme }
-    })
+fn scope_rule(selectors: &str, fg: Option<Rgb>, font_style: Option<FontStyle>) -> ThemeItem {
+    ThemeItem {
+        scope: ScopeSelectors::from_str(selectors)
+            .unwrap_or_else(|e| panic!("invalid TextMate scope selector `{selectors}`: {e:?}")),
+        style: StyleModifier {
+            foreground: fg.map(syn_rgb),
+            background: None,
+            font_style,
+        },
+    }
 }
 
-/// Pre-warms bundled syntax grammars & Darcula theme off the UI thread at startup.
+/// Builds a `syntect` TextMate [`Theme`] from a semantic [`SyntaxPalette`],
+/// covering modern web/frontend, systems, scripting, config, and Markdown scopes.
+pub fn build_syntect_theme(palette: &SyntaxPalette) -> Theme {
+    let settings = ThemeSettings {
+        foreground: Some(syn_rgb(palette.foreground)),
+        background: Some(syn_rgb(palette.background)),
+        ..ThemeSettings::default()
+    };
+    let scopes = vec![
+        // Comments (italic)
+        scope_rule(
+            "comment, punctuation.definition.comment",
+            Some(palette.comment),
+            Some(FontStyle::ITALIC),
+        ),
+        // Strings & symbols
+        scope_rule("string, constant.other.symbol", Some(palette.string), None),
+        // Numeric / language / character constants, escape sequences & regexes
+        scope_rule(
+            "constant.numeric, constant.language, constant.character, constant.character.escape, string.regexp",
+            Some(palette.constant),
+            None,
+        ),
+        // Keywords & storage modifiers
+        scope_rule(
+            "keyword, storage.type, storage.modifier",
+            Some(palette.keyword),
+            None,
+        ),
+        // Functions, calls & macros
+        scope_rule(
+            "entity.name.function, support.function, meta.function-call, support.macro, entity.name.macro",
+            Some(palette.function),
+            None,
+        ),
+        // HTML / XML / JSX / TSX tags
+        scope_rule(
+            "entity.name.tag, punctuation.definition.tag",
+            Some(palette.tag),
+            None,
+        ),
+        // Types, classes, interfaces, structs, enums, traits & React/JSX components
+        scope_rule(
+            "entity.name.type, entity.name.struct, entity.name.enum, entity.name.trait, entity.name.class, entity.name.interface, entity.other.inherited-class, support.type, support.class, support.class.component",
+            Some(palette.type_name),
+            None,
+        ),
+        // Parameters, members & constant references
+        scope_rule(
+            "variable.parameter, variable.other.member, support.constant",
+            Some(palette.variable),
+            None,
+        ),
+        // HTML / JSX / TSX attributes & CSS class/id selectors
+        scope_rule("entity.other.attribute-name", Some(palette.attribute), None),
+        // JSON / YAML / TOML / CSS / JS object property keys & config section headers
+        scope_rule(
+            "support.type.property-name, meta.object-literal.key, meta.mapping.key string, meta.mapping.key, entity.name.tag.yaml, entity.name.tag.toml, entity.name.table, entity.name.section, variable.other.key, keyword.key",
+            Some(palette.property),
+            None,
+        ),
+        // Decorators & annotations
+        scope_rule(
+            "meta.decorator, meta.annotation, punctuation.definition.annotation, storage.type.annotation, entity.name.function.decorator",
+            Some(palette.decorator),
+            None,
+        ),
+        // Markdown headings, emphasis, inline/fenced code, links & blockquotes
+        scope_rule(
+            "markup.heading, entity.name.section.markdown",
+            Some(palette.markup_heading),
+            Some(FontStyle::BOLD),
+        ),
+        scope_rule("markup.bold", None, Some(FontStyle::BOLD)),
+        scope_rule("markup.italic", None, Some(FontStyle::ITALIC)),
+        scope_rule("markup.raw, markup.inline.raw", Some(palette.string), None),
+        scope_rule(
+            "markup.underline.link",
+            Some(palette.markup_link),
+            Some(FontStyle::UNDERLINE),
+        ),
+        scope_rule(
+            "markup.quote",
+            Some(palette.comment),
+            Some(FontStyle::ITALIC),
+        ),
+    ];
+    Theme {
+        name: Some("jbgit".to_string()),
+        author: None,
+        settings,
+        scopes,
+    }
+}
+
+static SYNTAX_SET: OnceLock<SyntaxSet> = OnceLock::new();
+static THEME_CACHE: OnceLock<Mutex<FxHashMap<SyntaxPalette, Arc<Theme>>>> = OnceLock::new();
+
+fn syntax_set() -> &'static SyntaxSet {
+    SYNTAX_SET.get_or_init(load_extended_syntax_set)
+}
+
+fn cached_syntect_theme(palette: &SyntaxPalette) -> Arc<Theme> {
+    let cache = THEME_CACHE.get_or_init(|| Mutex::new(FxHashMap::default()));
+    let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(theme) = guard.get(palette) {
+        return Arc::clone(theme);
+    }
+    if guard.len() >= 16 {
+        guard.clear();
+    }
+    let theme = Arc::new(build_syntect_theme(palette));
+    guard.insert(*palette, Arc::clone(&theme));
+    theme
+}
+
+/// Lightweight `fancy-regex`-compatible PowerShell grammar used as a fallback
+/// when `two-face`'s `syntect-fancy` bundle omits the upstream Oniguruma-only
+/// PowerShell syntax.
+const POWERSHELL_FALLBACK_SYNTAX: &str = r#"%YAML 1.2
+---
+name: PowerShell
+file_extensions:
+  - ps1
+  - psm1
+  - psd1
+first_line_match: '^#!.*\bpwsh\b'
+scope: source.powershell
+contexts:
+  main:
+    - match: '<#'
+      scope: punctuation.definition.comment.powershell
+      push: block-comment
+    - match: '#.*$'
+      scope: comment.line.number-sign.powershell
+    - match: '"'
+      scope: punctuation.definition.string.begin.powershell
+      push: double-quoted-string
+    - match: "'"
+      scope: punctuation.definition.string.begin.powershell
+      push: single-quoted-string
+    - match: '(?i)\b(function|filter|workflow|class|enum|param|begin|process|end|dynamicparam)\b'
+      scope: storage.type.powershell
+    - match: '(?i)\b(if|elseif|else|switch|for|foreach|while|do|until|break|continue|return|try|catch|finally|throw|trap|exit|in|using)\b'
+      scope: keyword.control.powershell
+    - match: '(?i)(-(?:eq|ne|gt|ge|lt|le|like|notlike|match|notmatch|contains|notcontains|in|notin|replace|split|join|and|or|xor|not|is|isnot|as|f))\b'
+      scope: keyword.operator.powershell
+    - match: '(?i)\$(?:true|false|null)\b'
+      scope: constant.language.powershell
+    - match: '\$\{[^}]+\}|\$[A-Za-z_][A-Za-z0-9_:]*'
+      scope: variable.other.powershell
+    - match: '\[[A-Za-z_][A-Za-z0-9_.\[\],]*\]'
+      scope: entity.name.type.powershell
+    - match: '\b[A-Z][A-Za-z]+-[A-Z][A-Za-z0-9]+\b'
+      scope: support.function.powershell
+    - match: '\b0x[0-9A-Fa-f]+\b|\b\d+(?:\.\d+)?\b'
+      scope: constant.numeric.powershell
+  block-comment:
+    - meta_scope: comment.block.powershell
+    - match: '#>'
+      scope: punctuation.definition.comment.powershell
+      pop: true
+  double-quoted-string:
+    - meta_scope: string.quoted.double.powershell
+    - match: '`.'
+      scope: constant.character.escape.powershell
+    - match: '\$[A-Za-z_][A-Za-z0-9_:]*'
+      scope: variable.other.powershell
+    - match: '"'
+      scope: punctuation.definition.string.end.powershell
+      pop: true
+  single-quoted-string:
+    - meta_scope: string.quoted.single.powershell
+    - match: "''"
+      scope: constant.character.escape.powershell
+    - match: "'"
+      scope: punctuation.definition.string.end.powershell
+      pop: true
+"#;
+
+fn load_extended_syntax_set() -> SyntaxSet {
+    let ss = two_face::syntax::extra_newlines();
+    if ss.find_syntax_by_extension("ps1").is_some() {
+        return ss;
+    }
+    if let Ok(ps_syntax) = SyntaxDefinition::load_from_str(POWERSHELL_FALLBACK_SYNTAX, true, None) {
+        let mut builder = ss.into_builder();
+        builder.add(ps_syntax);
+        return builder.build();
+    }
+    ss
+}
+
+/// Pre-warms bundled syntax grammars & default Darcula theme off the UI thread at startup.
 pub fn warmup_syntax_assets() {
-    let _ = assets();
+    let _ = syntax_set();
+    let _ = cached_syntect_theme(&SyntaxPalette::darcula());
 }
 
-fn find_syntax<'a>(assets: &'a SyntaxAssets, path: &str) -> &'a syntect::parsing::SyntaxReference {
-    let ext = path.rsplit('.').next().unwrap_or("");
-    assets
-        .ss
-        .find_syntax_by_extension(ext)
-        .or_else(|| {
-            let name = path.rsplit('/').next().unwrap_or(path);
-            assets.ss.find_syntax_by_name(name)
-        })
-        .unwrap_or_else(|| assets.ss.find_syntax_plain_text())
+fn find_syntax_by_filename_pattern<'a>(
+    ss: &'a SyntaxSet,
+    file_name: &str,
+) -> Option<&'a syntect::parsing::SyntaxReference> {
+    let lower = file_name.to_ascii_lowercase();
+    if lower == "dockerfile"
+        || lower.starts_with("dockerfile.")
+        || lower.starts_with("containerfile")
+    {
+        return ss
+            .find_syntax_by_name("Dockerfile")
+            .or_else(|| ss.find_syntax_by_extension("Dockerfile"));
+    }
+    if lower == "gnumakefile" || lower.starts_with("gnumakefile.") || lower.starts_with("makefile.")
+    {
+        return ss
+            .find_syntax_by_name("Makefile")
+            .or_else(|| ss.find_syntax_by_extension("Makefile"));
+    }
+    if lower == ".env" || lower.starts_with(".env.") {
+        return ss
+            .find_syntax_by_name("DotENV")
+            .or_else(|| ss.find_syntax_by_extension("env"))
+            .or_else(|| ss.find_syntax_by_extension("sh"));
+    }
+    match lower.as_str() {
+        "cargo.lock" | "poetry.lock" | "pipfile" => ss.find_syntax_by_extension("toml"),
+        "pipfile.lock" | "composer.lock" | ".eslintrc" | ".prettierrc" | ".babelrc" => {
+            ss.find_syntax_by_extension("json")
+        }
+        "justfile" | ".justfile" => ss
+            .find_syntax_by_name("Just")
+            .or_else(|| ss.find_syntax_by_extension("just"))
+            .or_else(|| ss.find_syntax_by_name("Makefile")),
+        ".zshrc" | ".zprofile" | ".zshenv" | ".zlogin" | ".zlogout" => ss
+            .find_syntax_by_extension("zsh")
+            .or_else(|| ss.find_syntax_by_extension("sh")),
+        ".editorconfig" | ".gitconfig" => ss
+            .find_syntax_by_extension(lower.trim_start_matches('.'))
+            .or_else(|| ss.find_syntax_by_extension("ini")),
+        "vagrantfile" | "brewfile" | "podfile" | "fastfile" => ss.find_syntax_by_extension("rb"),
+        _ if lower == "jenkinsfile" || lower.starts_with("jenkinsfile.") => {
+            ss.find_syntax_by_extension("groovy")
+        }
+        _ => None,
+    }
+}
+
+fn extension_alias(ext_lower: &str) -> Option<&'static str> {
+    match ext_lower {
+        "jsx" => Some("tsx"),
+        "mts" | "cts" => Some("ts"),
+        "mjs" | "cjs" => Some("js"),
+        "jsonc" | "json5" | "webmanifest" => Some("json"),
+        "mdx" => Some("md"),
+        "kts" => Some("kt"),
+        "dockerfile" | "containerfile" => Some("Dockerfile"),
+        "conf" | "cfg" | "editorconfig" | "gitconfig" => Some("ini"),
+        "zsh" | "zprofile" | "zshrc" | "zshenv" => Some("sh"),
+        _ => None,
+    }
+}
+
+fn find_syntax<'a>(ss: &'a SyntaxSet, path: &str, first_line: Option<&str>) -> &'a SyntaxReference {
+    let file_name = path
+        .split(['/', '\\'])
+        .rfind(|seg| !seg.is_empty())
+        .unwrap_or("");
+
+    if !file_name.is_empty() {
+        // 1. Exact full filename match (handles Makefile, Gemfile, .bashrc, CMakeLists.txt, etc.)
+        if let Some(syn) = ss.find_syntax_by_extension(file_name) {
+            return syn;
+        }
+
+        // 2. Common filename / prefix aliases (Dockerfile.*, Makefile.*, .env.*, Cargo.lock, etc.)
+        if let Some(syn) = find_syntax_by_filename_pattern(ss, file_name) {
+            return syn;
+        }
+
+        let stem_for_ext = file_name.trim_start_matches('.');
+        if let Some(dot2) = stem_for_ext.rfind('.')
+            && dot2 > 0
+            && dot2 + 1 < stem_for_ext.len()
+        {
+            // 3. Compound extension match (e.g. d.ts, html.erb, blade.php)
+            if let Some(dot1) = stem_for_ext[..dot2].rfind('.')
+                && dot1 + 1 < dot2
+            {
+                let compound = &stem_for_ext[dot1 + 1..];
+                if let Some(syn) = ss.find_syntax_by_extension(compound) {
+                    return syn;
+                }
+            }
+
+            // 4. Single extension exact match
+            let ext = &stem_for_ext[dot2 + 1..];
+            if let Some(syn) = ss.find_syntax_by_extension(ext) {
+                return syn;
+            }
+
+            // 5. Modern extension alias table (fallback only; never shadows exact grammar defs)
+            let ext_lower = ext.to_ascii_lowercase();
+            if let Some(alias) = extension_alias(&ext_lower)
+                && let Some(syn) = ss
+                    .find_syntax_by_extension(alias)
+                    .or_else(|| ss.find_syntax_by_name(alias))
+            {
+                return syn;
+            }
+        }
+    }
+
+    // 6. First-line shebang detection (only when path rules did not match)
+    if let Some(line) = first_line
+        && !line.is_empty()
+        && line.len() <= MAX_SYNTAX_LINE_BYTES
+        && let Some(syn) = ss.find_syntax_by_first_line(line)
+    {
+        return syn;
+    }
+
+    // 7. Plain Text fallback
+    ss.find_syntax_plain_text()
 }
 
 /// One highlighted token within a diff line: byte range + optional fg + font style.
@@ -101,6 +376,33 @@ pub struct SyntaxToken {
     pub fg: (u8, u8, u8),
     pub bold: bool,
     pub italic: bool,
+    pub underline: bool,
+}
+
+fn collect_syntax_tokens(
+    ranges: Vec<(syntect::highlighting::Style, &str)>,
+    max_len: usize,
+) -> Vec<SyntaxToken> {
+    let mut pos = 0usize;
+    let mut toks = Vec::with_capacity(ranges.len());
+    for (style, text) in ranges {
+        let end = (pos + text.len()).min(max_len);
+        if end > pos {
+            toks.push(SyntaxToken {
+                start: pos,
+                end,
+                fg: (style.foreground.r, style.foreground.g, style.foreground.b),
+                bold: style.font_style.contains(FontStyle::BOLD),
+                italic: style.font_style.contains(FontStyle::ITALIC),
+                underline: style.font_style.contains(FontStyle::UNDERLINE),
+            });
+        }
+        pos = end;
+        if pos >= max_len {
+            break;
+        }
+    }
+    toks
 }
 
 /// Pre-highlighted tokens for every line of every hunk in a [`FileDiff`].
@@ -116,29 +418,62 @@ impl HighlightedDiff {
     }
 
     pub fn build_cancellable_file(diff: &FileDiff, cancel: &AtomicBool) -> Option<Self> {
-        Self::build_cancellable_hunks(&diff.key.path, diff.hunks.iter(), diff.hunks.len(), cancel)
+        Self::build_cancellable_file_with_palette(diff, &SyntaxPalette::darcula(), cancel)
     }
 
-    pub fn build_cancellable_stage(diff: &ThreeDocStageDiff, cancel: &AtomicBool) -> Option<Self> {
-        Self::build_cancellable_hunks(
+    pub fn build_cancellable_file_with_palette(
+        diff: &FileDiff,
+        palette: &SyntaxPalette,
+        cancel: &AtomicBool,
+    ) -> Option<Self> {
+        Self::build_cancellable_hunks_with_palette(
             &diff.key.path,
-            diff.hunks.iter().map(|h| &h.hunk),
+            diff.hunks.iter(),
             diff.hunks.len(),
+            palette,
             cancel,
         )
     }
 
-    pub fn build_cancellable_hunks<'a>(
+    pub fn build_cancellable_stage_with_palette(
+        diff: &ThreeDocStageDiff,
+        palette: &SyntaxPalette,
+        cancel: &AtomicBool,
+    ) -> Option<Self> {
+        Self::build_cancellable_hunks_with_palette(
+            &diff.key.path,
+            diff.hunks.iter().map(|h| &h.hunk),
+            diff.hunks.len(),
+            palette,
+            cancel,
+        )
+    }
+
+    pub fn build_cancellable_hunks_with_palette<'a>(
         path: &str,
         hunks_iter: impl IntoIterator<Item = &'a DiffHunk>,
         hunk_count: usize,
+        palette: &SyntaxPalette,
         cancel: &AtomicBool,
     ) -> Option<Self> {
         if cancel.load(Ordering::Relaxed) {
             return None;
         }
-        let assets = assets();
-        let syntax = find_syntax(assets, path);
+        let ss = syntax_set();
+        let theme = cached_syntect_theme(palette);
+        let mut hunks_iter = hunks_iter.into_iter().peekable();
+        let first_line = hunks_iter.peek().and_then(|first_hunk| {
+            let extract = |pred: fn(&DiffLine) -> bool| {
+                first_hunk
+                    .lines
+                    .iter()
+                    .find(|l| l.kind != DiffLineKind::NoNewline && pred(l))
+                    .map(|l| l.text.trim_end_matches('\r'))
+                    .filter(|l| !l.is_empty() && l.len() <= MAX_SYNTAX_LINE_BYTES)
+            };
+            extract(|l| l.new_lineno == Some(1)).or_else(|| extract(|l| l.old_lineno == Some(1)))
+        });
+        let syntax = find_syntax(ss, path, first_line);
 
         let mut hunks = Vec::with_capacity(hunk_count);
         let mut line_buf = String::with_capacity(256);
@@ -153,8 +488,8 @@ impl HighlightedDiff {
                 .lines
                 .iter()
                 .rposition(|l| l.kind == DiffLineKind::Deleted);
-            let mut hl_old = last_deleted_idx.map(|_| HighlightLines::new(syntax, &assets.theme));
-            let mut hl_new = HighlightLines::new(syntax, &assets.theme);
+            let mut hl_old = last_deleted_idx.map(|_| HighlightLines::new(syntax, &theme));
+            let mut hl_new = HighlightLines::new(syntax, &theme);
             let mut line_tokens = Vec::with_capacity(hunk.lines.len());
 
             for (line_idx, line) in hunk.lines.iter().enumerate() {
@@ -173,45 +508,22 @@ impl HighlightedDiff {
                 let ranges = match line.kind {
                     DiffLineKind::Deleted => hl_old
                         .as_mut()
-                        .and_then(|hl| hl.highlight_line(&line_buf, &assets.ss).ok())
+                        .and_then(|hl| hl.highlight_line(&line_buf, ss).ok())
                         .unwrap_or_default(),
-                    DiffLineKind::Added => hl_new
-                        .highlight_line(&line_buf, &assets.ss)
-                        .unwrap_or_default(),
+                    DiffLineKind::Added => hl_new.highlight_line(&line_buf, ss).unwrap_or_default(),
                     DiffLineKind::Context => {
                         if let Some(last_del) = last_deleted_idx
                             && line_idx < last_del
                             && let Some(hl) = hl_old.as_mut()
                         {
-                            let _ = hl.highlight_line(&line_buf, &assets.ss);
+                            let _ = hl.highlight_line(&line_buf, ss);
                         }
-                        hl_new
-                            .highlight_line(&line_buf, &assets.ss)
-                            .unwrap_or_default()
+                        hl_new.highlight_line(&line_buf, ss).unwrap_or_default()
                     }
                     DiffLineKind::NoNewline => Vec::new(),
                 };
 
-                let max_len = line.text.len();
-                let mut pos = 0usize;
-                let mut toks = Vec::with_capacity(ranges.len());
-                for (style, text) in ranges {
-                    let end = (pos + text.len()).min(max_len);
-                    if end > pos {
-                        toks.push(SyntaxToken {
-                            start: pos,
-                            end,
-                            fg: (style.foreground.r, style.foreground.g, style.foreground.b),
-                            bold: style.font_style.contains(FontStyle::BOLD),
-                            italic: style.font_style.contains(FontStyle::ITALIC),
-                        });
-                    }
-                    pos = end;
-                    if pos >= max_len {
-                        break;
-                    }
-                }
-                line_tokens.push(toks);
+                line_tokens.push(collect_syntax_tokens(ranges, line.text.len()));
             }
             hunks.push(line_tokens);
         }
@@ -232,6 +544,22 @@ impl HighlightedFile {
         line_count: usize,
         cancel: &AtomicBool,
     ) -> Option<Self> {
+        Self::build_cancellable_with_palette(
+            path,
+            content,
+            line_count,
+            &SyntaxPalette::darcula(),
+            cancel,
+        )
+    }
+
+    pub fn build_cancellable_with_palette(
+        path: &str,
+        content: &str,
+        line_count: usize,
+        palette: &SyntaxPalette,
+        cancel: &AtomicBool,
+    ) -> Option<Self> {
         if cancel.load(Ordering::Relaxed) {
             return None;
         }
@@ -243,9 +571,15 @@ impl HighlightedFile {
                 lines: vec![Vec::new(); line_count],
             });
         }
-        let assets = assets();
-        let syntax = find_syntax(assets, path);
-        let mut hl = HighlightLines::new(syntax, &assets.theme);
+        let ss = syntax_set();
+        let theme = cached_syntect_theme(palette);
+        let first_line = content
+            .split('\n')
+            .next()
+            .map(|l| l.trim_end_matches('\r'))
+            .filter(|l| !l.is_empty() && l.len() <= MAX_SYNTAX_LINE_BYTES);
+        let syntax = find_syntax(ss, path, first_line);
+        let mut hl = HighlightLines::new(syntax, &theme);
         let mut lines = Vec::with_capacity(line_count);
         let mut line_buf = String::with_capacity(256);
 
@@ -261,27 +595,8 @@ impl HighlightedFile {
             line_buf.push_str(line);
             line_buf.push('\n');
 
-            let ranges = hl.highlight_line(&line_buf, &assets.ss).unwrap_or_default();
-            let max_len = line.len();
-            let mut pos = 0usize;
-            let mut toks = Vec::with_capacity(ranges.len());
-            for (style, text) in ranges {
-                let end = (pos + text.len()).min(max_len);
-                if end > pos {
-                    toks.push(SyntaxToken {
-                        start: pos,
-                        end,
-                        fg: (style.foreground.r, style.foreground.g, style.foreground.b),
-                        bold: style.font_style.contains(FontStyle::BOLD),
-                        italic: style.font_style.contains(FontStyle::ITALIC),
-                    });
-                }
-                pos = end;
-                if pos >= max_len {
-                    break;
-                }
-            }
-            lines.push(toks);
+            let ranges = hl.highlight_line(&line_buf, ss).unwrap_or_default();
+            lines.push(collect_syntax_tokens(ranges, line.len()));
         }
         Some(Self { lines })
     }
@@ -311,55 +626,40 @@ pub fn expand_tabs_to_stops(text: &str, tab_size: usize) -> String {
     out
 }
 
-/// Tokenizes one source line using `path`'s syntax grammar (for small visible
-/// windows such as the three-pane conflict merger and inline Result editor).
+/// Tokenizes one source line using `path`'s syntax grammar and `palette`
+/// (for small visible windows such as the three-pane conflict merger and inline Result editor).
 ///
-/// Results are cached in a thread-local LRU keyed by `(syntax_name, line)` so
-/// 60 FPS redraws never re-run `syntect` regex tokenization on unchanged lines.
-pub fn highlight_single_line(path: &str, line: &str) -> Vec<SyntaxToken> {
+/// Results are cached in a thread-local LRU keyed by `(palette, syntax_name, line)` so
+/// 60 FPS redraws never re-run `syntect` regex tokenization on unchanged lines and theme
+/// switches never serve stale colors.
+pub fn highlight_single_line(path: &str, line: &str, palette: &SyntaxPalette) -> Vec<SyntaxToken> {
     use std::cell::RefCell;
 
     thread_local! {
-        static SINGLE_LINE_CACHE: RefCell<jbgit_core::LruCache<(String, String), Vec<SyntaxToken>>> =
-            RefCell::new(jbgit_core::LruCache::new(2048));
+        static SINGLE_LINE_CACHE: RefCell<
+            jbgit_core::LruCache<(SyntaxPalette, String, String), Vec<SyntaxToken>>,
+        > = RefCell::new(jbgit_core::LruCache::new(2048));
     }
 
     if line.is_empty() || line.len() > MAX_SYNTAX_LINE_BYTES {
         return Vec::new();
     }
-    let assets = assets();
-    let syntax = find_syntax(assets, path);
+    let ss = syntax_set();
+    let syntax = find_syntax(ss, path, None);
     if syntax.name == "Plain Text" {
         return Vec::new();
     }
-    let cache_key = (syntax.name.clone(), line.to_string());
+    let cache_key = (*palette, syntax.name.clone(), line.to_string());
     if let Some(cached) = SINGLE_LINE_CACHE.with(|c| c.borrow_mut().get(&cache_key).cloned()) {
         return cached;
     }
-    let mut hl = HighlightLines::new(syntax, &assets.theme);
+    let theme = cached_syntect_theme(palette);
+    let mut hl = HighlightLines::new(syntax, &theme);
     let mut buf = String::with_capacity(line.len() + 1);
     buf.push_str(line);
     buf.push('\n');
-    let ranges = hl.highlight_line(&buf, &assets.ss).unwrap_or_default();
-    let max_len = line.len();
-    let mut pos = 0usize;
-    let mut toks = Vec::with_capacity(ranges.len());
-    for (style, text) in ranges {
-        let end = (pos + text.len()).min(max_len);
-        if end > pos {
-            toks.push(SyntaxToken {
-                start: pos,
-                end,
-                fg: (style.foreground.r, style.foreground.g, style.foreground.b),
-                bold: style.font_style.contains(FontStyle::BOLD),
-                italic: style.font_style.contains(FontStyle::ITALIC),
-            });
-        }
-        pos = end;
-        if pos >= max_len {
-            break;
-        }
-    }
+    let ranges = hl.highlight_line(&buf, ss).unwrap_or_default();
+    let toks = collect_syntax_tokens(ranges, line.len());
     SINGLE_LINE_CACHE.with(|c| c.borrow_mut().insert(cache_key, toks.clone()));
     toks
 }
@@ -536,6 +836,9 @@ impl<'a> StyleCursor<'a> {
             }
             if t.italic {
                 style = style.add_modifier(Modifier::ITALIC);
+            }
+            if t.underline {
+                style = style.add_modifier(Modifier::UNDERLINED);
             }
         }
         if self
@@ -1243,5 +1546,623 @@ mod tests {
         let active_foo = spans.iter().rev().find(|s| s.content == "foo").unwrap();
         assert_eq!(first_foo.style.bg, search_style.bg);
         assert_eq!(active_foo.style.bg, active_search_style.bg);
+    }
+
+    #[test]
+    fn two_face_extended_languages_resolve_and_tokenize() {
+        let ss = syntax_set();
+        let cases: &[(&str, &str)] = &[
+            (
+                "src/App.tsx",
+                "import React from 'react';\ninterface Props { id: number }\nexport const Btn = <T,>({ id }: Props) => <Button onClick={() => id}>ok</Button>;\n",
+            ),
+            (
+                "src/mod.ts",
+                "export interface User { name: string }\nconst x: number = 42;\n",
+            ),
+            ("src/mod.mts", "export const v: string = 'mts';\n"),
+            ("src/mod.cts", "export const v: number = 1;\n"),
+            (
+                "types/index.d.ts",
+                "export declare function greet(name: string): void;\n",
+            ),
+            (
+                "src/App.jsx",
+                "export const App = () => <div className=\"hi\">hello</div>;\n",
+            ),
+            ("src/index.js", "const fn = (a) => a + 1;\n"),
+            ("src/index.mjs", "export const x = 123;\n"),
+            ("src/index.cjs", "module.exports = { ok: true };\n"),
+            (
+                "Cargo.toml",
+                "[package]\nname = \"jbgit\"\nversion = \"0.2.3\"\n",
+            ),
+            (
+                "src/App.vue",
+                "<template><div class=\"a\">hi</div></template>\n<script setup lang=\"ts\">const x = 1;</script>\n",
+            ),
+            (
+                "src/App.svelte",
+                "<script>let count = 0;</script>\n<button>{count}</button>\n",
+            ),
+            ("src/Main.kt", "fun main() { val x: Int = 1 }\n"),
+            ("build.gradle.kts", "plugins { kotlin(\"jvm\") }\n"),
+            ("Sources/App.swift", "struct User { let id: Int }\n"),
+            (
+                "styles/app.scss",
+                "$primary: #3574f0;\n.btn { color: $primary; }\n",
+            ),
+            (
+                "styles/app.less",
+                "@primary: #3574f0;\n.btn { color: @primary; }\n",
+            ),
+            ("Dockerfile", "FROM rust:1.85\nRUN cargo build --release\n"),
+            (
+                "scripts/build.ps1",
+                "param([string]$Name = \"world\")\nWrite-Host $Name\n",
+            ),
+            (
+                "infra/main.tf",
+                "resource \"aws_s3_bucket\" \"b\" {\n  bucket = \"demo\"\n}\n",
+            ),
+            (
+                "src/main.zig",
+                "const std = @import(\"std\");\npub fn main() void {}\n",
+            ),
+            (
+                "flake.nix",
+                "{ inputs, ... }: let x = 1; in { inherit x; }\n",
+            ),
+            (
+                "api/schema.proto",
+                "syntax = \"proto3\";\nmessage User { string name = 1; }\n",
+            ),
+            (
+                "CMakeLists.txt",
+                "cmake_minimum_required(VERSION 3.20)\nproject(demo)\n",
+            ),
+            ("schema.graphql", "type Query { user(id: ID!): String }\n"),
+            ("config.ini", "[core]\nautocrlf = false\n"),
+            (
+                "tsconfig.jsonc",
+                "// comment\n{ \"compilerOptions\": { \"strict\": true } }\n",
+            ),
+            ("src/main.dart", "void main() { final x = 'hi'; }\n"),
+            (
+                "lib/app.ex",
+                "defmodule App do\n  def hi, do: \"ok\"\nend\n",
+            ),
+            (
+                "src/Program.cs",
+                "public class App { static void Main() {} }\n",
+            ),
+            ("web/index.php", "<?php function hi() { return 'ok'; }\n"),
+            (
+                "db/query.sql",
+                "SELECT id, name FROM users WHERE active = true;\n",
+            ),
+            (
+                "scripts/run.zsh",
+                "if [[ -n \"$HOME\" ]]; then echo \"ok\"; fi\n",
+            ),
+            ("README.mdx", "# Title\n\n`code` and **bold**\n"),
+            (".gitignore", "# ignore\ntarget/\n*.log\n"),
+            (".editorconfig", "[*]\nindent_style = space\n"),
+        ];
+
+        let mut failures = Vec::new();
+        for &(path, sample) in cases {
+            let syn = find_syntax(ss, path, None);
+            if syn.name == "Plain Text" {
+                failures.push(format!("{path}: Plain Text"));
+                continue;
+            }
+            let hl = HighlightedFile::build_cancellable(
+                path,
+                sample,
+                sample.lines().count(),
+                &AtomicBool::new(false),
+            )
+            .expect("highlight file");
+            let distinct_colors: std::collections::BTreeSet<(u8, u8, u8)> = hl
+                .lines
+                .iter()
+                .flat_map(|line| line.iter().map(|t| t.fg))
+                .collect();
+            if distinct_colors.len() < 2 {
+                failures.push(format!(
+                    "{path} ({}): only {} colors: {distinct_colors:?}",
+                    syn.name,
+                    distinct_colors.len()
+                ));
+            }
+        }
+        if !failures.is_empty() {
+            let js_syns: Vec<_> = ss
+                .syntaxes()
+                .iter()
+                .filter(|s| {
+                    let n = s.name.to_ascii_lowercase();
+                    n.contains("script")
+                        || n.contains("jsx")
+                        || n.contains("react")
+                        || n.contains("babel")
+                        || n.contains("vue")
+                        || n.contains("svelte")
+                })
+                .map(|s| format!("{} ({:?})", s.name, s.file_extensions))
+                .collect();
+            panic!(
+                "syntax coverage failures:\n  {}\nrelevant syntaxes:\n  {}",
+                failures.join("\n  "),
+                js_syns.join("\n  ")
+            );
+        }
+    }
+
+    #[test]
+    fn find_syntax_handles_paths_dotfiles_patterns_and_shebangs() {
+        let ss = syntax_set();
+        let path_cases = [
+            "sub/Makefile",
+            "nested/dir/Gemfile",
+            "nested/dir/Rakefile",
+            "nested/dir/SConstruct",
+            "nested\\win\\path\\app.tsx",
+            "deploy/Dockerfile.prod",
+            "deploy/Containerfile.ci",
+            "deploy/Containerfile-prod",
+            "build/Makefile.linux",
+            ".bashrc",
+            ".profile",
+            ".env.local",
+            "Cargo.lock",
+            "Justfile",
+            "views/page.html.erb",
+        ];
+        for path in path_cases {
+            let syn = find_syntax(ss, path, None);
+            assert_ne!(
+                syn.name, "Plain Text",
+                "expected non-Plain-Text syntax for path `{path}`"
+            );
+        }
+
+        // Shebang detection via find_syntax, HighlightedFile, and HighlightedDiff
+        let bash_syn = find_syntax(ss, "scripts/deploy", Some("#!/usr/bin/env bash"));
+        assert!(
+            bash_syn.name.to_ascii_lowercase().contains("bash")
+                || bash_syn.name.to_ascii_lowercase().contains("shell"),
+            "unexpected bash shebang syntax: {}",
+            bash_syn.name
+        );
+        let py_syn = find_syntax(ss, "scripts/deploy", Some("#!/usr/bin/env python3"));
+        assert!(
+            py_syn.name.to_ascii_lowercase().contains("python"),
+            "unexpected python shebang syntax: {}",
+            py_syn.name
+        );
+        let node_syn = find_syntax(ss, "scripts/run", Some("#!/usr/bin/env node"));
+        assert!(
+            node_syn.name.to_ascii_lowercase().contains("javascript"),
+            "unexpected node shebang syntax: {}",
+            node_syn.name
+        );
+
+        // HighlightedFile picks up shebang for extensionless script
+        let py_script = "#!/usr/bin/env python3\ndef greet(name):\n    return \"hello\"\n";
+        let hl_file = HighlightedFile::build_cancellable(
+            "scripts/deploy",
+            py_script,
+            3,
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        let def_tok = hl_file.lines[1].iter().find(|t| t.start == 0).unwrap();
+        assert_eq!(def_tok.fg, (0xCF, 0x8E, 0x6D), "Python `def` keyword color");
+
+        // HighlightedDiff picks up shebang from line 1
+        let diff = FileDiff {
+            key: FileDiffKey {
+                details: DetailsKey::single(Oid::ZERO),
+                path: "scripts/deploy".into(),
+                old_path: None,
+                context: DiffContext::Three,
+                whitespace: jbgit_core::WhitespaceMode::Default,
+            },
+            hunks: vec![DiffHunk {
+                header: "@@ -0,0 +1,3 @@".into(),
+                lines: vec![
+                    DiffLine {
+                        kind: DiffLineKind::Added,
+                        old_lineno: None,
+                        new_lineno: Some(1),
+                        text: "#!/usr/bin/env bash".into(),
+                        word_ranges: Vec::new(),
+                    },
+                    DiffLine {
+                        kind: DiffLineKind::Added,
+                        old_lineno: None,
+                        new_lineno: Some(2),
+                        text: "if [ -n \"$HOME\" ]; then echo \"ok\"; fi".into(),
+                        word_ranges: Vec::new(),
+                    },
+                ],
+            }],
+            is_binary: false,
+            binary: None,
+            is_truncated: false,
+            is_too_large: false,
+            lfs: None,
+            mode_change: None,
+        };
+        let hl_diff = HighlightedDiff::build(&diff);
+        let if_tok = hl_diff.hunks[0][1].iter().find(|t| t.start == 0).unwrap();
+        assert_eq!(if_tok.fg, (0xCF, 0x8E, 0x6D), "Bash `if` keyword color");
+
+        // HighlightedDiff falls back to old_lineno == 1 shebang when new_lineno == 1 is empty
+        // and strips trailing CR from CRLF shebangs.
+        let fallback_diff = FileDiff {
+            key: diff.key.clone(),
+            hunks: vec![DiffHunk {
+                header: "@@ -1,2 +1,2 @@".into(),
+                lines: vec![
+                    DiffLine {
+                        kind: DiffLineKind::Deleted,
+                        old_lineno: Some(1),
+                        new_lineno: None,
+                        text: "#!/usr/bin/env bash\r".into(),
+                        word_ranges: Vec::new(),
+                    },
+                    DiffLine {
+                        kind: DiffLineKind::Added,
+                        old_lineno: None,
+                        new_lineno: Some(1),
+                        text: String::new(),
+                        word_ranges: Vec::new(),
+                    },
+                    DiffLine {
+                        kind: DiffLineKind::Context,
+                        old_lineno: Some(2),
+                        new_lineno: Some(2),
+                        text: "if [ -n \"$HOME\" ]; then echo \"ok\"; fi".into(),
+                        word_ranges: Vec::new(),
+                    },
+                ],
+            }],
+            ..diff
+        };
+        let hl_fallback = HighlightedDiff::build(&fallback_diff);
+        let if_fallback = hl_fallback.hunks[0][2]
+            .iter()
+            .find(|t| t.start == 0)
+            .unwrap();
+        assert_eq!(
+            if_fallback.fg,
+            (0xCF, 0x8E, 0x6D),
+            "empty new line 1 must fall back to old line 1 CRLF shebang"
+        );
+    }
+
+    #[test]
+    fn minified_tsx_line_skips_tokenization_and_cancels_cleanly() {
+        let minified = "export const X = () => <div className=\"a\">x</div>;".repeat(500); // > 20 KB
+        assert!(minified.len() > 20 * 1024);
+        let diff = FileDiff {
+            key: FileDiffKey {
+                details: DetailsKey::single(Oid::ZERO),
+                path: "web/bundle.tsx".into(),
+                old_path: None,
+                context: DiffContext::Three,
+                whitespace: jbgit_core::WhitespaceMode::Default,
+            },
+            hunks: vec![DiffHunk {
+                header: "@@ -1,2 +1,2 @@".into(),
+                lines: vec![
+                    DiffLine {
+                        kind: DiffLineKind::Added,
+                        old_lineno: None,
+                        new_lineno: Some(1),
+                        text: minified,
+                        word_ranges: Vec::new(),
+                    },
+                    DiffLine {
+                        kind: DiffLineKind::Added,
+                        old_lineno: None,
+                        new_lineno: Some(2),
+                        text: "export const ok = true;".into(),
+                        word_ranges: Vec::new(),
+                    },
+                ],
+            }],
+            is_binary: false,
+            binary: None,
+            is_truncated: false,
+            is_too_large: false,
+            lfs: None,
+            mode_change: None,
+        };
+        let hl = HighlightedDiff::build_cancellable_file(&diff, &AtomicBool::new(false)).unwrap();
+        assert!(hl.hunks[0][0].is_empty(), "20KB tsx line must skip syntect");
+        assert!(!hl.hunks[0][1].is_empty(), "normal tsx line must highlight");
+
+        let cancelled = AtomicBool::new(true);
+        assert!(HighlightedDiff::build_cancellable_file(&diff, &cancelled).is_none());
+    }
+
+    fn token_for_substr<'a>(
+        line: &str,
+        tokens: &'a [SyntaxToken],
+        needle: &str,
+    ) -> &'a SyntaxToken {
+        let start = line
+            .find(needle)
+            .unwrap_or_else(|| panic!("substring `{needle}` not found in `{line}`"));
+        tokens
+            .iter()
+            .find(|t| t.start <= start && start < t.end)
+            .unwrap_or_else(|| {
+                panic!("no syntax token covering `{needle}` (byte {start}) in `{line}`: {tokens:?}")
+            })
+    }
+
+    #[test]
+    fn expanded_textmate_scopes_color_tsx_toml_json_and_markdown() {
+        let darcula = crate::theme::ThemePalette::darcula(true).syntax;
+
+        // 1. TSX: keywords, types, JSX HTML tag, JSX attribute, string
+        let tsx = "interface Props { label: string }\nexport const Btn = ({ label }: Props) => <button className=\"primary\">{label}</button>;\n";
+        let hl_tsx = HighlightedFile::build_cancellable_with_palette(
+            "src/Btn.tsx",
+            tsx,
+            2,
+            &darcula,
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        let line0 = "interface Props { label: string }";
+        let line1 = "export const Btn = ({ label }: Props) => <button className=\"primary\">{label}</button>;";
+        assert_eq!(
+            token_for_substr(line0, &hl_tsx.lines[0], "interface").fg,
+            darcula.keyword
+        );
+        assert_eq!(
+            token_for_substr(line0, &hl_tsx.lines[0], "Props").fg,
+            darcula.type_name
+        );
+        assert_eq!(
+            token_for_substr(line0, &hl_tsx.lines[0], "string").fg,
+            darcula.type_name
+        );
+        assert_eq!(
+            token_for_substr(line1, &hl_tsx.lines[1], "export").fg,
+            darcula.keyword
+        );
+        assert_eq!(
+            token_for_substr(line1, &hl_tsx.lines[1], "const").fg,
+            darcula.keyword
+        );
+        assert_eq!(
+            token_for_substr(line1, &hl_tsx.lines[1], "button").fg,
+            darcula.tag,
+            "JSX HTML tag `button` must use tag color, not plain foreground"
+        );
+        assert_eq!(
+            token_for_substr(line1, &hl_tsx.lines[1], "className").fg,
+            darcula.attribute,
+            "JSX prop `className` must use attribute color, not plain foreground"
+        );
+        assert_eq!(
+            token_for_substr(line1, &hl_tsx.lines[1], "primary").fg,
+            darcula.string
+        );
+
+        // 2. Cargo.toml: section header & key vs string value
+        let toml_src = "[package]\nname = \"jbgit\"\n";
+        let hl_toml = HighlightedFile::build_cancellable_with_palette(
+            "Cargo.toml",
+            toml_src,
+            2,
+            &darcula,
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        let pkg_fg = token_for_substr("[package]", &hl_toml.lines[0], "package").fg;
+        let key_fg = token_for_substr("name = \"jbgit\"", &hl_toml.lines[1], "name").fg;
+        let val_fg = token_for_substr("name = \"jbgit\"", &hl_toml.lines[1], "jbgit").fg;
+        assert_eq!(
+            pkg_fg, darcula.property,
+            "TOML section `[package]` should use property color"
+        );
+        assert_eq!(
+            key_fg, darcula.property,
+            "TOML key `name` should use property color"
+        );
+        assert_ne!(
+            key_fg, val_fg,
+            "TOML key and string value must have distinct colors"
+        );
+        assert_eq!(val_fg, darcula.string);
+
+        // 3. package.json: key vs string value
+        let json_src = "{\n  \"dependencies\": {\n    \"react\": \"^19.0.0\"\n  }\n}\n";
+        let hl_json = HighlightedFile::build_cancellable_with_palette(
+            "package.json",
+            json_src,
+            5,
+            &darcula,
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        let dep_key_fg =
+            token_for_substr("  \"dependencies\": {", &hl_json.lines[1], "dependencies").fg;
+        let react_key_fg =
+            token_for_substr("    \"react\": \"^19.0.0\"", &hl_json.lines[2], "react").fg;
+        let react_val_fg =
+            token_for_substr("    \"react\": \"^19.0.0\"", &hl_json.lines[2], "^19.0.0").fg;
+        assert_eq!(
+            dep_key_fg, darcula.property,
+            "JSON key should use property color"
+        );
+        assert_eq!(
+            react_key_fg, darcula.property,
+            "JSON key should use property color"
+        );
+        assert_eq!(
+            react_val_fg, darcula.string,
+            "JSON value should use string color"
+        );
+        assert_ne!(react_key_fg, react_val_fg);
+
+        // 4. Markdown: heading (bold), inline code, link
+        let md_src = "# Heading\nUse `code` and [link](https://example.com)\n";
+        let hl_md = HighlightedFile::build_cancellable_with_palette(
+            "README.md",
+            md_src,
+            2,
+            &darcula,
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        let heading_tok = token_for_substr("# Heading", &hl_md.lines[0], "Heading");
+        assert_eq!(heading_tok.fg, darcula.markup_heading);
+        assert!(heading_tok.bold, "Markdown heading should be bold");
+        let md_line1 = "Use `code` and [link](https://example.com)";
+        let code_tok = token_for_substr(md_line1, &hl_md.lines[1], "code");
+        assert_eq!(code_tok.fg, darcula.string);
+        let url_tok = token_for_substr(md_line1, &hl_md.lines[1], "https://example.com");
+        assert_eq!(url_tok.fg, darcula.markup_link);
+        assert!(url_tok.underline, "Markdown link URL should be underlined");
+        let md_spans = render_diff_line_spans(
+            md_line1,
+            &hl_md.lines[1],
+            &[],
+            80,
+            Style::default(),
+            Color::Reset,
+            true,
+        );
+        let url_span = md_spans
+            .iter()
+            .find(|s| s.content.contains("https://example.com"))
+            .expect("rendered markdown link span");
+        assert!(
+            url_span.style.add_modifier.contains(Modifier::UNDERLINED),
+            "rendered markdown link span must carry Modifier::UNDERLINED"
+        );
+    }
+
+    #[test]
+    fn syntax_highlighting_follows_theme_flavors_and_partial_overrides() {
+        use crate::config::{SyntaxSection, ThemeConfig, ThemeConfigOverlay, ThemeFlavor};
+        use crate::theme::ThemePalette;
+
+        let flavors = [
+            ThemeFlavor::Darcula,
+            ThemeFlavor::CatppuccinMocha,
+            ThemeFlavor::GruvboxDark,
+        ];
+        let rust_code = "fn demo() -> &'static str { \"ok\" }\n";
+        let tsx_code = "export const X = () => <button className=\"a\">ok</button>;\n";
+
+        let mut rust_kw_colors = Vec::new();
+        let mut tsx_tag_colors = Vec::new();
+
+        for flavor in flavors {
+            let palette = ThemePalette::from_builtin_flavor(&flavor, true);
+            let hl_rs = HighlightedFile::build_cancellable_with_palette(
+                "src/lib.rs",
+                rust_code,
+                1,
+                &palette.syntax,
+                &AtomicBool::new(false),
+            )
+            .unwrap();
+            let fn_fg = token_for_substr(rust_code, &hl_rs.lines[0], "fn").fg;
+            assert_eq!(fn_fg, palette.syntax.keyword, "rust keyword for {flavor:?}");
+            rust_kw_colors.push(fn_fg);
+
+            let hl_tsx = HighlightedFile::build_cancellable_with_palette(
+                "src/X.tsx",
+                tsx_code,
+                1,
+                &palette.syntax,
+                &AtomicBool::new(false),
+            )
+            .unwrap();
+            let tag_fg = token_for_substr(tsx_code, &hl_tsx.lines[0], "button").fg;
+            assert_eq!(tag_fg, palette.syntax.tag, "tsx tag for {flavor:?}");
+            tsx_tag_colors.push(tag_fg);
+
+            // `highlight_single_line` must also follow the active palette without serving stale cache.
+            let single = highlight_single_line("src/lib.rs", "fn demo() {}", &palette.syntax);
+            assert_eq!(
+                single[0].fg, palette.syntax.keyword,
+                "single-line cache must key on palette for {flavor:?}"
+            );
+        }
+
+        // All three flavors must yield distinct keyword and tag colors.
+        let unique_kw: std::collections::BTreeSet<_> = rust_kw_colors.into_iter().collect();
+        let unique_tag: std::collections::BTreeSet<_> = tsx_tag_colors.into_iter().collect();
+        assert_eq!(unique_kw.len(), 3);
+        assert_eq!(unique_tag.len(), 3);
+
+        // Legacy theme.toml without `[syntax]` parses cleanly and inherits flavor defaults.
+        let legacy_toml = r##"
+flavor = "catppuccin-mocha"
+
+[palette]
+bg_canvas = "#11111B"
+"##;
+        let legacy_ov: ThemeConfigOverlay = toml::from_str(legacy_toml).expect("legacy theme.toml");
+        let mut legacy_cfg = ThemeConfig::default();
+        legacy_cfg.merge_overlay(&legacy_ov);
+        let legacy_pal = ThemePalette::from_config_with_truecolor(&legacy_cfg, true);
+        let mocha_pal = ThemePalette::catppuccin_mocha(true);
+        assert_eq!(legacy_pal.syntax.keyword, mocha_pal.syntax.keyword);
+        assert_eq!(legacy_pal.syntax.tag, mocha_pal.syntax.tag);
+        assert_eq!(legacy_pal.syntax.background, (0x11, 0x11, 0x1B));
+
+        // Partial `[syntax]` override updates only overridden token colors.
+        let partial_toml = r##"
+flavor = "darcula"
+
+[syntax]
+tag = "#FF00AA"
+"##;
+        let partial_ov: ThemeConfigOverlay =
+            toml::from_str(partial_toml).expect("partial syntax override");
+        let mut partial_cfg = ThemeConfig::default();
+        partial_cfg.merge_overlay(&partial_ov);
+        assert_eq!(
+            partial_cfg.syntax,
+            SyntaxSection {
+                tag: Some("#FF00AA".into()),
+                ..SyntaxSection::default()
+            }
+        );
+        let partial_pal = ThemePalette::from_config_with_truecolor(&partial_cfg, true);
+        let darcula_pal = ThemePalette::darcula(true);
+        assert_eq!(partial_pal.syntax.tag, (0xFF, 0x00, 0xAA));
+        assert_eq!(partial_pal.syntax.keyword, darcula_pal.syntax.keyword);
+        assert_eq!(partial_pal.syntax.attribute, darcula_pal.syntax.attribute);
+
+        let hl_override = HighlightedFile::build_cancellable_with_palette(
+            "src/X.tsx",
+            tsx_code,
+            1,
+            &partial_pal.syntax,
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        assert_eq!(
+            token_for_substr(tsx_code, &hl_override.lines[0], "button").fg,
+            (0xFF, 0x00, 0xAA)
+        );
+        assert_eq!(
+            token_for_substr(tsx_code, &hl_override.lines[0], "export").fg,
+            darcula_pal.syntax.keyword
+        );
     }
 }
