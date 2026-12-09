@@ -405,11 +405,11 @@ impl AppState {
             return;
         }
         if let Some((epoch, cancel)) = self.tree_syntax.begin_cancelable(blob.key.clone()) {
-            effects.push(Effect::RequestSyntaxHighlight(SyntaxJob {
+            effects.push(Effect::RequestSyntaxHighlight(SyntaxJob::new(
                 epoch,
-                target: SyntaxTarget::TreeBlob(Arc::clone(&blob)),
+                SyntaxTarget::TreeBlob(Arc::clone(&blob)),
                 cancel,
-            }));
+            )));
         }
     }
 }

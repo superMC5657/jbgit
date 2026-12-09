@@ -1909,14 +1909,15 @@ impl LogWorkbench {
                     && let Some((epoch, cancel)) =
                         ctx.file_syntax.begin_cancelable(cached.key.clone())
                 {
-                    ctx.effects.push(Effect::RequestSyntaxHighlight(SyntaxJob {
-                        epoch,
-                        target: SyntaxTarget::File {
-                            key: SyntaxJobKey::File(cached.key.clone()),
-                            diff: cached,
-                        },
-                        cancel,
-                    }));
+                    ctx.effects
+                        .push(Effect::RequestSyntaxHighlight(SyntaxJob::new(
+                            epoch,
+                            SyntaxTarget::File {
+                                key: SyntaxJobKey::File(cached.key.clone()),
+                                diff: cached,
+                            },
+                            cancel,
+                        )));
                 }
             } else if self.details.diff.requested.as_ref() != Some(&key) {
                 if ctx.file_syntax.is_busy() {

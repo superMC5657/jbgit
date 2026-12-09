@@ -887,14 +887,14 @@ impl AppState {
             return;
         }
         if let Some((epoch, cancel)) = self.file_syntax.begin_cancelable(diff.key.clone()) {
-            effects.push(Effect::RequestSyntaxHighlight(SyntaxJob {
+            effects.push(Effect::RequestSyntaxHighlight(SyntaxJob::new(
                 epoch,
-                target: SyntaxTarget::File {
+                SyntaxTarget::File {
                     key: SyntaxJobKey::File(diff.key.clone()),
                     diff,
                 },
                 cancel,
-            }));
+            )));
         }
     }
 
@@ -910,11 +910,11 @@ impl AppState {
             return;
         }
         if let Some((epoch, cancel)) = self.blame_syntax.begin_cancelable(bundle.key.clone()) {
-            effects.push(Effect::RequestSyntaxHighlight(SyntaxJob {
+            effects.push(Effect::RequestSyntaxHighlight(SyntaxJob::new(
                 epoch,
-                target: SyntaxTarget::Blame(bundle),
+                SyntaxTarget::Blame(bundle),
                 cancel,
-            }));
+            )));
         }
     }
 
@@ -936,14 +936,14 @@ impl AppState {
         let slot_key = (oid, diff.key.path.clone(), range);
         if let Some((epoch, cancel)) = self.range_syntax.begin_cancelable(slot_key) {
             let path = diff.key.path.clone();
-            effects.push(Effect::RequestSyntaxHighlight(SyntaxJob {
+            effects.push(Effect::RequestSyntaxHighlight(SyntaxJob::new(
                 epoch,
-                target: SyntaxTarget::File {
+                SyntaxTarget::File {
                     key: SyntaxJobKey::RangePatch { oid, path, range },
                     diff,
                 },
                 cancel,
-            }));
+            )));
         }
     }
 

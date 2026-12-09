@@ -15,6 +15,8 @@ pub struct ThemeConfig {
     pub refs: RefsSection,
     #[serde(default)]
     pub graph: GraphThemeSection,
+    #[serde(default)]
+    pub syntax: SyntaxSection,
     /// Layered `themes/<flavor>.toml` overrides populated during `AppConfig::load`.
     #[serde(skip)]
     pub flavor_overrides: ThemeFlavorData,
@@ -195,6 +197,55 @@ impl GraphThemeSection {
     }
 }
 
+/// Optional `[syntax]` section for code syntax highlighting colors (`#RRGGBB`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SyntaxSection {
+    pub foreground: Option<String>,
+    pub comment: Option<String>,
+    pub string: Option<String>,
+    pub constant: Option<String>,
+    pub keyword: Option<String>,
+    pub function: Option<String>,
+    pub type_name: Option<String>,
+    pub variable: Option<String>,
+    pub tag: Option<String>,
+    pub attribute: Option<String>,
+    pub property: Option<String>,
+    pub decorator: Option<String>,
+    pub markup_heading: Option<String>,
+    pub markup_link: Option<String>,
+}
+
+impl SyntaxSection {
+    pub fn merge_from(&mut self, other: &SyntaxSection) {
+        macro_rules! merge_syn {
+            ($($field:ident),* $(,)?) => {
+                $(
+                    if other.$field.is_some() {
+                        self.$field = other.$field.clone();
+                    }
+                )*
+            };
+        }
+        merge_syn!(
+            foreground,
+            comment,
+            string,
+            constant,
+            keyword,
+            function,
+            type_name,
+            variable,
+            tag,
+            attribute,
+            property,
+            decorator,
+            markup_heading,
+            markup_link,
+        );
+    }
+}
+
 /// Schema of `themes/<flavor>.toml` flavor files.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ThemeFlavorData {
@@ -204,6 +255,8 @@ pub struct ThemeFlavorData {
     pub refs: RefsSection,
     #[serde(default)]
     pub graph: GraphThemeSection,
+    #[serde(default)]
+    pub syntax: SyntaxSection,
 }
 
 impl ThemeFlavorData {
@@ -211,6 +264,7 @@ impl ThemeFlavorData {
         self.palette.merge_from(&other.palette);
         self.refs.merge_from(&other.refs);
         self.graph.merge_from(&other.graph);
+        self.syntax.merge_from(&other.syntax);
     }
 }
 
@@ -221,6 +275,7 @@ pub struct ThemeConfigOverlay {
     pub palette: Option<PaletteSection>,
     pub refs: Option<RefsSection>,
     pub graph: Option<GraphThemeSection>,
+    pub syntax: Option<SyntaxSection>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -246,6 +301,9 @@ impl ThemeConfig {
         }
         if let Some(g) = &overlay.graph {
             self.graph.merge_from(g);
+        }
+        if let Some(s) = &overlay.syntax {
+            self.syntax.merge_from(s);
         }
     }
 }

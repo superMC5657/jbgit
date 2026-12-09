@@ -1171,7 +1171,7 @@ fn render_patch_preview_pane(
                     Style::default().fg(default_fg).bg(bg),
                 )];
                 let tokens = if syntax_on {
-                    highlight_single_line(&section.path, body)
+                    highlight_single_line(&section.path, body, &ctx.theme.syntax)
                 } else {
                     Vec::new()
                 };

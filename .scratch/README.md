@@ -1,6 +1,6 @@
 # jbgit Feature Specs & Issue Tracker 目录索引
 
-> 本目录为 `jbgit` 项目的本地需求工单与技术规格索引（遵循 [`docs/agents/issue-tracker.md`](../docs/agents/issue-tracker.md) 与 [`AGENTS.md`](../AGENTS.md)），按执行时序汇总 **18 个特性与治理专题（#00–#17，其中 #00–#16 共 82 个原子工单，#17 为 Spec-only 专题）** 及其架构演进取舍。
+> 本目录为 `jbgit` 项目的本地需求工单与技术规格索引（遵循 [`docs/agents/issue-tracker.md`](../docs/agents/issue-tracker.md) 与 [`AGENTS.md`](../AGENTS.md)），按执行时序汇总 **19 个特性与治理专题（#00–#18，其中共 85 个原子工单，#17 为 Spec-only 专题）** 及其架构演进取舍。
 
 ---
 
@@ -36,6 +36,7 @@
 | **#15** | Phase 10: 工作流正确性与 UI 交互加固 | [`15-ui-and-workflow-hardening`](./15-ui-and-workflow-hardening/spec.md) | Smart Merge 2 空格文件名解析与 Stash 恢复失败分类、Commit 初始文件选中与弹窗 `Ctrl+a` 全选统一、窄屏弹窗/对比栏/边框对齐与菜单宽度、Hover 反馈一致性 | 2026-11-25 | `ad2bdfa` | M12 (`core` / `engine` / `tui`) | 4 / 4 Resolved |
 | **#16** | Phase 11: 大仓库与渲染/并发性能二期治理 | [`16-large-repo-and-ui-performance-hardening`](./16-large-repo-and-ui-performance-hardening/spec.md) | 消除 `with_thread_repo` 强刷索引、`SnapshotCommitCache` `Arc` 共享与全仓 Copy 扫描；`recommended_track_width` 单趟线性化；三方冲突 `O(L²)` / 视口投影与惰性滚动 / Diff 二分搜索；`Resize` 合并与 Watcher 过滤 / `Added`/`Deleted` 快速路径 | 2026-11-28 | `0d94bee`..`9e76d21`, `98b26ca` | M13 (`core` / `engine` / `tui`) | 5 / 6 Resolved（1 needs-triage） |
 | **#17** | Phase 12: 全键盘可达性与 27 作用域 TOML 键位重构 | [`17-toml-driven-keymap`](./17-toml-driven-keymap/spec.md) | 全 UI 动作与分隔线键盘可达、三层零和弦 `default` 预设、27 作用域 TOML 键位引擎、动态提示生成与 `?` 命令面板自动收录 | 2026-12-03 | `0e51f58`..`b038d6b` | M14 (`tui` / `pilot` / `docs`) | Resolved（Spec-only） |
+| **#18** | Phase 13: 多语言语法高亮与配色体系升级 | [`18-multilang-syntax-highlighting`](./18-multilang-syntax-highlighting/spec.md) | `two-face` 扩展语法集（TSX/TS/JSX/TOML 等 150+ 语言）、`find_syntax` 路径/别名/Shebang 识别重构、TextMate Scope 补齐与 `ThemeFlavor` / `[syntax]` 配色联动 | 2026-12-09 | — | M15 (`tui` / `docs`) | 2 / 3 Resolved（1 needs-triage） |
 
 ---
 
@@ -263,6 +264,19 @@
 
 ---
 
+### Phase 13: 多语言语法高亮与配色体系升级（2026-12-09 规划）
+
+针对 `syntect` 默认精简语法集缺失 TSX/TS/JSX/TOML 等主流现代语言、`find_syntax()` 对无扩展名/dotfile/shebang 路径解析存在缺陷、以及 `DARCULA_TM_THEME` scope 偏窄且未联动 `ThemeFlavor` 的问题，在不引入 Tree-sitter C 编译链的前提下沿用异步可取消 `syntect` 管线做系统化升级。
+
+#### #18 · `18-multilang-syntax-highlighting`
+- **定位**：多语言语法高亮扩展、路径识别加固与主题 Scope 补齐（2 / 3 Resolved，1 needs-triage）。
+- **原子工单**：
+  - [`01-extended-syntax-set-and-path-resolver.md`](./18-multilang-syntax-highlighting/issues/01-extended-syntax-set-and-path-resolver.md) — P0（`resolved`）：接入 `two-face`（`syntect-fancy` 对齐后端）补齐 TSX/TS/JSX/TOML/Vue/Svelte/Kotlin/Swift/Dockerfile 等 150+ 语言，并重构 `find_syntax()` 为「完整文件名 → 前缀模式 → 复合扩展名 → 单扩展名 → 别名表 → 首行 shebang → Plain Text」匹配链。
+  - [`02-textmate-scopes-and-theme-flavor-syntax-palettes.md`](./18-multilang-syntax-highlighting/issues/02-textmate-scopes-and-theme-flavor-syntax-palettes.md) — P1（`resolved`，Blocked by `01`）：扩充 JSX/TSX 标签与属性、类/接口、JSON/YAML/TOML/CSS 键名、Markdown 与装饰器 TextMate scope，并新增 `[syntax]` 主题节联动 `darcula` / `catppuccin-mocha` / `gruvbox-dark` 与自定义 `theme.toml`。
+  - [`03-custom-syntax-extensions-and-user-grammars.md`](./18-multilang-syntax-highlighting/issues/03-custom-syntax-extensions-and-user-grammars.md) — P2（`needs-triage`，Blocked by `01`）：可选扩展——`jbgit.toml` `[diff.syntax_extensions]` 扩展名映射覆盖与 `<config_dir>/syntaxes/*.sublime-syntax` 用户自定义语法加载。
+
+---
+
 ## 架构演进与取舍清单 (Superseded, Pruned & Trade-offs)
 
 在迭代过程中，部分早期规划、数据结构或交互策略做了明确的演进替换、边界收敛或工程取舍，在此集中备注：
@@ -295,7 +309,7 @@ jbgit/
 ├── docs/
 │   ├── manual.md               # 用户操作与 TOML 配置手册
 │   └── agents/                 # Agent 协作指引（issue-tracker / triage-labels / domain / ai-exploratory-testing）
-└── .scratch/                   # 按执行时序组织的 Feature Specs (#00 ~ #17) 与原子 Issues
+└── .scratch/                   # 按执行时序组织的 Feature Specs (#00 ~ #18) 与原子 Issues
 ```
 
 ---

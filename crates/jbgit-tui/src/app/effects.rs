@@ -22,7 +22,8 @@ pub fn execute_effects_with_host(
             Effect::RebuildLogGraph(job) => {
                 host.spawn_rebuild_log_graph(job, state);
             }
-            Effect::RequestSyntaxHighlight(job) => {
+            Effect::RequestSyntaxHighlight(mut job) => {
+                job.palette = state.theme.syntax;
                 host.spawn_syntax_highlight(job, state);
             }
             Effect::OpenExternalEditorMessage

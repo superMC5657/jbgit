@@ -57,3 +57,19 @@ tracks = [
     { fg = "#EBA0AC", muted_bg = "#52333A" }, # 12 Maroon
     { fg = "#F5E0DC", muted_bg = "#554949" }, # 13 Rosewater
 ]
+
+[syntax]
+foreground = "#CDD6F4"
+comment = "#7F849C"
+string = "#A6E3A1"
+constant = "#FAB387"
+keyword = "#CBA6F7"
+function = "#89B4FA"
+type_name = "#F9E2AF"
+variable = "#EBA0AC"
+tag = "#F38BA8"
+attribute = "#94E2D5"
+property = "#89DCEB"
+decorator = "#F5C2E7"
+markup_heading = "#F38BA8"
+markup_link = "#74C7EC"

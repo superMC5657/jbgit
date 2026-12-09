@@ -85,10 +85,59 @@ impl RefBadgeKind {
     }
 }
 
+/// Semantic RGB color palette driving `syntect` TextMate syntax highlighting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SyntaxPalette {
+    pub background: Rgb,
+    pub foreground: Rgb,
+    pub comment: Rgb,
+    pub string: Rgb,
+    pub constant: Rgb,
+    pub keyword: Rgb,
+    pub function: Rgb,
+    pub type_name: Rgb,
+    pub variable: Rgb,
+    pub tag: Rgb,
+    pub attribute: Rgb,
+    pub property: Rgb,
+    pub decorator: Rgb,
+    pub markup_heading: Rgb,
+    pub markup_link: Rgb,
+}
+
+impl SyntaxPalette {
+    pub const fn darcula() -> Self {
+        Self {
+            background: (0x1E, 0x1F, 0x22),
+            foreground: (0xBC, 0xBE, 0xC4),
+            comment: (0x7A, 0x7E, 0x85),
+            string: (0x6A, 0xAB, 0x73),
+            constant: (0x2A, 0xAC, 0xB8),
+            keyword: (0xCF, 0x8E, 0x6D),
+            function: (0x56, 0xA8, 0xF5),
+            type_name: (0xB3, 0xAE, 0x60),
+            variable: (0xC7, 0x7D, 0xBB),
+            tag: (0xD5, 0xB7, 0x78),
+            attribute: (0x93, 0xA6, 0xF5),
+            property: (0xB8, 0x8C, 0xE0),
+            decorator: (0xD9, 0xC7, 0x56),
+            markup_heading: (0xCF, 0x8E, 0x6D),
+            markup_link: (0x54, 0x8A, 0xF7),
+        }
+    }
+}
+
+impl Default for SyntaxPalette {
+    fn default() -> Self {
+        Self::darcula()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ThemePalette {
     pub true_color: bool,
     pub bg_canvas_rgb: Rgb,
+    pub fg_primary_rgb: Rgb,
     pub bg_canvas: Color,
     pub bg_panel: Color,
     pub bg_elevated: Color,
@@ -126,6 +175,7 @@ pub struct ThemePalette {
     pub ref_tag: RefStyle,
     pub track_rgbs: [(Rgb, Rgb); TRACK_COUNT],
     pub track_palette: [TrackColor; TRACK_COUNT],
+    pub syntax: SyntaxPalette,
 }
 
 fn req_rgb(val: Option<&String>, name: &str) -> Rgb {
@@ -189,6 +239,7 @@ impl ThemePalette {
         let p = &data.palette;
         let r = &data.refs;
         let bg_canvas_rgb = req_rgb(p.bg_canvas.as_ref(), "palette.bg_canvas");
+        let fg_primary_rgb = req_rgb(p.fg_primary.as_ref(), "palette.fg_primary");
         let col = |v: Option<&String>, name: &str| to_color(req_rgb(v, name), true_color);
 
         let src_tracks = data
@@ -215,9 +266,14 @@ impl ThemePalette {
             };
         }
 
-        Self {
+        let mut syntax = SyntaxPalette::darcula();
+        syntax.background = bg_canvas_rgb;
+        syntax.foreground = fg_primary_rgb;
+
+        let mut pal = Self {
             true_color,
             bg_canvas_rgb,
+            fg_primary_rgb,
             bg_canvas: to_color(bg_canvas_rgb, true_color),
             bg_panel: col(p.bg_panel.as_ref(), "palette.bg_panel"),
             bg_elevated: col(p.bg_elevated.as_ref(), "palette.bg_elevated"),
@@ -236,7 +292,7 @@ impl ThemePalette {
             bg_hover: col(p.bg_hover.as_ref(), "palette.bg_hover"),
             border_splitter: col(p.border_splitter.as_ref(), "palette.border_splitter"),
             border_focused: col(p.border_focused.as_ref(), "palette.border_focused"),
-            fg_primary: col(p.fg_primary.as_ref(), "palette.fg_primary"),
+            fg_primary: to_color(fg_primary_rgb, true_color),
             fg_bright: col(p.fg_bright.as_ref(), "palette.fg_bright"),
             fg_muted: col(p.fg_muted.as_ref(), "palette.fg_muted"),
             fg_accent_link: col(p.fg_accent_link.as_ref(), "palette.fg_accent_link"),
@@ -264,7 +320,10 @@ impl ThemePalette {
             ref_tag: req_ref_style(r.tag.as_ref(), "refs.tag", true_color),
             track_rgbs,
             track_palette,
-        }
+            syntax,
+        };
+        pal.apply_syntax_section(&data.syntax);
+        pal
     }
 
     fn apply_palette_section(&mut self, p: &crate::config::PaletteSection) {
@@ -274,6 +333,14 @@ impl ThemePalette {
         {
             self.bg_canvas_rgb = rgb;
             self.bg_canvas = to_color(rgb, tc);
+            self.syntax.background = rgb;
+        }
+        if let Some(hex) = &p.fg_primary
+            && let Some(rgb) = parse_hex_rgb(hex)
+        {
+            self.fg_primary_rgb = rgb;
+            self.fg_primary = to_color(rgb, tc);
+            self.syntax.foreground = rgb;
         }
         macro_rules! apply_override {
             ($field:ident) => {
@@ -292,7 +359,6 @@ impl ThemePalette {
         apply_override!(bg_hover);
         apply_override!(border_splitter);
         apply_override!(border_focused);
-        apply_override!(fg_primary);
         apply_override!(fg_bright);
         apply_override!(fg_muted);
         apply_override!(fg_accent_link);
@@ -312,6 +378,32 @@ impl ThemePalette {
         apply_override!(annotate_age_2);
         apply_override!(annotate_age_3);
         apply_override!(annotate_age_4);
+    }
+
+    fn apply_syntax_section(&mut self, s: &crate::config::SyntaxSection) {
+        macro_rules! apply_rgb {
+            ($field:ident) => {
+                if let Some(hex) = &s.$field
+                    && let Some(rgb) = parse_hex_rgb(hex)
+                {
+                    self.syntax.$field = rgb;
+                }
+            };
+        }
+        apply_rgb!(foreground);
+        apply_rgb!(comment);
+        apply_rgb!(string);
+        apply_rgb!(constant);
+        apply_rgb!(keyword);
+        apply_rgb!(function);
+        apply_rgb!(type_name);
+        apply_rgb!(variable);
+        apply_rgb!(tag);
+        apply_rgb!(attribute);
+        apply_rgb!(property);
+        apply_rgb!(decorator);
+        apply_rgb!(markup_heading);
+        apply_rgb!(markup_link);
     }
 
     fn apply_refs_section(&mut self, r: &crate::config::RefsSection) {
@@ -345,10 +437,21 @@ impl ThemePalette {
         }
     }
 
+    fn apply_theme_sections(
+        &mut self,
+        palette: &crate::config::PaletteSection,
+        refs: &crate::config::RefsSection,
+        graph: &crate::config::GraphThemeSection,
+        syntax: &crate::config::SyntaxSection,
+    ) {
+        self.apply_palette_section(palette);
+        self.apply_refs_section(refs);
+        self.apply_graph_section(graph);
+        self.apply_syntax_section(syntax);
+    }
+
     pub fn apply_flavor_data(&mut self, data: &crate::config::ThemeFlavorData) {
-        self.apply_palette_section(&data.palette);
-        self.apply_refs_section(&data.refs);
-        self.apply_graph_section(&data.graph);
+        self.apply_theme_sections(&data.palette, &data.refs, &data.graph, &data.syntax);
     }
 
     pub fn from_builtin_flavor(flavor: &crate::config::ThemeFlavor, true_color: bool) -> Self {
@@ -394,9 +497,7 @@ impl ThemePalette {
     ) -> Self {
         let mut palette = Self::from_builtin_flavor(&config.flavor, true_color);
         palette.apply_flavor_data(&config.flavor_overrides);
-        palette.apply_palette_section(&config.palette);
-        palette.apply_refs_section(&config.refs);
-        palette.apply_graph_section(&config.graph);
+        palette.apply_theme_sections(&config.palette, &config.refs, &config.graph, &config.syntax);
         palette
     }
 
@@ -614,6 +715,54 @@ mod tests {
             let pal = ThemePalette::from_flavor_data_complete(&data, true);
             assert_ne!(pal.bg_canvas_rgb, (0, 0, 0), "{name}");
             assert_eq!(pal.track_rgbs.len(), TRACK_COUNT);
+            assert_eq!(pal.syntax.background, pal.bg_canvas_rgb, "{name}");
+            assert_eq!(pal.syntax.foreground, pal.fg_primary_rgb, "{name}");
         }
+    }
+
+    #[test]
+    fn syntax_palette_foreground_falls_back_to_fg_primary_unless_explicit() {
+        use crate::config::{PaletteSection, SyntaxSection, ThemeConfig, ThemeFlavorData};
+
+        let mut cfg = ThemeConfig {
+            flavor_overrides: ThemeFlavorData {
+                palette: PaletteSection {
+                    fg_primary: Some("#E1E2E3".into()),
+                    ..PaletteSection::default()
+                },
+                ..ThemeFlavorData::default()
+            },
+            ..ThemeConfig::default()
+        };
+        let pal = ThemePalette::from_config_with_truecolor(&cfg, true);
+        assert_eq!(pal.syntax.foreground, (0xE1, 0xE2, 0xE3));
+
+        // Explicit `[syntax] foreground` overrides `palette.fg_primary`.
+        cfg.syntax = SyntaxSection {
+            foreground: Some("#ABCDEF".into()),
+            tag: Some("#FF00AA".into()),
+            ..SyntaxSection::default()
+        };
+        let pal = ThemePalette::from_config_with_truecolor(&cfg, true);
+        assert_eq!(pal.syntax.foreground, (0xAB, 0xCD, 0xEF));
+        assert_eq!(pal.syntax.tag, (0xFF, 0x00, 0xAA));
+
+        // Invalid `palette.fg_primary` must not clobber a valid `flavor_overrides.syntax.foreground`.
+        let invalid_fg_cfg = ThemeConfig {
+            flavor_overrides: ThemeFlavorData {
+                syntax: SyntaxSection {
+                    foreground: Some("#112233".into()),
+                    ..SyntaxSection::default()
+                },
+                ..ThemeFlavorData::default()
+            },
+            palette: PaletteSection {
+                fg_primary: Some("not-a-hex-color".into()),
+                ..PaletteSection::default()
+            },
+            ..ThemeConfig::default()
+        };
+        let pal = ThemePalette::from_config_with_truecolor(&invalid_fg_cfg, true);
+        assert_eq!(pal.syntax.foreground, (0x11, 0x22, 0x33));
     }
 }
