@@ -18,21 +18,88 @@ use jbgit_tui::{
     spawn_wezterm_cell_probe,
 };
 
-fn parse_cli_args() -> Option<PathBuf> {
-    let mut args = std::env::args().skip(1);
-    let Some(arg) = args.next() else {
-        return Some(PathBuf::from("."));
+#[derive(Debug, PartialEq, Eq)]
+enum CliCommand {
+    Help,
+    Version,
+    Update { check_only: bool },
+    InitConfig,
+    OpenRepo(PathBuf),
+}
+
+fn parse_update_args(rest: &[String]) -> std::result::Result<CliCommand, String> {
+    match rest {
+        [] => Ok(CliCommand::Update { check_only: false }),
+        [flag] if flag == "--check" || flag == "-c" => Ok(CliCommand::Update { check_only: true }),
+        [extra, ..] => Err(format!("unexpected argument '{extra}' for update")),
+    }
+}
+
+fn classify_cli_args(args: &[String]) -> std::result::Result<CliCommand, String> {
+    let Some((arg, rest)) = args.split_first() else {
+        return Ok(CliCommand::OpenRepo(PathBuf::from(".")));
     };
-    let cli_i18n = jbgit_tui::i18n::I18n::load_for_cli();
+    let ensure_no_extra = |expected_cmd: &str| -> std::result::Result<(), String> {
+        if let Some(extra) = rest.first() {
+            return Err(format!("unexpected argument '{extra}' for {expected_cmd}"));
+        }
+        Ok(())
+    };
     match arg.as_str() {
         "-h" | "--help" => {
+            ensure_no_extra("--help")?;
+            Ok(CliCommand::Help)
+        }
+        "-v" | "-V" | "--version" => {
+            ensure_no_extra("--version")?;
+            Ok(CliCommand::Version)
+        }
+        "version" if !std::path::Path::new("version").exists() => {
+            ensure_no_extra("version")?;
+            Ok(CliCommand::Version)
+        }
+        "--update" => parse_update_args(rest),
+        "update" if !std::path::Path::new("update").exists() => parse_update_args(rest),
+        "--init-config" => {
+            ensure_no_extra("--init-config")?;
+            Ok(CliCommand::InitConfig)
+        }
+        other if other.starts_with('-') => Err(format!("unknown option '{other}'")),
+        other => {
+            if let Some(extra) = rest.first() {
+                return Err(format!("unexpected argument '{extra}'"));
+            }
+            Ok(CliCommand::OpenRepo(PathBuf::from(other)))
+        }
+    }
+}
+
+fn parse_cli_args() -> std::result::Result<Option<PathBuf>, i32> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let cmd = match classify_cli_args(&args) {
+        Ok(cmd) => cmd,
+        Err(err) => {
+            let cli_i18n = jbgit_tui::i18n::I18n::load_for_cli();
+            eprintln!("{}", cli_i18n.t_fmt("cli.invalid_args", &[("err", &err)]));
+            return Err(2);
+        }
+    };
+    match cmd {
+        CliCommand::OpenRepo(path) => Ok(Some(path)),
+        CliCommand::Version => {
+            println!("{}", jbgit_tui::self_update::format_version_info());
+            Ok(None)
+        }
+        CliCommand::Help => {
+            let cli_i18n = jbgit_tui::i18n::I18n::load_for_cli();
             for k in [
                 "cli.tagline",
                 "cli.usage",
                 "",
                 "cli.options",
                 "cli.opt_help",
-                "cli.opt_print_default",
+                "cli.opt_version",
+                "cli.opt_update",
                 "cli.opt_init_config",
             ] {
                 if k.is_empty() {
@@ -41,13 +108,21 @@ fn parse_cli_args() -> Option<PathBuf> {
                     println!("{}", cli_i18n.t(k));
                 }
             }
-            None
+            Ok(None)
         }
-        "--print-default-config" => {
-            jbgit_tui::config::AppConfig::print_default_config(args.next().as_deref());
-            None
+        CliCommand::Update { check_only } => {
+            let cli_i18n = jbgit_tui::i18n::I18n::load_for_cli();
+            if let Err(e) = jbgit_tui::self_update::run_update(check_only, &cli_i18n) {
+                eprintln!(
+                    "{}",
+                    cli_i18n.t_fmt("cli.update_err", &[("err", &e.to_string())])
+                );
+                return Err(1);
+            }
+            Ok(None)
         }
-        "--init-config" => {
+        CliCommand::InitConfig => {
+            let cli_i18n = jbgit_tui::i18n::I18n::load_for_cli();
             match jbgit_tui::config::AppConfig::init_config_detailed(None, false) {
                 Ok((dir, files)) => {
                     for (name, created) in files {
@@ -63,15 +138,17 @@ fn parse_cli_args() -> Option<PathBuf> {
                         "{}",
                         cli_i18n.t_fmt("cli.init_ok", &[("dir", &format!("{dir:?}"))])
                     );
+                    Ok(None)
                 }
-                Err(e) => eprintln!(
-                    "{}",
-                    cli_i18n.t_fmt("cli.init_err", &[("err", &e.to_string())])
-                ),
+                Err(e) => {
+                    eprintln!(
+                        "{}",
+                        cli_i18n.t_fmt("cli.init_err", &[("err", &e.to_string())])
+                    );
+                    Err(1)
+                }
             }
-            None
         }
-        other => Some(PathBuf::from(other)),
     }
 }
 
@@ -185,15 +262,24 @@ async fn switch_repository(
     }
 }
 
-#[tokio::main]
-async fn main() -> Result<()> {
+fn main() -> Result<()> {
     if let Some(code) = askpass_client_mode() {
         std::process::exit(code);
     }
-    let Some(target_path) = parse_cli_args() else {
-        return Ok(());
+    jbgit_tui::self_update::cleanup_stale_old_exe();
+    let target_path = match parse_cli_args() {
+        Ok(Some(path)) => path,
+        Ok(None) => return Ok(()),
+        Err(code) => std::process::exit(code),
     };
 
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?
+        .block_on(run_tui(target_path))
+}
+
+async fn run_tui(target_path: PathBuf) -> Result<()> {
     let (ui_async_tx, mut ui_async_rx) = tokio::sync::mpsc::unbounded_channel::<SessionInput>();
     let askpass_server = start_askpass(ui_async_tx.clone());
     let (mut repo, mut session) = init_engine_and_session(target_path, askpass_server);
@@ -564,4 +650,57 @@ async fn main() -> Result<()> {
     }
     drop(host.term_guard);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn s(items: &[&str]) -> Vec<String> {
+        items.iter().map(|v| (*v).to_string()).collect()
+    }
+
+    #[test]
+    fn test_classify_cli_args() {
+        assert_eq!(
+            classify_cli_args(&[]),
+            Ok(CliCommand::OpenRepo(PathBuf::from(".")))
+        );
+        assert_eq!(classify_cli_args(&s(&["-h"])), Ok(CliCommand::Help));
+        assert_eq!(classify_cli_args(&s(&["--help"])), Ok(CliCommand::Help));
+        assert_eq!(classify_cli_args(&s(&["-v"])), Ok(CliCommand::Version));
+        assert_eq!(classify_cli_args(&s(&["-V"])), Ok(CliCommand::Version));
+        assert_eq!(
+            classify_cli_args(&s(&["--version"])),
+            Ok(CliCommand::Version)
+        );
+        assert_eq!(classify_cli_args(&s(&["version"])), Ok(CliCommand::Version));
+        assert_eq!(
+            classify_cli_args(&s(&["--update"])),
+            Ok(CliCommand::Update { check_only: false })
+        );
+        assert_eq!(
+            classify_cli_args(&s(&["--update", "--check"])),
+            Ok(CliCommand::Update { check_only: true })
+        );
+        assert_eq!(
+            classify_cli_args(&s(&["update", "-c"])),
+            Ok(CliCommand::Update { check_only: true })
+        );
+        assert_eq!(
+            classify_cli_args(&s(&["--init-config"])),
+            Ok(CliCommand::InitConfig)
+        );
+        assert_eq!(
+            classify_cli_args(&s(&["/tmp/my-repo"])),
+            Ok(CliCommand::OpenRepo(PathBuf::from("/tmp/my-repo")))
+        );
+
+        assert!(classify_cli_args(&s(&["--update", "--help"])).is_err());
+        assert!(classify_cli_args(&s(&["update", "--bogus"])).is_err());
+        assert!(classify_cli_args(&s(&["--update", "-c", "extra"])).is_err());
+        assert!(classify_cli_args(&s(&["--version", "extra"])).is_err());
+        assert!(classify_cli_args(&s(&["--print-default-config"])).is_err());
+        assert!(classify_cli_args(&s(&["/tmp/a", "/tmp/b"])).is_err());
+    }
 }
