@@ -12,7 +12,7 @@ use crate::dialogs::{ChoiceDialog, ChoiceOption, Dialog};
 use crate::repo_switcher::{RepoSwitcherState, build_switcher_items};
 use crate::worktrees_view::WorktreesState;
 
-use super::{Action, AppState, Effect, ModalLayer, Notification};
+use super::{Action, AppState, Effect, ModalLayer};
 
 impl AppState {
     /// Working directory of the bound repository.
@@ -317,7 +317,7 @@ impl AppState {
         let shown = path.display().to_string();
         if !path.is_dir() {
             self.recent_repos.forget(&path);
-            self.notify_repo_error(i18n.t_fmt("toast.repo_path_missing", &[("path", &shown)]));
+            self.set_error_notice(i18n.t_fmt("toast.repo_path_missing", &[("path", &shown)]));
             return;
         }
         if self.repo_snapshot.is_some() && same_path(&path, &current) {
@@ -325,7 +325,7 @@ impl AppState {
             return;
         }
         if self.has_unsaved_conflict_edits() {
-            self.notify_repo_error(i18n.t("toast.repo_switch_conflict_unsaved").to_string());
+            self.set_error_notice(i18n.t("toast.repo_switch_conflict_unsaved").to_string());
             return;
         }
         if !confirmed {
@@ -381,13 +381,10 @@ impl AppState {
         if !writes_finished {
             text.push_str(" · ");
             text.push_str(self.i18n.t("toast.repo_switch_ops_detached"));
+            self.set_error_notice(text);
+        } else {
+            self.status_notice = Some(text);
         }
-        self.status_notice = Some(text.clone());
-        self.notification = Some(Notification {
-            text,
-            is_error: !writes_finished,
-            action: None,
-        });
     }
 
     /// The host could not bind `target` (not a repository / engine failure);
@@ -395,19 +392,10 @@ impl AppState {
     pub(crate) fn report_repo_switch_failure(&mut self, target: &Path, error: &str) {
         self.recent_repos.forget(target);
         let shown = target.display().to_string();
-        self.notify_repo_error(self.i18n.t_fmt(
+        self.set_error_notice(self.i18n.t_fmt(
             "toast.repo_switch_failed",
             &[("path", &shown), ("error", error)],
         ));
-    }
-
-    fn notify_repo_error(&mut self, text: String) {
-        self.status_notice = Some(text.clone());
-        self.notification = Some(Notification {
-            text,
-            is_error: true,
-            action: None,
-        });
     }
 
     /// Follow-up of a successful worktree operation.
@@ -420,15 +408,7 @@ impl AppState {
                     |n| n.to_string_lossy().into(),
                 );
                 let text = i18n.t_fmt("toast.worktree_created", &[("name", &name)]);
-                self.status_notice = Some(text.clone());
-                self.notification = Some(Notification {
-                    text,
-                    is_error: false,
-                    action: Some((
-                        i18n.t_fmt("toast.open_worktree_btn", &[("name", &name)]),
-                        vec![Action::SwitchRepository(path.clone())],
-                    )),
-                });
+                self.status_notice = Some(text);
                 if let Some(cmd) = self
                     .config
                     .jbgit
@@ -526,7 +506,7 @@ impl AppState {
                         || path.display().to_string(),
                         |n| n.to_string_lossy().into(),
                     );
-                    self.notify_repo_error(
+                    self.set_error_notice(
                         i18n.t_fmt("toast.worktree_locked_unlock_first", &[("name", &name)]),
                     );
                     true

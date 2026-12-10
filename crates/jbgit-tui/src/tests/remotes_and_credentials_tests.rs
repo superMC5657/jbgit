@@ -113,20 +113,22 @@ fn remotes_modal_lists_masked_urls_and_drives_every_remote_op() {
         Some(ModalLayer::Remotes(_))
     ));
 
-    // Success offers "Fetch 'upstream'".
+    // Success reports the new remote in header `status_notice` without a footer notification.
     ts.deliver_engine_event(EngineEvent::GitOpFinished(GitOpOutcome::ok(
         GitOp::AddRemote {
             name: "upstream".into(),
             url: "https://h/u.git".into(),
         },
     )));
-    ts.dispatch(Action::NotificationActivate);
-    assert_eq!(
-        ts.take_git_ops(),
-        vec![GitOp::FetchRemote {
-            name: "upstream".into()
-        }]
+    assert!(
+        ts.state()
+            .status_notice
+            .as_deref()
+            .is_some_and(|s| s.contains("upstream")),
+        "{:?}",
+        ts.state().status_notice
     );
+    assert!(ts.state().notification.is_none());
 
     // Rename the selected remote (`fork`, second row).
     key(&mut ts, 'j');

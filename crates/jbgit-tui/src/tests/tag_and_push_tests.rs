@@ -617,15 +617,14 @@ fn push_dialog_preview_target_completion_up_to_protected_branches_and_retry() {
     ts.deliver_engine_event(EngineEvent::GitOpFinished(ok_outcome));
     let summary_text = ts
         .state()
-        .notification
-        .as_ref()
-        .expect("push summary notification missing")
-        .text
-        .clone();
+        .status_notice
+        .as_deref()
+        .expect("push summary status_notice missing");
     assert_eq!(
         summary_text,
         "Pushed 10 commit(s) to origin/main · 1 tag(s)"
     );
+    assert!(ts.state().notification.is_none());
 }
 
 #[test]

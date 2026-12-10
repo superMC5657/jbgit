@@ -1395,7 +1395,7 @@ impl AppState {
             return;
         };
         let Some(current) = snap.head_branch.clone() else {
-            self.notify_error(self.i18n.t("menu.branch.choose_other_branch").to_string());
+            self.set_error_notice(self.i18n.t("menu.branch.choose_other_branch").to_string());
             return;
         };
         let Some(remote) = snap
@@ -1419,7 +1419,7 @@ impl AppState {
                     .to_string()
             });
         if current == local_name {
-            self.notify_error(self.i18n.t_fmt(
+            self.set_error_notice(self.i18n.t_fmt(
                 "toast.checkout_rebase_same_current",
                 &[("name", &local_name)],
             ));
@@ -2521,12 +2521,7 @@ impl AppState {
             if let Some(s) = skipped_part {
                 text = format!("{text} · {s}");
             }
-            self.status_notice = Some(text.clone());
-            self.notification = Some(Notification {
-                text,
-                is_error: false,
-                action: None,
-            });
+            self.status_notice = Some(text);
             return;
         };
         let c_s = info.new_commits.to_string();
@@ -2535,18 +2530,7 @@ impl AppState {
         if let Some(s) = skipped_part {
             text = format!("{text} · {s}");
         }
-        self.status_notice = Some(text.clone());
-        self.notification = Some(Notification {
-            text,
-            is_error: false,
-            action: Some((
-                i18n.t("toast.view_btn").into(),
-                vec![Action::FilterLogByRange {
-                    label: info.range_label(),
-                    oids: info.commits.clone(),
-                }],
-            )),
-        });
+        self.status_notice = Some(text);
     }
 
     /// Pops the stash Update Project kept while the user resolved conflicts.
@@ -2685,47 +2669,21 @@ impl AppState {
                     if options.leaves_changes_uncommitted()
                         && outcome.prepared_message.is_some() =>
                 {
-                    let msg = outcome.prepared_message.clone().unwrap_or_default();
-                    let now = self.now();
-                    self.stage_workbench.apply_prepared_message(&msg, now);
-                    effects.extend(self.dispatch(Action::SwitchTab(WorkspaceTab::Commit)));
-                    let text = self
-                        .i18n
-                        .t(if options.squash {
-                            "toast.squash_staged"
-                        } else {
-                            "toast.merge_staged"
-                        })
-                        .to_string();
-                    self.status_notice = Some(text.clone());
-                    self.notification = Some(Notification {
-                        text,
-                        is_error: false,
-                        action: None,
-                    });
+                    self.apply_uncommitted_merge_or_pull(
+                        outcome.prepared_message.as_deref(),
+                        options.squash,
+                        effects,
+                    );
                 }
                 GitOp::Merge { options, .. }
                     if options.leaves_changes_uncommitted()
                         && outcome.prepared_message.is_some() =>
                 {
-                    let msg = outcome.prepared_message.clone().unwrap_or_default();
-                    let now = self.now();
-                    self.stage_workbench.apply_prepared_message(&msg, now);
-                    effects.extend(self.dispatch(Action::SwitchTab(WorkspaceTab::Commit)));
-                    let text = self
-                        .i18n
-                        .t(if options.squash {
-                            "toast.squash_staged"
-                        } else {
-                            "toast.merge_staged"
-                        })
-                        .to_string();
-                    self.status_notice = Some(text.clone());
-                    self.notification = Some(Notification {
-                        text,
-                        is_error: false,
-                        action: None,
-                    });
+                    self.apply_uncommitted_merge_or_pull(
+                        outcome.prepared_message.as_deref(),
+                        options.squash,
+                        effects,
+                    );
                 }
                 GitOp::Merge { rev, options } if !options.leaves_changes_uncommitted() => {
                     let snap = self.snapshot();
@@ -2817,21 +2775,7 @@ impl AppState {
                 GitOp::RewordHead { .. } | GitOp::RewriteHistory { .. } => {
                     self.log.graph.clear_multi_selection();
                     if outcome.paused_for_edit {
-                        self.stage_workbench.set_amend_flag(true);
-                        effects.extend(self.dispatch(Action::SwitchTab(WorkspaceTab::Commit)));
-                        let text = self.i18n.t("toast.rebase_edit_paused").to_string();
-                        self.status_notice = Some(text.clone());
-                        self.notification = Some(Notification {
-                            text,
-                            is_error: false,
-                            action: Some((
-                                self.i18n.t("menu.branch.continue_rebase").into(),
-                                vec![Action::RunGitOp(GitOp::Ongoing {
-                                    kind: OngoingKind::Rebase,
-                                    step: OngoingStep::Continue,
-                                })],
-                            )),
-                        });
+                        self.handle_rebase_paused_for_edit(effects);
                     }
                 }
                 GitOp::UpdateProject { .. } => {
@@ -2847,16 +2791,8 @@ impl AppState {
                     }
                 }
                 GitOp::AddRemote { name, .. } => {
-                    let text = self.i18n.t_fmt("toast.remote_added", &[("name", name)]);
-                    self.status_notice = Some(text.clone());
-                    self.notification = Some(Notification {
-                        text,
-                        is_error: false,
-                        action: Some((
-                            self.i18n.t_fmt("toast.fetch_remote_btn", &[("name", name)]),
-                            vec![Action::RunGitOp(GitOp::FetchRemote { name: name.clone() })],
-                        )),
-                    });
+                    self.status_notice =
+                        Some(self.i18n.t_fmt("toast.remote_added", &[("name", name)]));
                     self.select_remote_in_modal(name);
                 }
                 GitOp::RenameRemote { new, .. } => self.select_remote_in_modal(new),
@@ -2884,16 +2820,7 @@ impl AppState {
                         .iter()
                         .find(|l| l.contains("is the first bad commit"))
                     {
-                        let text = culprit_line.trim().to_string();
-                        self.status_notice = Some(text.clone());
-                        self.notification = Some(Notification {
-                            text,
-                            is_error: false,
-                            action: Some((
-                                self.i18n.t("banner.bisect_reset_btn").into(),
-                                vec![Action::RunGitOp(GitOp::BisectReset)],
-                            )),
-                        });
+                        self.status_notice = Some(culprit_line.trim().to_string());
                     }
                 }
                 GitOp::Ongoing {
@@ -2901,21 +2828,7 @@ impl AppState {
                     ..
                 } => {
                     if outcome.paused_for_edit {
-                        self.stage_workbench.set_amend_flag(true);
-                        effects.extend(self.dispatch(Action::SwitchTab(WorkspaceTab::Commit)));
-                        let text = self.i18n.t("toast.rebase_edit_paused").to_string();
-                        self.status_notice = Some(text.clone());
-                        self.notification = Some(Notification {
-                            text,
-                            is_error: false,
-                            action: Some((
-                                self.i18n.t("menu.branch.continue_rebase").into(),
-                                vec![Action::RunGitOp(GitOp::Ongoing {
-                                    kind: OngoingKind::Rebase,
-                                    step: OngoingStep::Continue,
-                                })],
-                            )),
-                        });
+                        self.handle_rebase_paused_for_edit(effects);
                     } else {
                         let now = self.now();
                         self.stage_workbench.clear_stale_prepared_message(now);
@@ -3033,21 +2946,10 @@ impl AppState {
                 } else {
                     ""
                 };
-                self.status_notice = Some(i18n.t_fmt(
+                self.set_error_notice(i18n.t_fmt(
                     "toast.stopped_on_conflicts",
                     &[("label", &label), ("kept", kept)],
                 ));
-                self.notification = Some(Notification {
-                    text: i18n.t_fmt(
-                        "toast.resolve_conflicts_toast",
-                        &[("label", &label), ("kept", kept)],
-                    ),
-                    is_error: true,
-                    action: Some((
-                        i18n.t("toast.resolve_btn").into(),
-                        vec![Action::OngoingResolve],
-                    )),
-                });
             }
             Some(GitFailure::EmptyCherryPick) => {
                 self.push_dialog(Dialog::Choice(ChoiceDialog::buttons(
@@ -3156,7 +3058,7 @@ impl AppState {
                     )));
                 }
                 _ => {
-                    self.notify_error(i18n.t_fmt("toast.op_failed", &[("label", &label)]));
+                    self.set_error_notice(i18n.t_fmt("toast.op_failed", &[("label", &label)]));
                 }
             },
             Some(GitFailure::PushRejected) => {
@@ -3315,7 +3217,7 @@ impl AppState {
                         options,
                     )));
                 } else {
-                    self.notify_error(
+                    self.set_error_notice(
                         i18n.t_fmt("toast.push_rejected_notice", &[("label", &label)]),
                     );
                 }
@@ -3356,13 +3258,14 @@ impl AppState {
                         ],
                     )));
                 }
-                _ => self.notify_error(i18n.t_fmt("toast.not_fast_forward", &[("label", &label)])),
+                _ => self
+                    .set_error_notice(i18n.t_fmt("toast.not_fast_forward", &[("label", &label)])),
             },
             Some(
                 GitFailure::LocalChangesOverwritten { .. }
                 | GitFailure::UntrackedOverwritten { .. },
             ) => {
-                self.notify_error(i18n.t_fmt("toast.overwritten_notice", &[("label", &label)]));
+                self.set_error_notice(i18n.t_fmt("toast.overwritten_notice", &[("label", &label)]));
             }
             Some(GitFailure::GpgSignFailed { detail }) => {
                 let mut body = vec![
@@ -3375,7 +3278,7 @@ impl AppState {
                         .lines()
                         .map(ToString::to_string),
                 );
-                self.status_notice = Some(i18n.t_fmt("toast.gpg_failed", &[("label", &label)]));
+                self.set_error_notice(i18n.t_fmt("toast.gpg_failed", &[("label", &label)]));
                 self.push_dialog(Dialog::Choice(ChoiceDialog::buttons(
                     i18n.t("dialog.gpg_failed.title"),
                     body,
@@ -3397,7 +3300,7 @@ impl AppState {
                     String::new(),
                     i18n.t("dialog.auth_failed.no_store").to_string(),
                 ];
-                self.status_notice = Some(i18n.t_fmt("toast.auth_failed", &[("label", &label)]));
+                self.set_error_notice(i18n.t_fmt("toast.auth_failed", &[("label", &label)]));
                 self.push_dialog(Dialog::Choice(ChoiceDialog::buttons(
                     i18n.t("dialog.auth_failed.title"),
                     body,
@@ -3417,18 +3320,18 @@ impl AppState {
                     GitOp::RenameRemote { new, .. } => new.clone(),
                     _ => String::new(),
                 };
-                self.notify_error(i18n.t_fmt("toast.remote_exists", &[("name", &name)]));
+                self.set_error_notice(i18n.t_fmt("toast.remote_exists", &[("name", &name)]));
             }
             Some(GitFailure::UpstreamGone { branch, .. }) => {
                 self.prompt_set_upstream(&branch);
             }
             Some(GitFailure::Other(msg)) => {
-                self.notify_error(
+                self.set_error_notice(
                     i18n.t_fmt("toast.op_failed_msg", &[("label", &label), ("error", &msg)]),
                 );
             }
             Some(GitFailure::PatchDoesNotApply { detail }) => {
-                self.notify_error(i18n.t_fmt(
+                self.set_error_notice(i18n.t_fmt(
                     "toast.op_failed_msg",
                     &[("label", &label), ("error", &detail)],
                 ));
@@ -3438,7 +3341,7 @@ impl AppState {
                 // Commit tab's Conflicts group (three-pane merge).
                 let count = paths.len().max(1).to_string();
                 let text = i18n.t_fmt("toast.patch_conflicts", &[("count", &count)]);
-                self.status_notice = Some(text.clone());
+                self.set_error_notice(text.clone());
                 let mut resolve = vec![Action::SwitchTab(WorkspaceTab::Commit)];
                 if let [one] = paths.as_slice() {
                     resolve.push(Action::OpenConflictResolver(one.clone()));
@@ -3454,8 +3357,8 @@ impl AppState {
                 GitFailure::BranchCheckedOutInWorktree { .. }
                 | GitFailure::WorktreeDirty
                 | GitFailure::WorktreeLocked,
-            ) => self.notify_error(i18n.t_fmt("toast.op_failed", &[("label", &label)])),
-            None => self.notify_error(i18n.t_fmt("toast.op_failed", &[("label", &label)])),
+            ) => self.set_error_notice(i18n.t_fmt("toast.op_failed", &[("label", &label)])),
+            None => self.set_error_notice(i18n.t_fmt("toast.op_failed", &[("label", &label)])),
         }
 
         // If a Branch Cleanup batch DeleteBranch sequence stopped partway through,
@@ -3601,24 +3504,31 @@ impl AppState {
         }
 
         let summary = parts.join(" · ");
-        self.status_notice = Some(summary.clone());
-        self.notification = Some(Notification {
-            text: summary,
-            is_error: false,
-            action: None,
-        });
+        self.status_notice = Some(summary);
     }
 
-    fn notify_error(&mut self, text: String) {
-        self.status_notice = Some(text.clone());
-        self.notification = Some(Notification {
-            text,
-            is_error: true,
-            action: Some((
-                self.i18n.t("toast.show_console_btn").into(),
-                vec![Action::SwitchTab(WorkspaceTab::Console)],
-            )),
-        });
+    fn apply_uncommitted_merge_or_pull(
+        &mut self,
+        prepared_message: Option<&str>,
+        squash: bool,
+        effects: &mut Vec<Effect>,
+    ) {
+        let msg = prepared_message.unwrap_or_default();
+        let now = self.now();
+        self.stage_workbench.apply_prepared_message(msg, now);
+        effects.extend(self.dispatch(Action::SwitchTab(WorkspaceTab::Commit)));
+        let key = if squash {
+            "toast.squash_staged"
+        } else {
+            "toast.merge_staged"
+        };
+        self.status_notice = Some(self.i18n.t(key).to_string());
+    }
+
+    fn handle_rebase_paused_for_edit(&mut self, effects: &mut Vec<Effect>) {
+        self.stage_workbench.set_amend_flag(true);
+        effects.extend(self.dispatch(Action::SwitchTab(WorkspaceTab::Commit)));
+        self.status_notice = Some(self.i18n.t("toast.rebase_edit_paused").to_string());
     }
 }
 

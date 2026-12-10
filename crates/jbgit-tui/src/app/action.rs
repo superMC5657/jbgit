@@ -557,11 +557,6 @@ pub enum Action {
         worktree: std::path::PathBuf,
         command: String,
     },
-    /// Show only `oids` in the Log (read-only Range chip, `GitUpdateInfoAsLog`).
-    FilterLogByRange {
-        label: String,
-        oids: Vec<Oid>,
-    },
     ClearRangeFilter,
     UncommitHead,
     OngoingResolve,

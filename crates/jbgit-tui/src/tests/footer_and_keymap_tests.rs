@@ -3647,3 +3647,60 @@ fn hardcoded_key_hints(src: &str, allow: &[&str]) -> Vec<String> {
     }
     hits
 }
+
+#[test]
+fn header_status_notice_truncates_without_hiding_right_buttons_and_styles_errors() {
+    use jbgit_core::{GitFailure, GitOpOutcome};
+    use jbgit_engine::EngineEvent;
+
+    let mut ts = TestSession::with_snapshot(snapshot());
+    ts.state_mut().set_error_notice("x".repeat(200));
+    let buf = ts.render(100, 24);
+    let header_row = row_text(&buf, 0);
+    assert!(header_row.contains("✕ "), "{header_row}");
+    assert!(header_row.contains('…'), "{header_row}");
+    let x_col = (0..100)
+        .find(|&x| buf[(x, 0)].symbol() == "✕")
+        .expect("error marker on header row");
+    assert_eq!(buf[(x_col, 0)].fg, ts.state().theme.status_conflicted);
+    assert!(
+        ts.hit_center_of(|t| matches!(t, HitTarget::HeaderRefreshButton))
+            .is_some(),
+        "refresh button must stay visible and clickable"
+    );
+    assert!(
+        ts.hit_center_of(|t| matches!(t, HitTarget::HeaderGlyphButton))
+            .is_some(),
+        "glyph button must stay visible and clickable"
+    );
+    assert!(
+        ts.hit_center_of(|t| matches!(t, HitTarget::HeaderHelpButton))
+            .is_some(),
+        "help button must stay visible and clickable"
+    );
+
+    // Overwriting status_notice with a normal message clears the error styling.
+    ts.state_mut().status_notice = Some("All good".into());
+    assert!(!ts.state().is_status_notice_error());
+    let buf_ok = ts.render(100, 24);
+    let ok_col = (0..100)
+        .find(|&x| buf_ok[(x, 0)].symbol() == "A")
+        .expect("normal notice start");
+    assert_eq!(buf_ok[(ok_col, 0)].fg, ts.state().theme.fg_accent_link);
+
+    // Generic Git failure updates header error notice and keeps footer shortcut hints visible.
+    ts.deliver_engine_event(EngineEvent::GitOpFinished(GitOpOutcome::failed(
+        GitOp::Fetch,
+        GitFailure::Other("network down".into()),
+    )));
+    assert!(ts.state().is_status_notice_error());
+    assert!(
+        ts.state()
+            .status_notice
+            .as_deref()
+            .is_some_and(|s| s.contains("network down")),
+        "{:?}",
+        ts.state().status_notice
+    );
+    assert!(ts.state().notification.is_none());
+}

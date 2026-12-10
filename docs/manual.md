@@ -62,12 +62,12 @@ jbgit 默认采用**三层零冲突单键体系（`preset = "default"`）**：**
 | `<Tab>` / `<Shift-Tab>` | 在当前视图各面板之间循环切换焦点 |
 | `B` | 呼出全局分支速查浮窗（`<Esc>` 关闭；`jetbrains` 预设另保留 `` <Ctrl-`> `` / `<Ctrl-~>`） |
 | `F` / `L` / `P` | 远程同步：**Fetch (`F`)** / **快捷 Pull (`L`)** / **Push… (`P`)** |
-| `U` | **Update Project**（三套预设一致）：贮藏本地改动 → `fetch --all --prune` → 当前分支按 `[update].mode` 合并或变基 upstream → 其他跟踪分支仅快进 → 可选同步更新已初始化子模块 → 恢复改动；若当前分支无上游或上游已删除 (`[gone]`) 会自动弹出跟踪分支选择器；完成通知 `<Alt-z>`「查看」打开只读 Range 筛选的 Log。头部分支胶囊中的 `↓N` 计数可点击打开模式选择（含子模块时提供 `Update Submodules` 复选框） |
+| `U` | **Update Project**（三套预设一致）：贮藏本地改动 → `fetch --all --prune` → 当前分支按 `[update].mode` 合并或变基 upstream → 其他跟踪分支仅快进 → 可选同步更新已初始化子模块 → 恢复改动；若当前分支无上游或上游已删除 (`[gone]`) 会自动弹出跟踪分支选择器；完成后在顶部状态栏显示更新摘要。头部分支胶囊中的 `↓N` 计数可点击打开模式选择（含子模块时提供 `Update Submodules` 复选框） |
 | `O` / 点击头部仓库名 | **切换仓库**：最近仓库 / 当前仓库的 linked worktree / 已初始化子模块，模糊过滤，`<Ctrl-o>` 输入任意路径；详见[五、切换仓库与 Worktree](#五切换仓库与-worktree-repositories--working-trees) |
 | `W` | **Working Trees…**：Worktree 列表（打开 / 新建 / 锁定 / 删除 / 清理；需 git ≥ 2.17） |
 | `C` | **解决合并冲突 (`Resolve Conflicts…`)** |
 | `<Ctrl-n>` | 从当前 HEAD 新建分支 |
-| `<Alt-z>` / `<Alt-x>` | 触发当前底部通知栏的快捷动作 / 关闭通知 |
+| `<Alt-z>` / `<Alt-x>` | 触发当前底部高危撤销 / 恢复通知栏的快捷动作 / 关闭通知 |
 | `<` / `>` / `-` / `+` / `=` | 水平窄/宽、垂直上下调整当前聚焦视图分割线比例 / 重置当前视图布局比例（文本输入态外生效） |
 | `<F8>` / `<F12>` | 循环切换图谱渲染引擎（Auto / Vector / Cell） / 切换图标模式（Nerd Font / Unicode） |
 | `?` 命令面板 / `.` 菜单 | 低频全局对话框（`Pull…`、`Rebase…`、`Configure Remotes…`）与进行中 `Bisect` 标记（Good / Bad / Skip / Reset）收口至 `B` 浮窗、`.` 菜单及 `?` 命令面板 |
@@ -696,7 +696,7 @@ prepend_keymap = [
 | 快捷键 | 功能描述 |
 | :--- | :--- |
 | `↑` / `↓` / `j` / `k` / `g` / `G` | 选择远端（打开时默认选中当前分支 upstream 所在远端 → `origin` → 第一个远端） |
-| `a` / `n` / `<Insert>` | 添加远端：先输入名称（按 `git check-ref-format` 规则校验并查重），再输入 URL 或本地路径（仅做非空 / 无空白校验，不联网验证）。成功后通知栏 `<Alt-z>` 可「获取 '<name>'」 |
+| `a` / `n` / `<Insert>` | 添加远端：先输入名称（按 `git check-ref-format` 规则校验并查重），再输入 URL 或本地路径（仅做非空 / 无空白校验，不联网验证）。成功后在顶部状态栏提示，可按 `f` 获取 |
 | `r` / `<F2>` | 重命名远端（`git remote rename`，远端跟踪分支随之改名） |
 | `e` / `<Enter>` / 双击 | 编辑获取 URL（`git remote set-url`） |
 | `p` | 编辑推送 URL（`git remote set-url --push`） |
@@ -786,7 +786,6 @@ jbgit 同一时间只绑定**一个活动仓库**（多根同步模型不做，�
 **新建 Worktree**：先选择检出方式——**从 HEAD 新建分支**（`-b <名称>`）、**已有分支**（只接受尚未在任何工作区检出的本地分支）、**游离 HEAD**（`--detach`）；再确认位置，默认 `<主工作区父目录>/<仓库名>-<分支名>`（由 `[worktree] default_parent` 改变父目录；已存在且非空的路径会被拒绝），并可按 `<Tab>` 勾选 `--force` 强制检出。创建成功后：
 - 若仓库根目录存在 `.worktreeinclude`（使用 gitignore 语法声明需复制到新 worktree 的被忽略本地文件，如 `.env`、`config/local/`），jbgit 会自动将匹配文件复制到新工作区（不覆盖已有文件）；
 - 若在 `jbgit.toml` 中配置了 `[worktree] setup_command`，创建成功后会弹出确认对话框（默认取消），经用户显式确认后才在新工作区目录中运行初始化命令；
-- 通知栏 `<Alt-z>`「打开 '<名称>'」可立即切换过去。
 
 其他入口：
 

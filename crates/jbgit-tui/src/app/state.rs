@@ -65,10 +65,16 @@ pub struct AppState {
     pub(crate) commit_page_size: usize,
     pub(crate) async_graph_enabled: bool,
     pub(crate) status_notice: Option<String>,
+    /// Tracks the last error message placed in [`Self::status_notice`] so the
+    /// header renders it in error color until overwritten or cleared.
+    pub(crate) status_notice_error: Option<String>,
     pub(crate) spinner_frame: usize,
     pub(crate) needs_redraw: bool,
     pub(crate) should_quit: bool,
-    /// Footer notification (`[Restore Branch]`, operation errors).
+    /// Footer notification strictly reserved for high-risk undo/recovery
+    /// actions without a dedicated banner (`[Restore Branch]`, `[Restore Tag]`,
+    /// `[Unstash]`, `[Resolve Conflicts]` for 3-way patch apply). Normal
+    /// status updates and errors use [`Self::status_notice`] in the header.
     pub(crate) notification: Option<Notification>,
     /// Hover-to-open timer of cascading submenus.
     pub(crate) menu_hover: Option<MenuHover>,
@@ -239,6 +245,7 @@ impl AppState {
             commit_page_size: jbgit_engine::DEFAULT_COMMIT_PAGE_SIZE,
             async_graph_enabled: false,
             status_notice: initial_notice,
+            status_notice_error: None,
             spinner_frame: 0,
             needs_redraw: true,
             should_quit: false,
@@ -288,6 +295,19 @@ impl AppState {
     /// through [`crate::session::TuiSession`], real `Instant::now()` otherwise).
     pub(crate) fn now(&self) -> Instant {
         self.clock.unwrap_or_else(Instant::now)
+    }
+
+    /// Sets [`Self::status_notice`] and marks it as an error notice for header
+    /// styling until a subsequent notice replaces or clears it.
+    pub(crate) fn set_error_notice(&mut self, text: String) {
+        self.status_notice = Some(text.clone());
+        self.status_notice_error = Some(text);
+    }
+
+    /// Returns `true` when the active [`Self::status_notice`] was recorded as
+    /// an error notice.
+    pub(crate) fn is_status_notice_error(&self) -> bool {
+        self.status_notice.is_some() && self.status_notice == self.status_notice_error
     }
 
     /// Formats a compact one-line summary of the resolved `git` executable
