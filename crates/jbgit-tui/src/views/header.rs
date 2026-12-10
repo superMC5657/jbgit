@@ -218,19 +218,8 @@ pub fn render_top_header(
         ));
     }
 
-    if let Some(err) = &state.repo_error {
-        spans.push(Span::styled(
-            format!("  {err}"),
-            Style::default().fg(ctx.theme.status_untracked),
-        ));
-    } else if let Some(notice) = &state.status_notice {
-        spans.push(Span::styled(
-            format!("  {notice}"),
-            Style::default().fg(ctx.theme.fg_accent_link),
-        ));
-    }
-
-    // Right-side action badges
+    // Right-side action badges (measure first so long notices truncate instead
+    // of pushing buttons off the bar).
     let spinner = if state.has_active_tasks() {
         format!(" {} ", state.spinner_char())
     } else {
@@ -242,9 +231,34 @@ pub fn render_top_header(
 
     let spinner_w = spinner.width() as u16;
     let right_w = spinner_w + (refresh_btn.width() + glyph_btn.width() + help_btn.width()) as u16;
+    let base_left_w = span_width(&spans);
+    let notice_max = area
+        .width
+        .saturating_sub(base_left_w)
+        .saturating_sub(right_w)
+        .saturating_sub(1);
+
+    if notice_max >= 3 {
+        if let Some(err) = &state.repo_error {
+            let text = crate::views::truncate_to_width(&format!("  {err}"), notice_max as usize);
+            spans.push(Span::styled(
+                text,
+                Style::default().fg(ctx.theme.status_untracked),
+            ));
+        } else if let Some(notice) = &state.status_notice {
+            let (raw, color) = if state.is_status_notice_error() {
+                (format!("  ✕ {notice}"), ctx.theme.status_conflicted)
+            } else {
+                (format!("  {notice}"), ctx.theme.fg_accent_link)
+            };
+            let text = crate::views::truncate_to_width(&raw, notice_max as usize);
+            spans.push(Span::styled(text, Style::default().fg(color)));
+        }
+    }
+
     let left_w = span_width(&spans);
 
-    if area.width > left_w.saturating_add(right_w) {
+    if area.width >= left_w.saturating_add(right_w) {
         let pad = area.width.saturating_sub(left_w).saturating_sub(right_w);
         spans.push(Span::styled(
             " ".repeat(pad as usize),

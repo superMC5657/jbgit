@@ -1234,24 +1234,6 @@ impl LogWorkbench {
                     *ctx.status_notice = Some(ctx.i18n.t("toast.dir_history_restored").to_string());
                 }
             }
-            Action::FilterLogByRange { label, oids } => {
-                self.filter.spec.range = Some(jbgit_core::RangeFilter::new(
-                    label.clone(),
-                    oids.iter().copied(),
-                ));
-                self.on_filter_changed(
-                    ctx.snap,
-                    ctx.branch_colors,
-                    ctx.async_graph_enabled,
-                    ctx.i18n,
-                    ctx.status_notice,
-                );
-                let n_s = oids.len().to_string();
-                *ctx.status_notice = Some(ctx.i18n.t_fmt(
-                    "toast.range_filter_set",
-                    &[("label", label), ("count", &n_s)],
-                ));
-            }
             Action::ClearRangeFilter => {
                 let had_cmp = self.branch_compare.take().is_some();
                 if had_cmp {

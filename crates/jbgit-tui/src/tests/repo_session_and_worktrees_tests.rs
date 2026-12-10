@@ -133,11 +133,13 @@ fn late_results_of_the_previous_repository_are_dropped_after_rebind() {
     assert_eq!(ts.state().git_ops_running, 0);
     assert!(
         ts.state()
-            .notification
-            .as_ref()
-            .is_some_and(|n| !n.is_error),
-        "switch is announced"
+            .status_notice
+            .as_deref()
+            .is_some_and(|s| s.starts_with("Switched to ")),
+        "switch is announced in header status_notice: {:?}",
+        ts.state().status_notice
     );
+    assert!(ts.state().notification.is_none());
 
     // A's late results arrive stamped with A's generation: all dropped.
     ts.step([
@@ -245,7 +247,15 @@ fn switch_guards_confirm_running_work_and_reject_bad_targets() {
     ts.state_mut().recent_repos.record(&missing, "nope");
     ts.dispatch(Action::SwitchRepository(missing.clone()));
     assert!(ts.session.take_repo_switch_request().is_none());
-    assert!(ts.state().notification.as_ref().is_some_and(|n| n.is_error));
+    assert!(
+        ts.state()
+            .status_notice
+            .as_deref()
+            .is_some_and(|s| !s.is_empty()),
+        "missing path is reported in status_notice"
+    );
+    assert!(ts.state().is_status_notice_error());
+    assert!(ts.state().notification.is_none());
     assert!(ts.state().recent_repos.entries().is_empty());
 
     // A running operation asks first.
@@ -509,7 +519,7 @@ fn worktrees_modal_drives_open_lock_remove_prune_and_new() {
 }
 
 #[test]
-fn new_worktree_flow_defaults_path_and_offers_open() {
+fn new_worktree_flow_defaults_path_and_reports_in_header() {
     let (root, snap) = worktree_fixture();
     let mut ts = TestSession::with_snapshot(snap);
     ts.dispatch(Action::OpenWorktrees);
@@ -549,7 +559,7 @@ fn new_worktree_flow_defaults_path_and_offers_open() {
     assert!(text.contains("already exists"), "{text}");
     ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
 
-    // Success offers "Open"; it switches once the directory exists.
+    // Success announces creation in the header status_notice without hijacking the footer.
     std::fs::create_dir_all(&expected).unwrap();
     ts.deliver_engine_event(EngineEvent::GitOpFinished(GitOpOutcome::ok(add)));
     let text = screen_text(&ts.render(130, 32));
@@ -557,8 +567,7 @@ fn new_worktree_flow_defaults_path_and_offers_open() {
         text.contains("Created worktree 'jbgit-feature-login'"),
         "{text}"
     );
-    ts.dispatch(Action::NotificationActivate);
-    assert_eq!(ts.session.take_repo_switch_request(), Some(expected));
+    assert!(ts.state().notification.is_none());
 
     // Existing branch: only branches free of every worktree are accepted.
     ts.state_mut().modal_stack.truncate(0);
@@ -723,15 +732,17 @@ fn rebind_carries_terminal_state_and_records_recent_repository() {
         .map(|e| e.path.clone())
         .collect();
     assert_eq!(recent, vec![b.path().to_path_buf()]);
-    // Writes outliving the 5 s unbind timeout are reported.
+    // Writes outliving the 5 s unbind timeout are reported in header status_notice.
     assert!(
         ts.state()
-            .notification
-            .as_ref()
-            .is_some_and(|n| n.is_error && n.text.contains("background")),
+            .status_notice
+            .as_deref()
+            .is_some_and(|s| s.contains("background")),
         "{:?}",
-        ts.state().notification
+        ts.state().status_notice
     );
+    assert!(ts.state().is_status_notice_error());
+    assert!(ts.state().notification.is_none());
 }
 
 #[test]

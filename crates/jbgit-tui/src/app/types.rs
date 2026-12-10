@@ -372,8 +372,10 @@ pub struct MenuParent {
     pub item_idx: usize,
 }
 
-/// Footer notification with an optional one-click follow-up
-/// (`[Restore Branch]` after a delete, …).
+/// Footer notification strictly reserved for high-risk undo/recovery actions
+/// without a dedicated banner (`[Restore Branch]`, `[Restore Tag]`,
+/// `[Unstash]`, `[Resolve Conflicts]` for 3-way patch apply). Normal status
+/// updates and errors render only in the top header (`status_notice`).
 #[derive(Debug, Clone)]
 pub struct Notification {
     pub text: String,

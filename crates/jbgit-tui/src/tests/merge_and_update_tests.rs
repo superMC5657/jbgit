@@ -147,8 +147,9 @@ fn squash_result_prefills_commit_editor_and_ff_only_failure_offers_recovery() {
         ts.state().stage_workbench.editor().text(),
         "Squashed commit of the following:\n\ncommit abc"
     );
-    let note = ts.state().notification.as_ref().expect("staged notice");
-    assert!(note.text.contains("staged"), "{}", note.text);
+    let notice = ts.state().status_notice.as_deref().expect("staged notice");
+    assert!(notice.contains("staged"), "{notice}");
+    assert!(ts.state().notification.is_none());
     // No "delete merged branch?" cleanup prompt for an uncommitted squash.
     assert!(ts.state().modal_stack.is_empty());
 
@@ -192,7 +193,7 @@ fn squash_result_prefills_commit_editor_and_ff_only_failure_offers_recovery() {
 }
 
 #[test]
-fn update_info_view_filters_log_to_updated_range_and_chip_clears_it() {
+fn update_info_reports_summary_and_range_chip_clears_branch_compare() {
     let mut ts = TestSession::with_snapshot(snapshot());
     let info = UpdateInfo {
         ranges: vec![UpdatedRange {
@@ -216,37 +217,29 @@ fn update_info_view_filters_log_to_updated_range_and_chip_clears_it() {
     });
     out.update_info = Some(info);
     ts.deliver_engine_event(EngineEvent::GitOpFinished(out));
-    let note = ts
+    let notice = ts
         .state()
-        .notification
+        .status_notice
         .clone()
-        .expect("update notification");
+        .expect("update status_notice");
     assert!(
-        note.text.starts_with("Updated 3 commit(s) in 2 file(s)"),
-        "{}",
-        note.text
+        notice.starts_with("Updated 3 commit(s) in 2 file(s)"),
+        "{notice}"
     );
     assert!(
-        note.text
-            .contains("skipped 1 branch(es): feature/dag-layout"),
-        "{}",
-        note.text
+        notice.contains("skipped 1 branch(es): feature/dag-layout"),
+        "{notice}"
     );
-    assert_eq!(note.action.as_ref().map(|a| a.0.as_str()), Some("View"));
+    assert!(ts.state().notification.is_none());
 
     ts.dispatch(Action::SwitchTab(WorkspaceTab::Commit));
-    ts.dispatch(Action::NotificationActivate);
+    ts.dispatch(Action::CompareBranches {
+        left: "main".into(),
+        right: "feature/dag-layout".into(),
+    });
     assert_eq!(ts.state().active_tab, WorkspaceTab::Log);
-    let range = ts
-        .state()
-        .log
-        .filter
-        .spec
-        .range
-        .clone()
-        .expect("range filter");
-    assert_eq!(range.len(), 3);
-    let visible = ts
+    assert!(ts.state().log.filter.spec.range.is_some());
+    let filtered_visible = ts
         .state()
         .log
         .graph
@@ -254,7 +247,7 @@ fn update_info_view_filters_log_to_updated_range_and_chip_clears_it() {
         .as_ref()
         .map(|c| c.visible_count())
         .unwrap_or_default();
-    assert_eq!(visible, 3);
+    assert!(filtered_visible < 12, "{filtered_visible}");
     let text = screen_text(&ts.render(160, 40));
     assert!(text.contains("Range:"), "{text}");
 
@@ -273,7 +266,7 @@ fn update_info_view_filters_log_to_updated_range_and_chip_clears_it() {
         .unwrap_or_default();
     assert_eq!(visible, 12);
 
-    // Nothing new → "up to date" without a View button.
+    // Nothing new → "up to date" in header status_notice without footer notification.
     let mut empty = GitOpOutcome::ok(GitOp::UpdateProject {
         mode: None,
         save_changes: true,
@@ -282,9 +275,11 @@ fn update_info_view_filters_log_to_updated_range_and_chip_clears_it() {
     });
     empty.update_info = Some(UpdateInfo::default());
     ts.deliver_engine_event(EngineEvent::GitOpFinished(empty));
-    let note = ts.state().notification.clone().unwrap();
-    assert_eq!(note.text, "All files are up to date");
-    assert!(note.action.is_none());
+    assert_eq!(
+        ts.state().status_notice.as_deref(),
+        Some("All files are up to date")
+    );
+    assert!(ts.state().notification.is_none());
 }
 
 #[test]
@@ -348,8 +343,16 @@ fn update_project_entry_points_and_stash_restore_after_conflicts() {
     let mut failed = GitOpOutcome::failed(op, GitFailure::Conflicts);
     failed.stash_kept = true;
     ts.deliver_engine_event(EngineEvent::GitOpFinished(failed));
-    let note = ts.state().notification.clone().unwrap();
-    assert!(note.text.contains("jbgit update project"), "{}", note.text);
+    assert!(
+        ts.state()
+            .status_notice
+            .as_deref()
+            .is_some_and(|s| s.contains("jbgit update project")),
+        "{:?}",
+        ts.state().status_notice
+    );
+    assert!(ts.state().is_status_notice_error());
+    assert!(ts.state().notification.is_none());
     assert!(ts.state().pending_update_stash);
     ts.deliver_engine_event(EngineEvent::GitOpFinished(GitOpOutcome::ok(
         GitOp::Ongoing {

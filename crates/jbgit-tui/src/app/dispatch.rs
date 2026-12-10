@@ -1019,25 +1019,6 @@ impl AppState {
                 self.status_notice = Some(self.i18n.t_fmt("toast.copied_text", &[("text", &text)]));
                 effects.push(Effect::CopyToClipboard(text));
             }
-            action @ Action::FilterLogByRange { .. } => {
-                self.set_focus(WorkspaceTab::Log, PaneId::LogCommitTable);
-                let now = self.now();
-                let restore_filter_key = self.log_restore_filter_key();
-                let mut lctx = LogDispatchCtx {
-                    snap: snap.as_ref(),
-                    branch_colors: &self.branch_colors,
-                    diff_caches: &self.diff_caches,
-                    i18n: &self.i18n,
-                    restore_filter_key: &restore_filter_key,
-                    now,
-                    width,
-                    async_graph_enabled: self.async_graph_enabled,
-                    focused_pane: &mut self.focused_pane,
-                    status_notice: &mut self.status_notice,
-                    effects: &mut effects,
-                };
-                let _ = self.log.dispatch(&action, &mut lctx);
-            }
             Action::FilterLogByPath(path) => {
                 self.set_focus(WorkspaceTab::Log, PaneId::LogCommitTable);
                 let now = self.now();

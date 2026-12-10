@@ -8,8 +8,8 @@ use crossterm::event::{KeyCode, KeyModifiers};
 use jbgit_core::{
     CommitChangesBundle, CommitDetails, DiffContext, DiffHunk, DiffLine, DiffLineKind, FastForward,
     FileChange, FileDiff, FileDiffKey, FileStatusKind, FixupKind, GitOp, GitOpOutcome, GitVersion,
-    OngoingKind, OngoingStep, PullOptions, RebaseOptions, RefInfo, RefKind, RepoSnapshot,
-    RequestSlotId, StageEntry, StageStatusSnapshot, TodoAction, TodoEntry, WorkspaceTab,
+    PullOptions, RebaseOptions, RefInfo, RefKind, RepoSnapshot, RequestSlotId, StageEntry,
+    StageStatusSnapshot, TodoAction, TodoEntry, WorkspaceTab,
 };
 use jbgit_engine::{EngineEvent, TaskRequest};
 
@@ -512,7 +512,7 @@ fn interactive_rebase_dialog_edit_update_ref_file_preview_diff_and_edit_pause_gu
     assert_eq!(todo[2].action, TodoAction::Pick);
 
     // When engine reports `paused_for_edit: true`, TUI switches to Commit tab, enables Amend,
-    // and surfaces a `[Continue Rebase]` notification action!
+    // and reports the pause in `status_notice` without hijacking the footer shortcut bar.
     let mut out = GitOpOutcome::ok(GitOp::RewriteHistory {
         base: Some(oid(9)),
         todo: todo.clone(),
@@ -522,19 +522,11 @@ fn interactive_rebase_dialog_edit_update_ref_file_preview_diff_and_edit_pause_gu
     ts.deliver_engine_event(EngineEvent::GitOpFinished(out));
     assert_eq!(ts.state().active_tab, WorkspaceTab::Commit);
     assert!(ts.state().stage_workbench.amend());
-    let note = ts
-        .state()
-        .notification
-        .as_ref()
-        .expect("edit pause notification");
-    let (_, action_list) = note.action.as_ref().expect("continue rebase button");
-    assert!(matches!(
-        action_list.as_slice(),
-        [Action::RunGitOp(GitOp::Ongoing {
-            kind: OngoingKind::Rebase,
-            step: OngoingStep::Continue,
-        })]
-    ));
+    assert_eq!(
+        ts.state().status_notice.as_deref(),
+        Some(ts.state().i18n.t("toast.rebase_edit_paused"))
+    );
+    assert!(ts.state().notification.is_none());
 }
 
 #[test]
