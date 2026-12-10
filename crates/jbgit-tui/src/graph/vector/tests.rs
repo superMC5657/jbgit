@@ -1323,6 +1323,9 @@ mod app_level {
 
     /// Renders one frame; returns the screen and the bytes sent after the flush.
     fn draw(state: &mut AppState, w: u16, h: u16) -> (Buffer, Vec<u8>) {
+        // Each call creates a fresh blank `TestBackend` terminal, so reset
+        // frame-to-frame wide-cell diff history to match the blank backend.
+        state.wide_cell_history.clear();
         let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
         terminal.draw(|f| render_app(f, state)).unwrap();
         let mut out = Vec::new();

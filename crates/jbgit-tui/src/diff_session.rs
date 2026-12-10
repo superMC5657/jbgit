@@ -247,6 +247,10 @@ struct CachedAllChangeRows {
 pub struct ChangesTreeSession {
     pub current_key: Option<DetailsKey>,
     pub selected: usize,
+    /// Deferred initial selection onto the first visible file row once the
+    /// bundle for `current_key` arrives in `DiffCacheStore`. Cleared on any
+    /// explicit user selection or path jump so manual directory focus sticks.
+    pub pending_select_first_file: bool,
     pub group_by_dir: bool,
     pub collapsed: FxHashSet<String>,
     /// Active path filter applied when "Show Only Affected Changes" is enabled.
@@ -260,6 +264,7 @@ impl Default for ChangesTreeSession {
         Self {
             current_key: None,
             selected: 0,
+            pending_select_first_file: false,
             group_by_dir: true,
             collapsed: FxHashSet::default(),
             affected_filter: None,
@@ -415,6 +420,37 @@ impl ChangesTreeSession {
             .collect()
     }
 
+    /// Returns the index of the first visible file row, or `0` if none exist.
+    pub fn first_file_row_idx(&self, store: &DiffCacheStore) -> usize {
+        self.change_rows(store)
+            .iter()
+            .position(|r| matches!(r.kind, ChangeRowKind::File { .. }))
+            .unwrap_or(0)
+    }
+
+    /// Switches the active `DetailsKey`, resetting selection and arming
+    /// first-file selection once the bundle is loaded. When `select_now` is
+    /// `true` and the bundle is already cached, selection resolves at once.
+    pub fn set_key(&mut self, key: Option<DetailsKey>, store: &DiffCacheStore, select_now: bool) {
+        self.current_key = key;
+        self.selected = 0;
+        self.pending_select_first_file = self.current_key.is_some();
+        if select_now {
+            self.try_select_first_file(store);
+        }
+    }
+
+    /// Resolves deferred initial selection onto the first visible file row once
+    /// the bundle for `current_key` is available in `store`.
+    pub fn try_select_first_file(&mut self, store: &DiffCacheStore) -> bool {
+        if !self.pending_select_first_file || self.current_bundle(store).is_none() {
+            return false;
+        }
+        self.selected = self.first_file_row_idx(store);
+        self.pending_select_first_file = false;
+        true
+    }
+
     pub fn desired_diff_key(
         &self,
         store: &DiffCacheStore,
@@ -433,6 +469,7 @@ impl ChangesTreeSession {
     }
 
     pub fn move_selection(&mut self, delta: isize, store: &DiffCacheStore) {
+        self.pending_select_first_file = false;
         let len = self.change_rows(store).len();
         if len == 0 {
             self.selected = 0;
@@ -442,6 +479,7 @@ impl ChangesTreeSession {
     }
 
     pub fn select_row(&mut self, idx: usize, store: &DiffCacheStore) {
+        self.pending_select_first_file = false;
         let len = self.change_rows(store).len();
         if len == 0 {
             self.selected = 0;
@@ -452,6 +490,7 @@ impl ChangesTreeSession {
 
     /// Steps to the next or previous file row, returning `true` when selection changed.
     pub fn select_next_file(&mut self, delta: isize, store: &DiffCacheStore) -> bool {
+        self.pending_select_first_file = false;
         let files = self.file_row_positions(store);
         let Some(next) = crate::nav::step_sorted_position(&files, self.selected, delta) else {
             return false;
@@ -463,12 +502,24 @@ impl ChangesTreeSession {
         true
     }
 
-    pub fn toggle_group_by_dir(&mut self) {
+    pub fn toggle_group_by_dir(&mut self, store: &DiffCacheStore) {
+        let prev_path = self.selected_change(store).map(|c| c.path.clone());
         self.group_by_dir = !self.group_by_dir;
-        self.selected = 0;
+        if self.current_bundle(store).is_none() {
+            self.selected = 0;
+            return;
+        }
+        self.pending_select_first_file = false;
+        if let Some(path) = prev_path
+            && self.select_path(&path, store)
+        {
+            return;
+        }
+        self.selected = self.first_file_row_idx(store);
     }
 
     pub fn expand_or_collapse(&mut self, expand: bool, store: &DiffCacheStore) {
+        self.pending_select_first_file = false;
         let rows = self.change_rows(store);
         if let Some(row) = rows.get(self.selected)
             && matches!(row.kind, ChangeRowKind::Dir { .. })
@@ -482,6 +533,7 @@ impl ChangesTreeSession {
     }
 
     pub fn expand_all(&mut self, expand: bool, store: &DiffCacheStore) {
+        self.pending_select_first_file = false;
         if expand {
             self.collapsed.clear();
         } else if let Some(all) = self.all_expanded_change_rows(store) {
@@ -499,6 +551,7 @@ impl ChangesTreeSession {
 
     /// Expands collapsed ancestor directories of `path` and selects its file row.
     pub fn select_path(&mut self, path: &str, store: &DiffCacheStore) -> bool {
+        self.pending_select_first_file = false;
         let Some(bundle) = self.current_bundle(store) else {
             return false;
         };
@@ -1433,5 +1486,82 @@ mod tests {
         tree.selected = 0;
         assert!(tree.select_next_file(1, &store));
         assert_eq!(tree.selected, first_file);
+    }
+
+    #[test]
+    fn changes_tree_set_key_selects_first_file_across_cache_miss_and_preserves_dir_focus() {
+        let mut store = DiffCacheStore::new();
+        let key_cold = DetailsKey::single(Oid::from_bytes([11; 20]));
+        let key_hot = DetailsKey::single(Oid::from_bytes([12; 20]));
+        let mk_change = |path: &str, byte: u8| FileChange {
+            path: path.into(),
+            old_path: None,
+            kind: FileStatusKind::Modified,
+            additions: 1,
+            deletions: 0,
+            is_binary: false,
+            exists_in_workdir: true,
+            old_oid: Some(Oid::from_bytes([byte; 20])),
+            new_oid: Some(Oid::from_bytes([byte + 1; 20])),
+        };
+        store.insert_details(Arc::new(CommitChangesBundle {
+            key: key_hot.clone(),
+            details: vec![],
+            changes: vec![
+                mk_change("a/nested/hot.rs", 2),
+                mk_change("z.rs", 4),
+            ],
+        }));
+
+        let mut tree = ChangesTreeSession::default();
+        // Hot cache hit resolves immediately onto first file row (`hot.rs`), skipping dirs.
+        tree.set_key(Some(key_hot), &store, true);
+        assert!(!tree.pending_select_first_file);
+        assert_eq!(
+            tree.selected_change(&store).map(|c| c.path.as_str()),
+            Some("a/nested/hot.rs")
+        );
+
+        // Cold cache miss stays pending until details bundle arrives.
+        tree.set_key(Some(key_cold.clone()), &store, true);
+        assert!(tree.pending_select_first_file);
+        assert!(!tree.try_select_first_file(&store));
+
+        store.insert_details(Arc::new(CommitChangesBundle {
+            key: key_cold,
+            details: vec![],
+            changes: vec![mk_change("pkg/sub/cold.rs", 6), mk_change("pkg/b.rs", 8)],
+        }));
+        assert!(tree.try_select_first_file(&store));
+        assert!(!tree.pending_select_first_file);
+        assert_eq!(
+            tree.selected_change(&store).map(|c| c.path.as_str()),
+            Some("pkg/sub/cold.rs")
+        );
+
+        // Explicit manual selection onto directory row 0 must stick across subsequent tries.
+        tree.select_row(0, &store);
+        assert!(tree.selected_change(&store).is_none());
+        assert!(!tree.try_select_first_file(&store));
+        assert_eq!(tree.selected, 0);
+
+        // Toggling group_by_dir from a dir row lands on first file; from a file row preserves path.
+        tree.toggle_group_by_dir(&store);
+        assert!(!tree.group_by_dir);
+        assert_eq!(
+            tree.selected_change(&store).map(|c| c.path.as_str()),
+            Some("pkg/b.rs")
+        );
+        tree.select_next_file(1, &store);
+        assert_eq!(
+            tree.selected_change(&store).map(|c| c.path.as_str()),
+            Some("pkg/sub/cold.rs")
+        );
+        tree.toggle_group_by_dir(&store);
+        assert!(tree.group_by_dir);
+        assert_eq!(
+            tree.selected_change(&store).map(|c| c.path.as_str()),
+            Some("pkg/sub/cold.rs")
+        );
     }
 }

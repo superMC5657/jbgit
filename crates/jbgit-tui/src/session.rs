@@ -557,6 +557,9 @@ impl TuiSession {
                 let is_resize = matches!(ev, Event::Resize(..));
                 if is_resize {
                     state.log.graph_renderer.invalidate_emission();
+                    state.wide_cell_history.clear();
+                    state.hover_target = None;
+                    state.hover_pos = None;
                     host.on_resize(state);
                     report.stopped_for_resize = true;
                 }

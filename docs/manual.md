@@ -368,6 +368,14 @@ glyph_mode = "nerd_font"
 compact_refs = false
 
 [log]
+# Log 差异预览默认停靠模式: "details" (内嵌在详情栏), "right" (右侧独立第 4 栏), "bottom" (底部栏)
+diff_dock = "details"
+# 启动时是否默认展开 Log 差异预览面板（配合 diff_dock = "right" / "bottom" 可开箱即用）
+diff_preview = false
+# 左侧分支分栏初始状态: "auto" (窄屏 < 110 列自动折叠), "expanded" (默认展开), "collapsed" (默认收起)
+branches_pane = "auto"
+# Log / Stash / Reflog 变更文件树是否默认按目录层级分组
+group_changes_by_dir = true
 # 启用路径筛选 (Paths) 时，右侧变更文件树是否仅显示命中筛选路径的文件
 show_only_affected_changes = true
 # 是否高亮当前 Git 用户的提交 (My Commits)
@@ -381,6 +389,22 @@ show_date_column = true
 align_labels_right = false
 # 是否默认启用 LinearBek 线性化合并折叠视图
 linear_bek = false
+# 是否显示 Tag 名称 / 图谱长虚线边
+show_tag_names = true
+show_long_edges = false
+# 图谱排序算法: "intellisort" | "topo"
+sort_type = "intellisort"
+# 是否默认仅跟随第一父提交
+first_parent_only = false
+# 是否默认高亮当前分支 / Merge 提交
+highlight_current_branch = true
+highlight_merges = true
+# 是否默认显示 Commit Hash 列 / GPG 签名状态列
+show_hash_column = false
+show_signature_column = false
+# 日期列展示策略: 相对时间 & 作者时间 (false = 提交时间)
+relative_dates = true
+use_author_date = false
 
 [diff]
 # 是否开启代码语法高亮
@@ -397,6 +421,9 @@ whitespace = "default"
 
 # 是否默认开启 Diff 软换行
 soft_wrap = false
+
+# Diff 默认对比视图: false = 单列统一 (Unified), true = 双列并排 (Side-by-Side)
+side_by_side = false
 
 [layout]
 # --- Log 提交历史视图 ---
@@ -437,6 +464,12 @@ file_history_ratio = [ 2, 3 ]
 # 窄屏上下两栏权重: [上方提交列表, 下方 Diff 预览]
 file_history_vertical_ratio = [ 2, 3 ]
 
+# --- Reflog 窗口 ---
+# 横向 / 右侧上下 / 详情上下权重
+reflog_ratio = [ 12, 13 ]
+reflog_vertical_ratio = [ 9, 11 ]
+reflog_right_ratio = [ 7, 13 ]
+
 [annotate]
 # 逐行注解 (Git Blame) 默认选项与热力边栏宽度
 ignore_whitespace = false
@@ -445,6 +478,12 @@ detect_moves = "none"
 # 是否默认使用提交日期（committer-time）而非作者日期（author-time）
 prefer_commit_date = false
 gutter_width = 28
+# 边栏热力着色维度: "age" | "author" | "none"
+color_mode = "age"
+# 边栏默认显示列: 哈希 / 作者 / 日期
+show_hash = true
+show_author = true
+show_date = true
 
 [push]
 # 受保护目标分支名（支持 glob 模式），命中时禁用强推并隐藏被拒后的强推重试按钮
@@ -471,6 +510,13 @@ executable = ""
 [commit]
 # 当仓库 core.autocrlf 未设为 true/input 且待提交的暂存文本包含 CRLF (\r\n) 换行符时发出提交前提醒
 warn_crlf = true
+# Commit 工作台默认树分组、Ignored 分组与提交选项栏开关
+group_by_dir = true
+show_ignored = false
+signoff = false
+run_hooks = true
+# 默认 GPG 签名模式: "auto" (跟随 git config) | "sign" (-S) | "no-sign" (--no-gpg-sign)
+gpg_sign = "auto"
 
 [performance]
 # 超过该索引条目阈值时按大仓库自适应降级 status 扫描开销

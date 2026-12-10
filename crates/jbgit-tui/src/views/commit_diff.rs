@@ -593,7 +593,7 @@ pub fn render_stage_diff_workbench(
                     );
                     spans.push(Span::styled(
                         "│",
-                        Style::default().fg(theme.border_splitter),
+                        Style::default().fg(theme.border_splitter).bg(theme.bg_canvas),
                     ));
                     spans.extend(render_diff_side_cell(
                         right_in,
@@ -821,7 +821,7 @@ pub fn render_stage_diff_workbench(
                         .unwrap_or_else(|| blank_cell(half));
                     spans.push(Span::styled(
                         "│",
-                        Style::default().fg(theme.border_splitter),
+                        Style::default().fg(theme.border_splitter).bg(theme.bg_canvas),
                     ));
                     spans.extend(
                         right_rows

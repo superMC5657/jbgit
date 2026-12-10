@@ -38,6 +38,11 @@ impl StashWorkbench {
         }
     }
 
+    pub fn apply_view_prefs(&mut self, side_by_side: bool, group_by_dir: bool) {
+        self.diff.side_by_side = side_by_side;
+        self.changes.group_by_dir = group_by_dir;
+    }
+
     pub fn selected(&self) -> usize {
         self.selected
     }
@@ -106,6 +111,14 @@ impl StashWorkbench {
         }
     }
 
+    fn sync_selected_stash(&mut self, stashes: &[StashEntry], store: &DiffCacheStore) {
+        let desired = self.details_key(stashes);
+        if desired != self.changes.current_key {
+            self.changes.set_key(desired, store, true);
+            self.diff.reset_view_offsets();
+        }
+    }
+
     pub fn dispatch(
         &mut self,
         action: &Action,
@@ -114,20 +127,21 @@ impl StashWorkbench {
     ) -> bool {
         match action {
             Action::StashSelect(idx) => {
-                let len = snap.map_or(0, |s| s.stashes.len());
-                if len > 0 {
-                    self.selected = (*idx).min(len - 1);
-                    self.changes.selected = 0;
-                    self.diff.reset_view_offsets();
+                if let Some(s) = snap
+                    && !s.stashes.is_empty()
+                {
+                    self.selected = (*idx).min(s.stashes.len() - 1);
+                    self.sync_selected_stash(&s.stashes, store);
                 }
             }
             Action::StashMove(delta) => {
-                let len = snap.map_or(0, |s| s.stashes.len());
-                if len > 0 {
-                    let next = (self.selected as isize + delta).clamp(0, len as isize - 1);
+                if let Some(s) = snap
+                    && !s.stashes.is_empty()
+                {
+                    let next =
+                        (self.selected as isize + delta).clamp(0, s.stashes.len() as isize - 1);
                     self.selected = next as usize;
-                    self.changes.selected = 0;
-                    self.diff.reset_view_offsets();
+                    self.sync_selected_stash(&s.stashes, store);
                 }
             }
             Action::ChangesMove(ChangesHost::Stash, delta) => {
@@ -142,7 +156,18 @@ impl StashWorkbench {
                 self.changes.expand_or_collapse(*expand, store);
             }
             Action::ChangesToggleGroupByDir(ChangesHost::Stash) => {
-                self.changes.toggle_group_by_dir();
+                let prev_id = self
+                    .changes
+                    .selected_change(store)
+                    .map(|c| c.path.clone());
+                self.changes.toggle_group_by_dir(store);
+                let new_id = self
+                    .changes
+                    .selected_change(store)
+                    .map(|c| c.path.clone());
+                if prev_id != new_id {
+                    self.diff.reset_view_offsets();
+                }
             }
             Action::ChangesExpandAll(ChangesHost::Stash, expand) => {
                 self.changes.expand_all(*expand, store);
@@ -233,17 +258,14 @@ impl StashWorkbench {
         };
         if snap.stashes.is_empty() {
             self.selected = 0;
-            self.changes.current_key = None;
+            self.changes.set_key(None, store, false);
+            self.diff.reset_view_offsets();
             return;
         }
         self.selected = self.selected.min(snap.stashes.len() - 1);
-        let desired = self.details_key(&snap.stashes);
-        if desired != self.changes.current_key {
-            self.changes.current_key = desired.clone();
-            self.changes.selected = 0;
-            self.diff.reset_view_offsets();
-        }
-        let Some(key) = desired else {
+        self.sync_selected_stash(&snap.stashes, store);
+        self.changes.try_select_first_file(store);
+        let Some(key) = self.changes.current_key.clone() else {
             return;
         };
         if !store.details.contains(&key) {

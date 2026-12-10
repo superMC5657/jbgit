@@ -1,6 +1,6 @@
 # jbgit Feature Specs & Issue Tracker 目录索引
 
-> 本目录为 `jbgit` 项目的本地需求工单与技术规格索引（遵循 [`docs/agents/issue-tracker.md`](../docs/agents/issue-tracker.md) 与 [`AGENTS.md`](../AGENTS.md)），按执行时序汇总 **19 个特性与治理专题（#00–#18，其中共 85 个原子工单，#17 为 Spec-only 专题）** 及其架构演进取舍。
+> 本目录为 `jbgit` 项目的本地需求工单与技术规格索引（遵循 [`docs/agents/issue-tracker.md`](../docs/agents/issue-tracker.md) 与 [`AGENTS.md`](../AGENTS.md)），按执行时序汇总 **20 个特性与治理专题（#00–#19，其中共 89 个原子工单，#17 为 Spec-only 专题）** 及其架构演进取舍。
 
 ---
 
@@ -37,6 +37,7 @@
 | **#16** | Phase 11: 大仓库与渲染/并发性能二期治理 | [`16-large-repo-and-ui-performance-hardening`](./16-large-repo-and-ui-performance-hardening/spec.md) | 消除 `with_thread_repo` 强刷索引、`SnapshotCommitCache` `Arc` 共享与全仓 Copy 扫描；`recommended_track_width` 单趟线性化；三方冲突 `O(L²)` / 视口投影与惰性滚动 / Diff 二分搜索；`Resize` 合并与 Watcher 过滤 / `Added`/`Deleted` 快速路径 | 2026-11-28 | `0d94bee`..`9e76d21`, `98b26ca` | M13 (`core` / `engine` / `tui`) | 5 / 6 Resolved（1 needs-triage） |
 | **#17** | Phase 12: 全键盘可达性与 27 作用域 TOML 键位重构 | [`17-toml-driven-keymap`](./17-toml-driven-keymap/spec.md) | 全 UI 动作与分隔线键盘可达、三层零和弦 `default` 预设、27 作用域 TOML 键位引擎、动态提示生成与 `?` 命令面板自动收录 | 2026-12-03 | `0e51f58`..`b038d6b` | M14 (`tui` / `pilot` / `docs`) | Resolved（Spec-only） |
 | **#18** | Phase 13: 多语言语法高亮与配色体系升级 | [`18-multilang-syntax-highlighting`](./18-multilang-syntax-highlighting/spec.md) | `two-face` 扩展语法集（TSX/TS/JSX/TOML 等 150+ 语言）、`find_syntax` 路径/别名/Shebang 识别重构、TextMate Scope 补齐与 `ThemeFlavor` / `[syntax]` 配色联动 | 2026-12-09 | — | M15 (`tui` / `docs`) | 2 / 3 Resolved（1 needs-triage） |
+| **#19** | Phase 14: Log/Diff 体验、宽字符残影治理与默认配置化 | [`19-log-diff-ergonomics-and-config-defaults`](./19-log-diff-ergonomics-and-config-defaults/spec.md) | 切换提交自动选中首个文件行、Diff 预览高亮残留与 Ratatui 宽字符 `BufferDiff` 修复、`jbgit.toml` 停靠模式与全量视图默认项配置化 | 2026-12-11 | — | M16 (`tui` / `docs`) | 4 / 4 Resolved |
 
 ---
 
@@ -277,6 +278,20 @@
 
 ---
 
+### Phase 14: Log/Diff 体验、宽字符残影治理与默认配置化（2026-12-11 规划）
+
+聚焦 `[2 Log]` 变更文件树联动、跨布局切换的 Diff 高亮残留根因治理，以及 `jbgit.toml` 停靠面板与全量运行期视图默认项的配置化补齐。
+
+#### #19 · `19-log-diff-ergonomics-and-config-defaults`
+- **定位**：Log/Diff 交互体验修复、宽字符差分残影治理与全量默认视图配置化（4 / 4 Resolved）。
+- **原子工单**：
+  - [`01-changes-tree-auto-select-first-file.md`](./19-log-diff-ergonomics-and-config-defaults/issues/01-changes-tree-auto-select-first-file.md) — P1（`resolved`）：在 `ChangesTreeSession` 沉降 `pending_select_first_file` 状态机，使 `[2 Log]` / `[3 Stash]` / `Reflog` 切换提交后在冷热缓存下均自动选中首个文件行（避免停留在目录节点致 Diff 空白），保留显式目录选中并修复 Reflog 夹紧缺陷。
+  - [`02-diff-preview-residual-highlight-and-wide-cell-diff-fix.md`](./19-log-diff-ergonomics-and-config-defaults/issues/02-diff-preview-residual-highlight-and-wide-cell-diff-fix.md) — P1（`resolved`）：修复 `diff_view.rs` 整行背景样式错挂、新增全局帧末宽字符缓冲清洗与 `CellDiffOption::AlwaysUpdate` 守卫彻底根治 `ratatui-core` `BufferDiff` 宽字符重叠残留与分隔线截断，并清理结构性布局切换的 Hover / 搜索偏移残留。
+  - [`03-jbgit-toml-dock-mode-and-core-view-defaults.md`](./19-log-diff-ergonomics-and-config-defaults/issues/03-jbgit-toml-dock-mode-and-core-view-defaults.md) — P2（`resolved`）：在 `jbgit.toml` 新增 `[log].diff_dock`（`details`/`right`/`bottom`）、`diff_preview`、`branches_pane`、`group_changes_by_dir` 与 `[diff].side_by_side` 全局透传。
+  - [`04-jbgit-toml-extended-log-commit-annotate-defaults.md`](./19-log-diff-ergonomics-and-config-defaults/issues/04-jbgit-toml-extended-log-commit-annotate-defaults.md) — P3（`resolved`，Blocked by `03`）：基于全量审计矩阵补齐 `[log]`（10 项）、`[commit]`（5 项）、`[annotate]`（4 项）与 `[layout]` Reflog 分隔线比例默认配置。
+
+---
+
 ## 架构演进与取舍清单 (Superseded, Pruned & Trade-offs)
 
 在迭代过程中，部分早期规划、数据结构或交互策略做了明确的演进替换、边界收敛或工程取舍，在此集中备注：
@@ -309,7 +324,7 @@ jbgit/
 ├── docs/
 │   ├── manual.md               # 用户操作与 TOML 配置手册
 │   └── agents/                 # Agent 协作指引（issue-tracker / triage-labels / domain / ai-exploratory-testing）
-└── .scratch/                   # 按执行时序组织的 Feature Specs (#00 ~ #18) 与原子 Issues
+└── .scratch/                   # 按执行时序组织的 Feature Specs (#00 ~ #19) 与原子 Issues
 ```
 
 ---

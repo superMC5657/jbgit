@@ -11,9 +11,10 @@ use serde::de::DeserializeOwned;
 
 pub use discovery::{JBGIT_CONFIG_DIR_ENV, find_config_file, global_config_dir};
 pub use jbgit_config::{
-    AnnotateSection, CommitSection, DefaultTab, GitSection, GlyphModePref, GraphBackendPref,
-    JbgitConfig, JbgitConfigOverlay, KeymapSection, KeymapSectionOverlay, LanguagePref,
-    LayoutSection, PairRatio, ThemeFlavor, TripleRatio,
+    AnnotateColorModePref, AnnotateSection, BranchesPanePref, CommitGpgSignPref, CommitSection,
+    DefaultTab, DiffDockPref, GitSection, GlyphModePref, GraphBackendPref, JbgitConfig,
+    JbgitConfigOverlay, KeymapSection, KeymapSectionOverlay, LanguagePref, LayoutSection,
+    LogSortTypePref, PairRatio, ThemeFlavor, TripleRatio,
 };
 pub use keymap_config::{
     KeyBindingConfig, KeymapConfig, KeymapConfigOverlay, KeymapPreset, KeymapScope,
@@ -718,6 +719,9 @@ log_ratio = [1, 0, 0]
         assert!((state.ratio(SplitterId::ConsoleMainHorizontal) - 0.4).abs() < 1e-4);
         assert!((state.ratio(SplitterId::FileHistoryHorizontal) - 0.4).abs() < 1e-4);
         assert!((state.ratio(SplitterId::FileHistoryVertical) - 0.4).abs() < 1e-4);
+        assert!((state.ratio(SplitterId::ReflogHorizontal) - 0.48).abs() < 1e-4);
+        assert!((state.ratio(SplitterId::ReflogVertical) - 0.45).abs() < 1e-4);
+        assert!((state.ratio(SplitterId::ReflogRightVertical) - 0.35).abs() < 1e-4);
 
         // Reset restores the layout-configured default (not hardcoded SplitterState::default)
         state.reset(SplitterId::LogLeftHorizontal);
@@ -743,6 +747,9 @@ log_ratio = [1, 0, 0]
             console_ratio: PairRatio::new(1, 1).unwrap(),
             file_history_ratio: PairRatio::new(1, 3).unwrap(),
             file_history_vertical_ratio: PairRatio::new(3, 5).unwrap(),
+            reflog_ratio: PairRatio::new(3, 7).unwrap(),
+            reflog_vertical_ratio: PairRatio::new(2, 3).unwrap(),
+            reflog_right_ratio: PairRatio::new(1, 4).unwrap(),
         };
         let mut custom_state = SplitterState::with_default_ratios(custom.splitter_defaults());
         assert!((custom_state.ratio(SplitterId::LogLeftHorizontal) - 0.125).abs() < 1e-4);
@@ -757,6 +764,9 @@ log_ratio = [1, 0, 0]
         assert!((custom_state.ratio(SplitterId::ConsoleMainHorizontal) - 0.50).abs() < 1e-4);
         assert!((custom_state.ratio(SplitterId::FileHistoryHorizontal) - 0.25).abs() < 1e-4);
         assert!((custom_state.ratio(SplitterId::FileHistoryVertical) - 0.375).abs() < 1e-4);
+        assert!((custom_state.ratio(SplitterId::ReflogHorizontal) - 0.30).abs() < 1e-4);
+        assert!((custom_state.ratio(SplitterId::ReflogVertical) - 0.40).abs() < 1e-4);
+        assert!((custom_state.ratio(SplitterId::ReflogRightVertical) - 0.20).abs() < 1e-4);
 
         // Mutating then resetting vertical & dock splitters restores custom configured defaults
         custom_state.update_from_pointer(
@@ -1735,5 +1745,145 @@ prepend_keymap = [
             parsed_set.worktree.default_parent.as_deref(),
             Some("/tmp/wt")
         );
+    }
+
+    #[test]
+    fn test_dock_and_extended_view_defaults_and_startup_wiring() {
+        use crate::app::{Action, AppState};
+        use crate::log_view::{AnnotateColorMode, DiffPreviewDock};
+        use jbgit_core::graph::SortType;
+        use jbgit_core::{Oid, SplitterId};
+
+        assert!(
+            toml::from_str::<JbgitConfig>(DEFAULT_JBGIT_TOML).is_ok(),
+            "jbgit.default.toml must parse cleanly"
+        );
+        let defaults = AppConfig::load_defaults();
+        assert_eq!(defaults.jbgit.log.diff_dock, DiffDockPref::Details);
+        assert!(!defaults.jbgit.log.diff_preview);
+        assert_eq!(defaults.jbgit.log.branches_pane, BranchesPanePref::Auto);
+        assert!(defaults.jbgit.log.group_changes_by_dir);
+        assert!(!defaults.jbgit.diff.side_by_side);
+
+        // Build global -> repo layers: valid overrides win, invalid strings preserve lower layer.
+        let tmp = tempfile::tempdir().unwrap();
+        let global_dir = tmp.path().join("global");
+        let repo_dir = tmp.path().join("repo");
+        fs::create_dir_all(&global_dir).unwrap();
+        fs::create_dir_all(&repo_dir).unwrap();
+
+        fs::write(
+            global_dir.join("jbgit.toml"),
+            r#"
+[log]
+diff_dock = "right"
+diff_preview = true
+branches_pane = "collapsed"
+group_changes_by_dir = false
+show_tag_names = false
+show_long_edges = true
+sort_type = "topo"
+first_parent_only = true
+highlight_current_branch = false
+highlight_merges = false
+show_hash_column = true
+show_signature_column = true
+relative_dates = false
+use_author_date = true
+
+[diff]
+side_by_side = true
+
+[commit]
+group_by_dir = false
+show_ignored = true
+signoff = true
+run_hooks = false
+gpg_sign = "sign"
+
+[annotate]
+color_mode = "author"
+show_hash = false
+show_author = false
+show_date = false
+"#,
+        )
+        .unwrap();
+
+        fs::write(
+            repo_dir.join("jbgit.toml"),
+            r#"
+[log]
+diff_dock = "invalid-dock"
+sort_type = "bogus"
+[commit]
+gpg_sign = "unknown"
+"#,
+        )
+        .unwrap();
+
+        let cfg = AppConfig::load_from_layers(&[(&global_dir, false), (&repo_dir, true)]);
+        assert_eq!(cfg.jbgit.log.diff_dock, DiffDockPref::Right);
+        assert_eq!(cfg.jbgit.log.sort_type, LogSortTypePref::Topo);
+        assert_eq!(cfg.jbgit.commit.gpg_sign, CommitGpgSignPref::Sign);
+
+        // Verify AppState startup wiring across Log, Branches, Diff, Commit, Stash, Reflog, Annotate.
+        let mut state = AppState::new_with_config(std::env::current_dir().unwrap(), None, cfg);
+        assert_eq!(state.log.details.diff_dock, DiffPreviewDock::Right);
+        assert!(state.log.details.diff_preview);
+        assert!(!state.log.details.changes.group_by_dir);
+        assert!(state.log.details.diff.side_by_side);
+        assert!(state.log.branches.is_collapsed(180));
+        assert!(state.log.branches.is_collapsed(90));
+        assert_eq!(state.log.graph.options.sort_type, SortType::Topo);
+        assert!(state.log.graph.options.first_parent_only);
+        assert!(state.log.graph.options.show_long_edges);
+        assert!(!state.log.presentation.show_tag_names);
+        assert!(!state.log.presentation.highlight_current_branch);
+        assert!(!state.log.presentation.highlight_merges);
+        assert!(state.log.presentation.show_hash_column);
+        assert!(state.log.presentation.show_signature_column);
+        assert!(!state.log.presentation.relative_dates);
+        assert!(state.log.presentation.use_author_date);
+
+        assert!(state.stage_workbench.diff_side_by_side());
+        assert!(!state.stage_workbench.tree_opts().group_by_dir);
+        assert!(state.stage_workbench.tree_opts().show_ignored);
+        assert!(state.stage_workbench.signoff());
+        assert!(!state.stage_workbench.run_hooks());
+        assert_eq!(state.stage_workbench.gpg_sign(), Some(true));
+
+        assert!(state.stash.diff().side_by_side);
+        assert!(!state.stash.changes().group_by_dir);
+
+        state.dispatch(Action::OpenReflog("HEAD".into()));
+        let rf = state.modal_stack.reflog().expect("reflog opened");
+        assert!(rf.diff.side_by_side);
+        assert!(!rf.changes.group_by_dir);
+        state.dispatch(Action::CloseReflog);
+
+        state.dispatch(Action::OpenAnnotate {
+            path: "src/lib.rs".into(),
+            rev: Some(Oid::from_bytes([1; 20])),
+        });
+        let ann = state.modal_stack.annotate().expect("annotate opened");
+        assert!(ann.diff.side_by_side);
+        assert_eq!(ann.color_mode, AnnotateColorMode::Author);
+        assert!(!ann.show_hash);
+        assert!(!ann.show_author);
+        assert!(!ann.show_date);
+
+        // Verify `branches_pane = "expanded"` stays open even on narrow width (< 110).
+        let mut expanded_cfg = AppConfig::load_defaults();
+        expanded_cfg.jbgit.log.branches_pane = BranchesPanePref::Expanded;
+        expanded_cfg.jbgit.log.diff_dock = DiffDockPref::Bottom;
+        let expanded_state =
+            AppState::new_with_config(std::env::current_dir().unwrap(), None, expanded_cfg);
+        assert!(!expanded_state.log.branches.is_collapsed(80));
+        assert_eq!(
+            expanded_state.log.details.diff_dock,
+            DiffPreviewDock::Bottom
+        );
+        assert!((expanded_state.splitters.ratio(SplitterId::ReflogHorizontal) - 0.48).abs() < 1e-4);
     }
 }

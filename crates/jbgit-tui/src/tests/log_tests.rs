@@ -942,7 +942,8 @@ fn changes_tree_enter_on_file_opens_and_focuses_diff_without_toggling_off() {
         epoch: 1,
     });
     ts.dispatch(Action::FocusPane(PaneId::LogChangesTree));
-    // Row 0 is `src`, Row 1 is `lib.rs`.
+    // Row 0 is `src`, Row 1 is `lib.rs` (auto-selected on load). Move onto dir row 0 first.
+    ts.dispatch(Action::ChangesSelect(ChangesHost::Log, 0));
     ts.send_key(KeyCode::Enter, KeyModifiers::NONE);
     assert!(
         !ts.state().log.details.diff_preview,
@@ -1483,4 +1484,177 @@ fn ahead_behind_backfill_updates_branches_without_rebuilding_graph() {
         .find(|n| n.key == "refs/heads/bugfix/ui")
         .unwrap();
     assert_eq!(node.ahead_behind, Some((3, 2)));
+}
+
+#[test]
+fn switching_commits_auto_selects_first_file_for_diff_preview_across_log_stash_and_reflog() {
+    let mut ts = fixture_session();
+    // Open Diff preview right at the start (normal nested Details dock).
+    ts.dispatch(Action::ToggleDiffPreview);
+    assert!(ts.state().log.details.diff_preview);
+
+    // 1. Cold cache arrival for commit 0 with nested directory selects first file row automatically.
+    let key0 = DetailsKey::single(oid(M));
+    ts.deliver_engine_event(EngineEvent::CommitDetailsLoaded {
+        slot: jbgit_core::RequestSlotId::LogCommitDetails,
+        bundle: bundle_for(
+            key0,
+            vec![
+                change("src/nested/alpha.rs", FileStatusKind::Modified),
+                change("src/nested/beta.rs", FileStatusKind::Added),
+            ],
+        ),
+        epoch: ts
+            .state()
+            .request_slots
+            .latest(jbgit_core::RequestSlotId::LogCommitDetails)
+            .max(1),
+    });
+    assert_eq!(
+        ts.state()
+            .log
+            .details
+            .selected_change(&ts.state().diff_caches)
+            .map(|c| c.path.as_str()),
+        Some("src/nested/alpha.rs"),
+        "cold commit details load must land on first file row, not directory"
+    );
+
+    // 2. Switch to commit 1 (cold cache) -> stays pending until CommitDetailsLoaded -> selects first file.
+    ts.dispatch(Action::SelectLogRow(1));
+    let row1_oid = ts
+        .state()
+        .log
+        .graph
+        .selected_oids(ts.state().repo_snapshot.as_ref())[0];
+    let key1 = DetailsKey::single(row1_oid);
+    ts.deliver_engine_event(EngineEvent::CommitDetailsLoaded {
+        slot: jbgit_core::RequestSlotId::LogCommitDetails,
+        bundle: bundle_for(
+            key1,
+            vec![change("crates/core/lib.rs", FileStatusKind::Modified)],
+        ),
+        epoch: ts
+            .state()
+            .request_slots
+            .latest(jbgit_core::RequestSlotId::LogCommitDetails)
+            .max(1),
+    });
+    assert_eq!(
+        ts.state()
+            .log
+            .details
+            .selected_change(&ts.state().diff_caches)
+            .map(|c| c.path.as_str()),
+        Some("crates/core/lib.rs")
+    );
+
+    // 3. Switching back to commit 0 (hot cache hit) selects first file synchronously!
+    ts.dispatch(Action::SelectLogRow(0));
+    assert_eq!(
+        ts.state()
+            .log
+            .details
+            .selected_change(&ts.state().diff_caches)
+            .map(|c| c.path.as_str()),
+        Some("src/nested/alpha.rs"),
+        "hot cache switch must also land on first file row immediately"
+    );
+
+    // 4. Manual selection onto directory row 0 is NOT overridden by reconcile/render.
+    ts.dispatch(Action::ChangesSelect(ChangesHost::Log, 0));
+    let _ = ts.render(140, 40);
+    assert_eq!(ts.state().log.details.changes.selected, 0);
+    assert!(
+        ts.state()
+            .log
+            .details
+            .selected_change(&ts.state().diff_caches)
+            .is_none()
+    );
+
+    // 5. Reflog auto-selects first file and allows moving down to final grouped row without clamping bug.
+    let reflog_oid = oid(M);
+    ts.dispatch(Action::OpenReflog("HEAD".into()));
+    ts.deliver_engine_event(EngineEvent::ReflogLoaded {
+        bundle: Arc::new(jbgit_core::ReflogBundle {
+            key: jbgit_core::ReflogKey::for_ref("HEAD"),
+            entries: vec![jbgit_core::ReflogEntry {
+                oid: reflog_oid,
+                selector: "HEAD@{0}".into(),
+                action: jbgit_core::ReflogActionKind::Commit,
+                message: "commit: tip".into(),
+                timestamp: 100,
+                author: "Alice".into(),
+            }],
+            has_more: false,
+        }),
+        epoch: ts
+            .state()
+            .request_slots
+            .latest(jbgit_core::RequestSlotId::Reflog)
+            .max(1),
+    });
+    assert_eq!(
+        ts.state()
+            .modal_stack
+            .reflog()
+            .and_then(|rf| rf.selected_change(&ts.state().diff_caches))
+            .map(|c| c.path.as_str()),
+        Some("src/nested/alpha.rs")
+    );
+    // Row 0=`src/nested`, 1=`alpha.rs`, 2=`beta.rs` (index 2 > changes.len() - 1 == 1).
+    ts.dispatch(Action::ReflogChangesSelect(2));
+    ts.deliver_engine_event(EngineEvent::CommitDetailsLoaded {
+        slot: jbgit_core::RequestSlotId::ReflogCommitDetails,
+        bundle: bundle_for(
+            DetailsKey::single(reflog_oid),
+            vec![
+                change("src/nested/alpha.rs", FileStatusKind::Modified),
+                change("src/nested/beta.rs", FileStatusKind::Added),
+            ],
+        ),
+        epoch: ts
+            .state()
+            .request_slots
+            .latest(jbgit_core::RequestSlotId::ReflogCommitDetails)
+            .max(1),
+    });
+    assert_eq!(
+        ts.state().modal_stack.reflog().unwrap().changes.selected,
+        2,
+        "Reflog clamp must use change_rows().len(), not flat bundle.changes.len()"
+    );
+    ts.dispatch(Action::CloseReflog);
+
+    // 6. [3 Stash] also auto-selects first file row on CommitDetailsLoaded.
+    let mut stash_snap = (*ts.state().repo_snapshot.as_ref().unwrap().clone()).clone();
+    stash_snap.stashes.push(jbgit_core::StashEntry {
+        index: 0,
+        oid: oid(A1),
+        message: "WIP on main".into(),
+        timestamp: 70,
+    });
+    let mut sts = TestSession::with_snapshot(stash_snap);
+    sts.dispatch(Action::SwitchTab(jbgit_core::WorkspaceTab::Stash));
+    sts.deliver_engine_event(EngineEvent::CommitDetailsLoaded {
+        slot: jbgit_core::RequestSlotId::StashCommitDetails,
+        bundle: bundle_for(
+            DetailsKey::single(oid(A1)),
+            vec![change("nested/dir/stash.rs", FileStatusKind::Modified)],
+        ),
+        epoch: sts
+            .state()
+            .request_slots
+            .latest(jbgit_core::RequestSlotId::StashCommitDetails)
+            .max(1),
+    });
+    assert_eq!(
+        sts.state()
+            .stash
+            .changes()
+            .selected_change(&sts.state().diff_caches)
+            .map(|c| c.path.as_str()),
+        Some("nested/dir/stash.rs")
+    );
 }

@@ -20,6 +20,7 @@ pub mod stash;
 
 use jbgit_core::{PaneId, SplitAxis, SplitterId, WorkspaceTab};
 use ratatui::Frame;
+use ratatui::buffer::{Buffer, CellDiffOption};
 use ratatui::layout::{Alignment, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -78,6 +79,7 @@ pub fn render_app(frame: &mut Frame<'_>, state: &mut AppState) {
         let y = area.y.saturating_add(area.height / 2).saturating_sub(1);
         let box_rect = Rect::new(area.x, y, area.width, area.height.min(2));
         frame.render_widget(msg, box_rect);
+        sanitize_wide_cells_for_diff(frame.buffer_mut(), &mut state.wide_cell_history);
         return;
     }
 
@@ -206,6 +208,7 @@ pub fn render_app(frame: &mut Frame<'_>, state: &mut AppState) {
     for (id, axis, rect) in splitter_containers {
         state.splitter_containers.insert(id, (axis, rect));
     }
+    sanitize_wide_cells_for_diff(frame.buffer_mut(), &mut state.wide_cell_history);
 }
 
 /// Renders a clean 1-line Darcula pane header bar (no outer box borders!) with an
@@ -560,6 +563,136 @@ pub(crate) fn sanitize_overlay_edges(buf: &mut ratatui::buffer::Buffer, rect: Re
                 cell.set_char(' ');
             }
         }
+    }
+}
+
+/// Modifiers that remain visually perceptible on a blank trailing column
+/// (matches `ratatui-core`'s `VISIBLE_ON_BLANK`).
+const VISIBLE_ON_BLANK_MODIFIERS: Modifier = Modifier::REVERSED
+    .union(Modifier::UNDERLINED)
+    .union(Modifier::SLOW_BLINK)
+    .union(Modifier::RAPID_BLINK)
+    .union(Modifier::CROSSED_OUT);
+
+/// Per-frame record of wide-glyph column spans (`(packed & 0x7F) > 1` on
+/// the starting column; bit `0x80` marks `bg == Reset` with no visible-on-blank
+/// modifiers) used to detect overlapping/invisible wide-cell transitions across
+/// `ratatui`'s `Buffer::diff`.
+#[derive(Debug, Default)]
+pub(crate) struct WideCellHistory {
+    area: Rect,
+    widths: Vec<u8>,
+}
+
+impl WideCellHistory {
+    pub(crate) fn clear(&mut self) {
+        self.area = Rect::ZERO;
+        self.widths.clear();
+    }
+}
+
+/// Sanitizes wide characters at the end of a frame and guards `Buffer::diff`
+/// against wide-glyph overlap/tail-desync artifacts.
+///
+/// Addresses three terminal/Ratatui failure modes:
+/// 1. A double-width glyph straddling a splitter/border or right viewport edge
+///    has its trailing cell overwritten by `'│'`/clipping; blanking the clipped
+///    lead cell preserves the border/divider intact.
+/// 2. Trailing columns (`x + 1 .. x + w`) left unstyled by `Paragraph` inherit
+///    the wide glyph's visible background/modifiers so the buffer matches what
+///    the terminal displays.
+/// 3. In `ratatui-core 0.1.2` `BufferDiff::next`, if Frame `N` has a wide glyph
+///    at `px` (width `pw`) and Frame `N+1` places a wide glyph overlapping its
+///    prefix (`rx < px < rx + cw`), `BufferDiff` advances `pos` past `px`
+///    without inspecting `prev[px]`'s `previous_width`, potentially leaving the
+///    exposed tail `tx in rx + cw .. px + pw` stale on screen (or if `prev[px]`
+///    had `Color::Reset` with no visible-on-blank modifier, `TrailingState` is
+///    skipped on narrowing). Marking only those exposed tail columns
+///    `AlwaysUpdate` forces a clean repaint.
+pub(crate) fn sanitize_wide_cells_for_diff(buf: &mut Buffer, history: &mut WideCellHistory) {
+    let area = *buf.area();
+    let w = area.width as usize;
+    let h = area.height as usize;
+    if w == 0 || h == 0 {
+        history.clear();
+        return;
+    }
+    if history.area != area || history.widths.len() != w * h {
+        history.area = area;
+        history.widths.clear();
+        history.widths.resize(w * h, 0);
+    }
+
+    let mut cur_row = vec![0u8; w];
+    let mut covered_tail = vec![false; w];
+    for ry in 0..h {
+        let y = area.y + ry as u16;
+        cur_row.fill(0);
+        covered_tail.fill(false);
+
+        let mut rx = 0usize;
+        while rx < w {
+            let pos = (area.x + rx as u16, y);
+            let (sym_w, head_bg, head_fg, head_mods) = {
+                let c = &buf[pos];
+                (c.symbol().width(), c.bg, c.fg, c.modifier)
+            };
+            if sym_w > 1 {
+                let end = rx + sym_w;
+                let intact = end <= w
+                    && (rx + 1..end)
+                        .all(|tx| matches!(buf[(area.x + tx as u16, y)].symbol(), " " | ""));
+                if intact {
+                    let visible_mods = head_mods & VISIBLE_ON_BLANK_MODIFIERS;
+                    let reset_unmarked =
+                        if head_bg == Color::Reset && visible_mods.is_empty() {
+                            0x80
+                        } else {
+                            0
+                        };
+                    cur_row[rx] = (sym_w.min(0x7F) as u8) | reset_unmarked;
+                    for tx in (rx + 1)..end {
+                        covered_tail[tx] = true;
+                        let tail = &mut buf[(area.x + tx as u16, y)];
+                        tail.set_symbol(" ");
+                        tail.set_bg(head_bg);
+                        if visible_mods.contains(Modifier::REVERSED) {
+                            tail.set_fg(head_fg);
+                        }
+                        let base_mods = tail.modifier.difference(VISIBLE_ON_BLANK_MODIFIERS);
+                        tail.modifier = base_mods | visible_mods;
+                    }
+                    rx = end;
+                    continue;
+                }
+                buf[pos].set_char(' ');
+            }
+            rx += 1;
+        }
+
+        let prev_row = &mut history.widths[ry * w..(ry + 1) * w];
+        for (px, &packed) in prev_row.iter().enumerate() {
+            let pw = (packed & 0x7F) as usize;
+            if pw <= 1 {
+                continue;
+            }
+            let cur_w = (cur_row[px] & 0x7F) as usize;
+            if cur_w >= pw {
+                continue;
+            }
+            let prev_reset_unmarked = (packed & 0x80) != 0;
+            if !covered_tail[px] && !prev_reset_unmarked {
+                continue;
+            }
+            let start_tx = px + cur_w.max(1);
+            let end_tx = (px + pw).min(w);
+            for (tx, &is_tail) in covered_tail.iter().enumerate().take(end_tx).skip(start_tx) {
+                if !is_tail {
+                    buf[(area.x + tx as u16, y)].set_diff_option(CellDiffOption::AlwaysUpdate);
+                }
+            }
+        }
+        prev_row.copy_from_slice(&cur_row);
     }
 }
 

@@ -403,18 +403,13 @@ impl AppState {
                         }
                     }
                 }
-                if slot == RequestSlotId::ReflogCommitDetails
+                let reflog_sync_key = (slot == RequestSlotId::ReflogCommitDetails)
+                    .then(|| bundle.key.clone());
+                if let Some(ref key) = reflog_sync_key
                     && let Some(rf) = self.modal_stack.reflog_mut()
+                    && rf.details_requested.as_ref() == Some(key)
                 {
-                    if rf.details_requested.as_ref() == Some(&bundle.key) {
-                        rf.details_requested = None;
-                    }
-                    if rf.desired_details_key().as_ref() == Some(&bundle.key) {
-                        rf.changes.selected = rf
-                            .changes
-                            .selected
-                            .min(bundle.changes.len().saturating_sub(1));
-                    }
+                    rf.details_requested = None;
                 }
                 if slot == RequestSlotId::AnnotateCommitDetails
                     && let Some(ann) = self.modal_stack.annotate_mut()
@@ -435,6 +430,14 @@ impl AppState {
                     }
                 }
                 self.diff_caches.insert_details(bundle);
+                if let Some(key) = reflog_sync_key
+                    && let Some(rf) = self.modal_stack.reflog_mut()
+                    && rf.desired_details_key().as_ref() == Some(&key)
+                    && !rf.changes.try_select_first_file(&self.diff_caches)
+                {
+                    let len = rf.changes.change_rows(&self.diff_caches).len();
+                    rf.changes.selected = rf.changes.selected.min(len.saturating_sub(1));
+                }
                 if rebase_sync {
                     self.sync_rebase_todo_preview(&mut effects);
                 }
