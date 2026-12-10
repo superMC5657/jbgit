@@ -1887,6 +1887,7 @@ impl AppState {
         pd.follow_head = follow_head;
         pd.diff.whitespace = self.config.jbgit.diff.whitespace.to_core();
         pd.diff.soft_wrap = self.config.jbgit.diff.soft_wrap;
+        pd.diff.side_by_side = self.config.jbgit.diff.side_by_side;
         pd.expected_remote_oid = expected_remote_oid;
         if is_detached && pd.remote_branch.is_empty() {
             pd.focus = crate::log_view::PushDialogFocus::Target;

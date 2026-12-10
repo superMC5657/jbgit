@@ -330,6 +330,21 @@ impl CommitWorkbench {
         }
     }
 
+    pub fn apply_config(
+        &mut self,
+        diff_cfg: &crate::config::jbgit_config::DiffSection,
+        commit_cfg: &crate::config::jbgit_config::CommitSection,
+    ) {
+        self.diff_side_by_side = diff_cfg.side_by_side;
+        self.tree_opts.group_by_dir = commit_cfg.group_by_dir;
+        self.tree_opts.show_ignored = commit_cfg.show_ignored;
+        self.signoff = commit_cfg.signoff;
+        self.run_hooks = commit_cfg.run_hooks;
+        self.gpg_sign = commit_cfg.gpg_sign.to_opt();
+        self.sync_rows_key = None;
+        self.rebuild_rows_internal();
+    }
+
     pub fn tree_opts(&self) -> StageTreeOptions {
         self.tree_opts
     }

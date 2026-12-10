@@ -31,6 +31,23 @@ pub struct BranchesPaneState {
 }
 
 impl BranchesPaneState {
+    pub fn apply_mode(&mut self, mode: crate::config::BranchesPanePref) {
+        match mode {
+            crate::config::BranchesPanePref::Auto => {
+                self.hidden_by_user = false;
+                self.forced_open = false;
+            }
+            crate::config::BranchesPanePref::Expanded => {
+                self.hidden_by_user = false;
+                self.forced_open = true;
+            }
+            crate::config::BranchesPanePref::Collapsed => {
+                self.hidden_by_user = true;
+                self.forced_open = false;
+            }
+        }
+    }
+
     pub fn is_collapsed(&self, total_width: u16) -> bool {
         if total_width < NARROW_WIDTH {
             !self.forced_open

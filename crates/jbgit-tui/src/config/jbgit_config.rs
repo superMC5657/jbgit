@@ -2,6 +2,169 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::keymap_config::KeymapPreset;
 
+trait ConfigStringPref: Sized {
+    fn parse_pref(s: &str) -> Option<Self>;
+}
+
+fn deserialize_opt_string_pref<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: ConfigStringPref,
+{
+    let raw = Option::<String>::deserialize(deserializer)?;
+    Ok(raw.as_deref().and_then(T::parse_pref))
+}
+
+macro_rules! define_string_pref_enum {
+    (
+        $(#[$meta:meta])*
+        pub enum $name:ident {
+            $(
+                $(#[$vmeta:meta])*
+                $variant:ident => $str:literal $(| $alias:literal)*
+            ),+ $(,)?
+        }
+        default = $default:ident;
+    ) => {
+        $(#[$meta])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub enum $name {
+            $(
+                $(#[$vmeta])*
+                $variant,
+            )+
+        }
+
+        impl Default for $name {
+            fn default() -> Self {
+                Self::$default
+            }
+        }
+
+        impl $name {
+            pub fn parse(s: &str) -> Option<Self> {
+                match s.trim().to_ascii_lowercase().as_str() {
+                    $($str $(| $alias)* => Some(Self::$variant),)+
+                    _ => None,
+                }
+            }
+
+            pub const fn as_str(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $str,)+
+                }
+            }
+        }
+
+        impl ConfigStringPref for $name {
+            fn parse_pref(s: &str) -> Option<Self> {
+                Self::parse(s)
+            }
+        }
+
+        impl Serialize for $name {
+            fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                serializer.serialize_str(self.as_str())
+            }
+        }
+
+        impl<'de> Deserialize<'de> for $name {
+            fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                let s = String::deserialize(deserializer)?;
+                Ok(Self::parse(&s).unwrap_or_default())
+            }
+        }
+    };
+}
+
+define_string_pref_enum! {
+    /// `[log].diff_dock` — default dock position of the Log Diff preview pane.
+    pub enum DiffDockPref {
+        Details => "details" | "inline",
+        Right => "right",
+        Bottom => "bottom",
+    }
+    default = Details;
+}
+
+impl DiffDockPref {
+    pub const fn to_dock(self) -> crate::log_view::DiffPreviewDock {
+        match self {
+            Self::Details => crate::log_view::DiffPreviewDock::Details,
+            Self::Right => crate::log_view::DiffPreviewDock::Right,
+            Self::Bottom => crate::log_view::DiffPreviewDock::Bottom,
+        }
+    }
+}
+
+define_string_pref_enum! {
+    /// `[log].branches_pane` — initial visibility mode of the Log left Branches tree.
+    pub enum BranchesPanePref {
+        Auto => "auto",
+        Expanded => "expanded" | "open" | "shown",
+        Collapsed => "collapsed" | "hidden" | "closed",
+    }
+    default = Auto;
+}
+
+define_string_pref_enum! {
+    /// `[log].sort_type` — graph topological sorting strategy.
+    pub enum LogSortTypePref {
+        IntelliSort => "intellisort" | "intelli_sort" | "intelli-sort" | "bek",
+        Topo => "topo" | "normal",
+    }
+    default = IntelliSort;
+}
+
+impl LogSortTypePref {
+    pub const fn to_core(self) -> jbgit_core::graph::SortType {
+        match self {
+            Self::IntelliSort => jbgit_core::graph::SortType::IntelliSort,
+            Self::Topo => jbgit_core::graph::SortType::Topo,
+        }
+    }
+}
+
+define_string_pref_enum! {
+    /// `[commit].gpg_sign` — default commit GPG signing override.
+    pub enum CommitGpgSignPref {
+        Auto => "auto",
+        Sign => "sign" | "true" | "yes" | "on",
+        NoSign => "no-sign" | "nosign" | "no_sign" | "false" | "no" | "off",
+    }
+    default = Auto;
+}
+
+impl CommitGpgSignPref {
+    pub const fn to_opt(self) -> Option<bool> {
+        match self {
+            Self::Auto => None,
+            Self::Sign => Some(true),
+            Self::NoSign => Some(false),
+        }
+    }
+}
+
+define_string_pref_enum! {
+    /// `[annotate].color_mode` — gutter coloring mode for Git Blame.
+    pub enum AnnotateColorModePref {
+        Age => "age",
+        Author => "author",
+        None => "none" | "off",
+    }
+    default = Age;
+}
+
+impl AnnotateColorModePref {
+    pub const fn to_core(self) -> crate::log_view::AnnotateColorMode {
+        match self {
+            Self::Age => crate::log_view::AnnotateColorMode::Age,
+            Self::Author => crate::log_view::AnnotateColorMode::Author,
+            Self::None => crate::log_view::AnnotateColorMode::None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum LanguagePref {
     #[default]
@@ -382,6 +545,14 @@ pub struct AnnotateSection {
     pub prefer_commit_date: bool,
     #[serde(default = "default_annotate_gutter_width")]
     pub gutter_width: usize,
+    #[serde(default)]
+    pub color_mode: AnnotateColorModePref,
+    #[serde(default = "default_true")]
+    pub show_hash: bool,
+    #[serde(default = "default_true")]
+    pub show_author: bool,
+    #[serde(default = "default_true")]
+    pub show_date: bool,
 }
 
 fn default_annotate_gutter_width() -> usize {
@@ -395,6 +566,10 @@ impl Default for AnnotateSection {
             detect_moves: MoveDetectionPref::None,
             prefer_commit_date: false,
             gutter_width: default_annotate_gutter_width(),
+            color_mode: AnnotateColorModePref::Age,
+            show_hash: true,
+            show_author: true,
+            show_date: true,
         }
     }
 }
@@ -457,18 +632,35 @@ impl GitSection {
     }
 }
 
-/// `[commit]` — commit pre-flight safety preferences (Spec 13 Issue 13).
+/// `[commit]` — commit pre-flight safety & workbench default preferences.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CommitSection {
     /// Warn before committing staged text files with CRLF line endings when
     /// `core.autocrlf` is neither `true` nor `input`.
     #[serde(default = "default_true")]
     pub warn_crlf: bool,
+    #[serde(default = "default_true")]
+    pub group_by_dir: bool,
+    #[serde(default)]
+    pub show_ignored: bool,
+    #[serde(default)]
+    pub signoff: bool,
+    #[serde(default = "default_true")]
+    pub run_hooks: bool,
+    #[serde(default)]
+    pub gpg_sign: CommitGpgSignPref,
 }
 
 impl Default for CommitSection {
     fn default() -> Self {
-        Self { warn_crlf: true }
+        Self {
+            warn_crlf: true,
+            group_by_dir: true,
+            show_ignored: false,
+            signoff: false,
+            run_hooks: true,
+            gpg_sign: CommitGpgSignPref::Auto,
+        }
     }
 }
 
@@ -571,6 +763,14 @@ pub struct JbgitConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct LogSection {
+    #[serde(default)]
+    pub diff_dock: DiffDockPref,
+    #[serde(default)]
+    pub diff_preview: bool,
+    #[serde(default)]
+    pub branches_pane: BranchesPanePref,
+    #[serde(default = "default_true")]
+    pub group_changes_by_dir: bool,
     /// When a Path filter is active, show only changes affecting the filtered
     /// paths in the Log Changes tree (`ShowOnlyAffectedChangesAction`).
     #[serde(default = "default_true")]
@@ -587,11 +787,35 @@ pub struct LogSection {
     pub align_labels_right: bool,
     #[serde(default)]
     pub linear_bek: bool,
+    #[serde(default = "default_true")]
+    pub show_tag_names: bool,
+    #[serde(default)]
+    pub show_long_edges: bool,
+    #[serde(default)]
+    pub sort_type: LogSortTypePref,
+    #[serde(default)]
+    pub first_parent_only: bool,
+    #[serde(default = "default_true")]
+    pub highlight_current_branch: bool,
+    #[serde(default = "default_true")]
+    pub highlight_merges: bool,
+    #[serde(default)]
+    pub show_hash_column: bool,
+    #[serde(default)]
+    pub show_signature_column: bool,
+    #[serde(default = "default_true")]
+    pub relative_dates: bool,
+    #[serde(default)]
+    pub use_author_date: bool,
 }
 
 impl Default for LogSection {
     fn default() -> Self {
         Self {
+            diff_dock: DiffDockPref::Details,
+            diff_preview: false,
+            branches_pane: BranchesPanePref::Auto,
+            group_changes_by_dir: true,
             show_only_affected_changes: true,
             highlight_my_commits: true,
             highlight_cherry_picked: true,
@@ -599,6 +823,16 @@ impl Default for LogSection {
             show_date_column: true,
             align_labels_right: false,
             linear_bek: false,
+            show_tag_names: true,
+            show_long_edges: false,
+            sort_type: LogSortTypePref::IntelliSort,
+            first_parent_only: false,
+            highlight_current_branch: true,
+            highlight_merges: true,
+            show_hash_column: false,
+            show_signature_column: false,
+            relative_dates: true,
+            use_author_date: false,
         }
     }
 }
@@ -682,6 +916,8 @@ pub struct DiffSection {
     pub whitespace: WhitespaceModePref,
     #[serde(default)]
     pub soft_wrap: bool,
+    #[serde(default)]
+    pub side_by_side: bool,
 }
 
 fn default_true() -> bool {
@@ -704,6 +940,7 @@ impl Default for DiffSection {
             context_lines: 3,
             whitespace: WhitespaceModePref::Default,
             soft_wrap: false,
+            side_by_side: false,
         }
     }
 }
@@ -845,6 +1082,12 @@ pub struct LayoutSection {
     pub file_history_ratio: PairRatio,
     #[serde(default = "default_pair::<2, 3>")]
     pub file_history_vertical_ratio: PairRatio,
+    #[serde(default = "default_pair::<12, 13>")]
+    pub reflog_ratio: PairRatio,
+    #[serde(default = "default_pair::<9, 11>")]
+    pub reflog_vertical_ratio: PairRatio,
+    #[serde(default = "default_pair::<7, 13>")]
+    pub reflog_right_ratio: PairRatio,
 }
 
 fn default_log_ratio() -> TripleRatio {
@@ -869,12 +1112,15 @@ impl Default for LayoutSection {
             console_ratio: default_pair::<2, 3>(),
             file_history_ratio: default_pair::<2, 3>(),
             file_history_vertical_ratio: default_pair::<2, 3>(),
+            reflog_ratio: default_pair::<12, 13>(),
+            reflog_vertical_ratio: default_pair::<9, 11>(),
+            reflog_right_ratio: default_pair::<7, 13>(),
         }
     }
 }
 
 impl LayoutSection {
-    pub fn splitter_defaults(&self) -> [(jbgit_core::SplitterId, f32); 12] {
+    pub fn splitter_defaults(&self) -> [(jbgit_core::SplitterId, f32); 15] {
         let (log_left, log_right) = self.log_ratio.split_ratios();
         [
             (jbgit_core::SplitterId::LogLeftHorizontal, log_left),
@@ -919,6 +1165,18 @@ impl LayoutSection {
                 jbgit_core::SplitterId::FileHistoryVertical,
                 self.file_history_vertical_ratio.first_ratio(),
             ),
+            (
+                jbgit_core::SplitterId::ReflogHorizontal,
+                self.reflog_ratio.first_ratio(),
+            ),
+            (
+                jbgit_core::SplitterId::ReflogVertical,
+                self.reflog_vertical_ratio.first_ratio(),
+            ),
+            (
+                jbgit_core::SplitterId::ReflogRightVertical,
+                self.reflog_right_ratio.first_ratio(),
+            ),
         ]
     }
 }
@@ -942,10 +1200,25 @@ impl JbgitConfig {
         {
             self.git.executable = Some(exe.clone()).filter(|s| !s.trim().is_empty());
         }
-        if let Some(commit_sec) = &overlay.commit
-            && let Some(warn) = commit_sec.warn_crlf
-        {
-            self.commit.warn_crlf = warn;
+        if let Some(commit_sec) = &overlay.commit {
+            if let Some(warn) = commit_sec.warn_crlf {
+                self.commit.warn_crlf = warn;
+            }
+            if let Some(v) = commit_sec.group_by_dir {
+                self.commit.group_by_dir = v;
+            }
+            if let Some(v) = commit_sec.show_ignored {
+                self.commit.show_ignored = v;
+            }
+            if let Some(v) = commit_sec.signoff {
+                self.commit.signoff = v;
+            }
+            if let Some(v) = commit_sec.run_hooks {
+                self.commit.run_hooks = v;
+            }
+            if let Some(v) = commit_sec.gpg_sign {
+                self.commit.gpg_sign = v;
+            }
         }
         if let Some(km) = &overlay.keymap {
             if let Some(p) = &km.preset {
@@ -970,6 +1243,18 @@ impl JbgitConfig {
             }
         }
         if let Some(log) = &overlay.log {
+            if let Some(v) = log.diff_dock {
+                self.log.diff_dock = v;
+            }
+            if let Some(v) = log.diff_preview {
+                self.log.diff_preview = v;
+            }
+            if let Some(v) = log.branches_pane {
+                self.log.branches_pane = v;
+            }
+            if let Some(v) = log.group_changes_by_dir {
+                self.log.group_changes_by_dir = v;
+            }
             if let Some(only_affected) = log.show_only_affected_changes {
                 self.log.show_only_affected_changes = only_affected;
             }
@@ -991,6 +1276,36 @@ impl JbgitConfig {
             if let Some(v) = log.linear_bek {
                 self.log.linear_bek = v;
             }
+            if let Some(v) = log.show_tag_names {
+                self.log.show_tag_names = v;
+            }
+            if let Some(v) = log.show_long_edges {
+                self.log.show_long_edges = v;
+            }
+            if let Some(v) = log.sort_type {
+                self.log.sort_type = v;
+            }
+            if let Some(v) = log.first_parent_only {
+                self.log.first_parent_only = v;
+            }
+            if let Some(v) = log.highlight_current_branch {
+                self.log.highlight_current_branch = v;
+            }
+            if let Some(v) = log.highlight_merges {
+                self.log.highlight_merges = v;
+            }
+            if let Some(v) = log.show_hash_column {
+                self.log.show_hash_column = v;
+            }
+            if let Some(v) = log.show_signature_column {
+                self.log.show_signature_column = v;
+            }
+            if let Some(v) = log.relative_dates {
+                self.log.relative_dates = v;
+            }
+            if let Some(v) = log.use_author_date {
+                self.log.use_author_date = v;
+            }
         }
         if let Some(df) = &overlay.diff {
             if let Some(sh) = df.syntax_highlight {
@@ -1008,6 +1323,9 @@ impl JbgitConfig {
             if let Some(sw) = df.soft_wrap {
                 self.diff.soft_wrap = sw;
             }
+            if let Some(sbs) = df.side_by_side {
+                self.diff.side_by_side = sbs;
+            }
         }
         if let Some(ann) = &overlay.annotate {
             if let Some(iw) = ann.ignore_whitespace {
@@ -1021,6 +1339,18 @@ impl JbgitConfig {
             }
             if let Some(gw) = ann.gutter_width {
                 self.annotate.gutter_width = gw.clamp(16, 60);
+            }
+            if let Some(cm) = ann.color_mode {
+                self.annotate.color_mode = cm;
+            }
+            if let Some(v) = ann.show_hash {
+                self.annotate.show_hash = v;
+            }
+            if let Some(v) = ann.show_author {
+                self.annotate.show_author = v;
+            }
+            if let Some(v) = ann.show_date {
+                self.annotate.show_date = v;
             }
         }
         if let Some(push) = &overlay.push
@@ -1071,6 +1401,12 @@ impl JbgitConfig {
                     &mut self.layout.file_history_vertical_ratio,
                     lo.file_history_vertical_ratio,
                 ),
+                (&mut self.layout.reflog_ratio, lo.reflog_ratio),
+                (
+                    &mut self.layout.reflog_vertical_ratio,
+                    lo.reflog_vertical_ratio,
+                ),
+                (&mut self.layout.reflog_right_ratio, lo.reflog_right_ratio),
             ] {
                 if let Some(r) = src {
                     *dst = r;
@@ -1118,6 +1454,12 @@ pub struct JbgitConfigOverlay {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct LogSectionOverlay {
+    #[serde(default, deserialize_with = "deserialize_opt_string_pref")]
+    pub diff_dock: Option<DiffDockPref>,
+    pub diff_preview: Option<bool>,
+    #[serde(default, deserialize_with = "deserialize_opt_string_pref")]
+    pub branches_pane: Option<BranchesPanePref>,
+    pub group_changes_by_dir: Option<bool>,
     pub show_only_affected_changes: Option<bool>,
     pub highlight_my_commits: Option<bool>,
     pub highlight_cherry_picked: Option<bool>,
@@ -1125,6 +1467,17 @@ pub struct LogSectionOverlay {
     pub show_date_column: Option<bool>,
     pub align_labels_right: Option<bool>,
     pub linear_bek: Option<bool>,
+    pub show_tag_names: Option<bool>,
+    pub show_long_edges: Option<bool>,
+    #[serde(default, deserialize_with = "deserialize_opt_string_pref")]
+    pub sort_type: Option<LogSortTypePref>,
+    pub first_parent_only: Option<bool>,
+    pub highlight_current_branch: Option<bool>,
+    pub highlight_merges: Option<bool>,
+    pub show_hash_column: Option<bool>,
+    pub show_signature_column: Option<bool>,
+    pub relative_dates: Option<bool>,
+    pub use_author_date: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -1155,6 +1508,12 @@ pub struct GitSectionOverlay {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct CommitSectionOverlay {
     pub warn_crlf: Option<bool>,
+    pub group_by_dir: Option<bool>,
+    pub show_ignored: Option<bool>,
+    pub signoff: Option<bool>,
+    pub run_hooks: Option<bool>,
+    #[serde(default, deserialize_with = "deserialize_opt_string_pref")]
+    pub gpg_sign: Option<CommitGpgSignPref>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -1168,6 +1527,11 @@ pub struct AnnotateSectionOverlay {
     pub detect_moves: Option<MoveDetectionPref>,
     pub prefer_commit_date: Option<bool>,
     pub gutter_width: Option<usize>,
+    #[serde(default, deserialize_with = "deserialize_opt_string_pref")]
+    pub color_mode: Option<AnnotateColorModePref>,
+    pub show_hash: Option<bool>,
+    pub show_author: Option<bool>,
+    pub show_date: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -1199,6 +1563,7 @@ pub struct DiffSectionOverlay {
     pub context_lines: Option<usize>,
     pub whitespace: Option<WhitespaceModePref>,
     pub soft_wrap: Option<bool>,
+    pub side_by_side: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -1225,4 +1590,10 @@ pub struct LayoutSectionOverlay {
     pub file_history_ratio: Option<PairRatio>,
     #[serde(default, deserialize_with = "deserialize_opt_pair_ratio")]
     pub file_history_vertical_ratio: Option<PairRatio>,
+    #[serde(default, deserialize_with = "deserialize_opt_pair_ratio")]
+    pub reflog_ratio: Option<PairRatio>,
+    #[serde(default, deserialize_with = "deserialize_opt_pair_ratio")]
+    pub reflog_vertical_ratio: Option<PairRatio>,
+    #[serde(default, deserialize_with = "deserialize_opt_pair_ratio")]
+    pub reflog_right_ratio: Option<PairRatio>,
 }

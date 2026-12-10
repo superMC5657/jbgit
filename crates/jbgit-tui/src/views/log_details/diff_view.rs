@@ -902,25 +902,31 @@ pub fn render_file_diff_body(
 
         for (vis_y, row_idx) in (scroll..total).take(h).enumerate() {
             let rect = Rect::new(body.x, body.y + vis_y as u16, body.width, 1);
-            let line = match rows.get(row_idx) {
-                None => Line::from(Span::styled(
-                    ctx.t("view.log_details.diff_truncated").to_string(),
-                    Style::default().fg(theme.status_conflicted),
-                )),
+            let (line, row_style) = match rows.get(row_idx) {
+                None => (
+                    Line::from(Span::styled(
+                        ctx.t("view.log_details.diff_truncated").to_string(),
+                        Style::default().fg(theme.status_conflicted),
+                    )),
+                    Style::default(),
+                ),
                 Some(DiffRow::Header(hh)) => {
                     let (sr, active_sr) = session.search.ranges_for(row_idx, 0);
+                    let row_bg = Style::default().bg(theme.diff_mod_bg);
                     let base = Style::default()
                         .fg(theme.fg_accent_link)
                         .bg(theme.diff_mod_bg);
-                    Line::from(render_hunk_header_spans(
-                        &diff.hunks[*hh].header,
-                        width,
-                        base,
-                        &sr,
-                        active_sr,
-                        theme,
-                    ))
-                    .style(Style::default().bg(theme.diff_mod_bg))
+                    (
+                        Line::from(render_hunk_header_spans(
+                            &diff.hunks[*hh].header,
+                            width,
+                            base,
+                            &sr,
+                            active_sr,
+                            theme,
+                        )),
+                        row_bg,
+                    )
                 }
                 Some(DiffRow::Unified(hh, l)) => {
                     let hunk_lines = &diff.hunks[*hh].lines;
@@ -948,7 +954,7 @@ pub fn render_file_diff_body(
                         theme,
                         gutter,
                     );
-                    Line::from(spans).style(base)
+                    (Line::from(spans), base)
                 }
                 Some(DiffRow::Split(hh, left, right)) => {
                     let (lazy_l, lazy_r) = session.rows_cache.word_cache.split_ranges(
@@ -983,7 +989,7 @@ pub fn render_file_diff_body(
                     );
                     spans.push(Span::styled(
                         "│",
-                        Style::default().fg(theme.border_splitter),
+                        Style::default().fg(theme.border_splitter).bg(theme.bg_canvas),
                     ));
                     spans.extend(render_diff_side_cell(
                         right.map(|li| {
@@ -1006,10 +1012,10 @@ pub fn render_file_diff_body(
                         theme,
                         gutter,
                     ));
-                    Line::from(spans)
+                    (Line::from(spans), Style::default())
                 }
             };
-            frame.render_widget(Paragraph::new(line), rect);
+            frame.render_widget(Paragraph::new(line).style(row_style), rect);
         }
         return;
     }
@@ -1061,9 +1067,11 @@ pub fn render_file_diff_body(
                     &sr,
                     active_sr,
                     theme,
-                ))
-                .style(Style::default().bg(theme.diff_mod_bg));
-                frame.render_widget(Paragraph::new(line), rect);
+                ));
+                frame.render_widget(
+                    Paragraph::new(line).style(Style::default().bg(theme.diff_mod_bg)),
+                    rect,
+                );
                 drawn += 1;
             }
             DiffRow::Unified(hh, l) => {
@@ -1087,7 +1095,7 @@ pub fn render_file_diff_body(
                 let wrapped = render_diff_unified_wrapped_rows(inp, width, tab_size, theme, gutter);
                 for sub_spans in wrapped.into_iter().skip(skip_sub).take(take_sub) {
                     let rect = Rect::new(body.x, body.y + drawn as u16, body.width, 1);
-                    frame.render_widget(Paragraph::new(Line::from(sub_spans).style(base)), rect);
+                    frame.render_widget(Paragraph::new(Line::from(sub_spans)).style(base), rect);
                     drawn += 1;
                 }
             }
@@ -1158,7 +1166,7 @@ pub fn render_file_diff_body(
                         .unwrap_or_else(|| empty_cell(half));
                     spans.push(Span::styled(
                         "│",
-                        Style::default().fg(theme.border_splitter),
+                        Style::default().fg(theme.border_splitter).bg(theme.bg_canvas),
                     ));
                     spans.extend(
                         right_rows

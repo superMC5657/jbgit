@@ -134,7 +134,8 @@ impl ReflogState {
         if self.changes.current_key != next_key {
             self.changes.current_key = next_key;
             self.changes.selected = 0;
-            self.diff.scroll.reset();
+            self.changes.pending_select_first_file = self.changes.current_key.is_some();
+            self.diff.reset_view_offsets();
             self.diff.requested = None;
         }
     }

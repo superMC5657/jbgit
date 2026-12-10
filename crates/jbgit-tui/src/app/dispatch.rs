@@ -184,6 +184,18 @@ impl AppState {
             self.handle_mouse_move(col, row);
             return Vec::new();
         }
+        if matches!(
+            action,
+            Action::ToggleBranchesPane
+                | Action::DiffCycleDock
+                | Action::ToggleDiffPreview
+                | Action::ZoomDiff(_)
+                | Action::ResetSplitter(_)
+                | Action::AdjustSplitter { .. }
+                | Action::ResetViewSplitters
+        ) {
+            self.hover_target = None;
+        }
         let mut effects = Vec::new();
         self.needs_redraw = true;
         self.ensure_graph_cache();
@@ -1771,13 +1783,17 @@ impl AppState {
                         prefer_commit_date: self.config.jbgit.annotate.prefer_commit_date,
                     },
                 };
-                let ann = AnnotateState::with_diff_prefs(
+                let mut ann = AnnotateState::with_diff_prefs(
                     key.clone(),
                     self.log.details.diff.context,
                     self.log.details.diff.whitespace,
                     self.log.details.diff.soft_wrap,
                     self.log.details.diff.side_by_side,
                 );
+                ann.color_mode = self.config.jbgit.annotate.color_mode.to_core();
+                ann.show_hash = self.config.jbgit.annotate.show_hash;
+                ann.show_author = self.config.jbgit.annotate.show_author;
+                ann.show_date = self.config.jbgit.annotate.show_date;
                 self.blur_active_pane(false);
                 self.modal_stack.dismiss_context_menus();
                 self.modal_stack.open_annotate(ann);
@@ -2909,12 +2925,14 @@ impl AppState {
                 } else {
                     ref_name.trim().to_string()
                 };
-                let state = crate::log_view::ReflogState::new_with_prefs(
+                let mut state = crate::log_view::ReflogState::new_with_prefs(
                     ref_name,
                     self.log.details.diff.context,
                     self.config.jbgit.diff.whitespace.to_core(),
                     self.config.jbgit.diff.soft_wrap,
                 );
+                state.diff.side_by_side = self.log.details.diff.side_by_side;
+                state.changes.group_by_dir = self.config.jbgit.log.group_changes_by_dir;
                 let key = state.key.clone();
                 self.blur_active_pane(false);
                 self.modal_stack.dismiss_context_menus();
@@ -3165,12 +3183,14 @@ impl AppState {
         else {
             return;
         };
-        if let Some(rf) = self.modal_stack.reflog_mut()
-            && rf.changes.current_key.as_ref() != Some(&desired_details)
-        {
-            rf.changes.current_key = Some(desired_details.clone());
-            rf.changes.selected = 0;
-            rf.diff.scroll.reset();
+        if let Some(rf) = self.modal_stack.reflog_mut() {
+            if rf.changes.current_key.as_ref() != Some(&desired_details) {
+                rf.changes
+                    .set_key(Some(desired_details.clone()), &self.diff_caches, true);
+                rf.diff.reset_view_offsets();
+            } else {
+                rf.changes.try_select_first_file(&self.diff_caches);
+            }
         }
         if !self.diff_caches.details.contains(&desired_details)
             && let Some(rf) = self.modal_stack.reflog_mut()

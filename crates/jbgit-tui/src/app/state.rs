@@ -50,6 +50,7 @@ pub struct AppState {
     pub(crate) last_click: Option<ClickRecord>,
     pub(crate) hover_pos: Option<(u16, u16)>,
     pub(crate) hover_target: Option<HitTarget>,
+    pub(crate) wide_cell_history: crate::views::WideCellHistory,
     pub(crate) repo_path_display: PathBuf,
     pub(crate) repo_error: Option<String>,
     pub(crate) request_slots: RequestSlotTable,
@@ -196,16 +197,20 @@ impl AppState {
         ));
 
         let log = LogWorkbench::new(
-            diff_context,
-            diff_whitespace,
-            diff_soft_wrap,
+            &config.jbgit.diff,
             compact_refs,
             &config.jbgit.log,
             graph_mode,
         );
-        let stage_workbench =
+        let mut stage_workbench =
             CommitWorkbench::with_diff_prefs(diff_context, diff_whitespace, diff_soft_wrap);
-        let stash = StashWorkbench::with_diff_prefs(diff_context, diff_whitespace, diff_soft_wrap);
+        stage_workbench.apply_config(&config.jbgit.diff, &config.jbgit.commit);
+        let mut stash =
+            StashWorkbench::with_diff_prefs(diff_context, diff_whitespace, diff_soft_wrap);
+        stash.apply_view_prefs(
+            config.jbgit.diff.side_by_side,
+            config.jbgit.log.group_changes_by_dir,
+        );
 
         Self {
             theme,
@@ -224,6 +229,7 @@ impl AppState {
             last_click: None,
             hover_pos: None,
             hover_target: None,
+            wide_cell_history: crate::views::WideCellHistory::default(),
             repo_path_display,
             repo_error,
             repo_snapshot: None,

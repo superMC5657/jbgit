@@ -225,7 +225,7 @@ impl DetailsPaneState {
         self.pending_select_path = None;
         let found = self.changes.select_path(&path, store);
         if found {
-            self.diff.scroll.reset();
+            self.diff.reset_view_offsets();
         }
         Some((path, found))
     }

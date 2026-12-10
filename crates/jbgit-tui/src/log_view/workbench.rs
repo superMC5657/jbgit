@@ -10,7 +10,7 @@ use jbgit_core::graph::SortType;
 use jbgit_core::{
     BranchCompareDirection, BranchFilter, BranchNodeKind, CherryPickedKey, CommitSummary,
     DetailsKey, DetailsMode, DiffContext, Oid, PaneId, PathFilter, RangeFilter, RefKind,
-    RepoSnapshot, RequestSlot, RequestSlotId, WhitespaceMode,
+    RepoSnapshot, RequestSlot, RequestSlotId,
 };
 
 use crate::app::{
@@ -103,32 +103,45 @@ pub struct LogWorkbench {
 
 impl LogWorkbench {
     pub fn new(
-        diff_context: DiffContext,
-        diff_whitespace: WhitespaceMode,
-        diff_soft_wrap: bool,
+        diff_cfg: &crate::config::jbgit_config::DiffSection,
         compact_refs: bool,
         log_cfg: &crate::config::jbgit_config::LogSection,
         graph_mode: GraphRendererMode,
     ) -> Self {
         let mut details = DetailsPaneState::default();
-        details.diff.context = diff_context;
-        details.diff.whitespace = diff_whitespace;
-        details.diff.soft_wrap = diff_soft_wrap;
+        details.diff.context = DiffContext::from_lines(diff_cfg.context_lines);
+        details.diff.whitespace = diff_cfg.whitespace.to_core();
+        details.diff.soft_wrap = diff_cfg.soft_wrap;
+        details.diff.side_by_side = diff_cfg.side_by_side;
+        details.diff_dock = log_cfg.diff_dock.to_dock();
+        details.diff_preview = log_cfg.diff_preview;
+        details.changes.group_by_dir = log_cfg.group_changes_by_dir;
+        let mut branches = BranchesPaneState::default();
+        branches.apply_mode(log_cfg.branches_pane);
         let mut graph = LogGraphState::default();
         graph.options.linear_bek = log_cfg.linear_bek;
+        graph.options.sort_type = log_cfg.sort_type.to_core();
+        graph.options.first_parent_only = log_cfg.first_parent_only;
+        graph.options.show_long_edges = log_cfg.show_long_edges;
         let presentation = LogPresentation {
             compact_refs,
-            show_only_affected_changes: log_cfg.show_only_affected_changes,
+            show_tag_names: log_cfg.show_tag_names,
+            align_labels_right: log_cfg.align_labels_right,
+            highlight_current_branch: log_cfg.highlight_current_branch,
             highlight_my_commits: log_cfg.highlight_my_commits,
+            highlight_merges: log_cfg.highlight_merges,
             highlight_cherry_picked: log_cfg.highlight_cherry_picked,
             show_author_column: log_cfg.show_author_column,
             show_date_column: log_cfg.show_date_column,
-            align_labels_right: log_cfg.align_labels_right,
-            ..Default::default()
+            show_hash_column: log_cfg.show_hash_column,
+            show_signature_column: log_cfg.show_signature_column,
+            relative_dates: log_cfg.relative_dates,
+            use_author_date: log_cfg.use_author_date,
+            show_only_affected_changes: log_cfg.show_only_affected_changes,
         };
         Self {
             graph,
-            branches: BranchesPaneState::default(),
+            branches,
             filter: FilterBarState::default(),
             speed_search: LogSpeedSearchState::default(),
             presentation,
@@ -357,7 +370,9 @@ impl LogWorkbench {
         if self.details.changes.affected_filter != next {
             self.details.changes.affected_filter = next;
             self.details.changes.selected = 0;
-            self.details.diff.scroll.reset();
+            self.details.changes.pending_select_first_file =
+                self.details.changes.current_key.is_some();
+            self.details.diff.reset_view_offsets();
         }
     }
 
@@ -1513,7 +1528,18 @@ impl LogWorkbench {
                     .expand_or_collapse(*expand, ctx.diff_caches);
             }
             Action::ChangesToggleGroupByDir(ChangesHost::Log) => {
-                self.details.changes.toggle_group_by_dir();
+                let prev_id = self
+                    .details
+                    .selected_change(ctx.diff_caches)
+                    .map(|c| c.path.clone());
+                self.details.changes.toggle_group_by_dir(ctx.diff_caches);
+                let new_id = self
+                    .details
+                    .selected_change(ctx.diff_caches)
+                    .map(|c| c.path.clone());
+                if prev_id != new_id {
+                    self.details.diff.reset_view_offsets();
+                }
             }
             Action::ChangesExpandAll(ChangesHost::Log, expand) => {
                 self.details.changes.expand_all(*expand, ctx.diff_caches);
@@ -1521,12 +1547,16 @@ impl LogWorkbench {
             Action::ConfirmLoadManyChanges => {
                 if let Some(key) = self.details.many_changes_blocked.take() {
                     self.details.many_changes_confirmed = Some(key.clone());
-                    self.details.changes.current_key = Some(key.clone());
-                    self.details.changes.selected = 0;
+                    let cached = ctx.diff_caches.details.contains(&key);
+                    self.details.changes.set_key(
+                        Some(key.clone()),
+                        ctx.diff_caches,
+                        cached && self.details.pending_select_path.is_none(),
+                    );
                     self.details.details_scroll.reset();
-                    self.details.diff.scroll.reset();
+                    self.details.diff.reset_view_offsets();
                     self.details.pending = None;
-                    if !ctx.diff_caches.details.contains(&key) {
+                    if !cached {
                         ctx.effects.push(Effect::RequestCommitDetails {
                             slot: RequestSlotId::LogCommitDetails,
                             key,
@@ -1585,7 +1615,7 @@ impl LogWorkbench {
             }
             Action::ToggleDiffPreview => {
                 self.details.diff_preview = !self.details.diff_preview;
-                self.details.diff.scroll.reset();
+                self.details.diff.reset_view_offsets();
             }
             Action::DiffCycleDock => {
                 self.details.diff_dock = self.details.diff_dock.next();
@@ -1596,7 +1626,7 @@ impl LogWorkbench {
             Action::ZoomDiff(on) => {
                 self.details.diff.zoomed =
                     *on && self.details.selected_change(ctx.diff_caches).is_some();
-                self.details.diff.scroll.reset();
+                self.details.diff.reset_view_offsets();
             }
             Action::DiffNextFile(DiffScope::Log, delta) => {
                 self.details.select_next_file(*delta, ctx.diff_caches);
@@ -1765,10 +1795,9 @@ impl LogWorkbench {
         });
         if many_blocked {
             self.details.many_changes_blocked = desired;
-            self.details.changes.current_key = None;
-            self.details.changes.selected = 0;
+            self.details.changes.set_key(None, ctx.diff_caches, false);
             self.details.details_scroll.reset();
-            self.details.diff.scroll.reset();
+            self.details.diff.reset_view_offsets();
             self.details.pending = None;
             self.details.diff.zoomed = false;
         } else {
@@ -1784,8 +1813,11 @@ impl LogWorkbench {
                     .as_ref()
                     .zip(desired.as_ref())
                     .is_some_and(|(old, new)| old.mode == new.mode && old.oids == new.oids);
-                self.details.changes.current_key = desired.clone();
-                self.details.changes.selected = 0;
+                self.details.changes.set_key(
+                    desired.clone(),
+                    ctx.diff_caches,
+                    self.details.pending_select_path.is_none(),
+                );
                 self.details.details_scroll.reset();
                 self.details.diff.reset_view_offsets();
                 self.details.pending = match desired {
@@ -1809,12 +1841,6 @@ impl LogWorkbench {
                     self.details.diff.zoomed = false;
                 }
             }
-            if self.details.diff.zoomed
-                && self.details.selected_change(ctx.diff_caches).is_none()
-                && let Some(&first_file) = self.details.file_row_positions(ctx.diff_caches).first()
-            {
-                self.details.changes.selected = first_file;
-            }
         }
 
         if let Some((path, found)) = self.details.try_select_pending_path(ctx.diff_caches)
@@ -1824,6 +1850,16 @@ impl LogWorkbench {
                 ctx.i18n
                     .t_fmt("toast.compare_local_no_diff", &[("path", &path)]),
             );
+        }
+
+        self.details.changes.try_select_first_file(ctx.diff_caches);
+
+        if !many_blocked
+            && self.details.diff.zoomed
+            && self.details.selected_change(ctx.diff_caches).is_none()
+            && let Some(&first_file) = self.details.file_row_positions(ctx.diff_caches).first()
+        {
+            self.details.changes.selected = first_file;
         }
 
         if self.presentation.show_signature_column

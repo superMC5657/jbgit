@@ -1120,3 +1120,283 @@ fn ctrl_f_opens_inline_diff_search_in_commit_diff_annotate_and_reflog() {
         "Ctrl+F in Reflog diff should open inline diff search"
     );
 }
+
+fn render_raw_frame(ts: &mut TestSession, w: u16, h: u16) -> ratatui::buffer::Buffer {
+    let mut terminal =
+        ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap();
+    let mut captured = ratatui::buffer::Buffer::empty(ratatui::layout::Rect::new(0, 0, w, h));
+    terminal
+        .draw(|f| {
+            ts.session.render(f);
+            captured = f.buffer_mut().clone();
+        })
+        .unwrap();
+    captured
+}
+
+fn replay_buffer_diff_onto_virtual_terminal(
+    screen: &mut ratatui::buffer::Buffer,
+    prev: &ratatui::buffer::Buffer,
+    next: &ratatui::buffer::Buffer,
+) {
+    use unicode_width::UnicodeWidthStr;
+    let w = screen.area.width;
+    for (x, y, cell) in prev.diff(next) {
+        screen[(x, y)] = cell.clone();
+        let sym_w = cell.symbol().width() as u16;
+        if sym_w > 1 {
+            // Simulate a real terminal painting all columns of a double-width
+            // glyph with its cell style without touching Ratatui's buffer.
+            for tx in (x + 1)..(x + sym_w).min(w) {
+                screen[(tx, y)].set_symbol(" ");
+                screen[(tx, y)].set_bg(cell.bg);
+            }
+        }
+    }
+}
+
+#[test]
+fn wide_cell_buffer_diff_sanitization_prevents_residual_highlight_on_overlap_and_splitter_clip() {
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect;
+    use ratatui::style::Color;
+    use crate::views::{WideCellHistory, sanitize_wide_cells_for_diff};
+
+    let area = Rect::new(0, 0, 12, 2);
+    let hl_bg = Color::Rgb(120, 40, 40);
+    let base_bg = Color::Rgb(30, 30, 30);
+    let splitter_fg = Color::Rgb(90, 90, 90);
+    let mut history = WideCellHistory::default();
+
+    // Frame 1: highlighted CJK glyph at x = 4..6 (tail cell 5 intentionally left at base_bg,
+    // mimicking Paragraph / Span leaving tail bg unstyled or differing from word-diff bg).
+    let mut prev = Buffer::empty(area);
+    for x in 0..area.width {
+        prev[(x, 0)].set_bg(base_bg);
+    }
+    prev[(4, 0)].set_symbol("中").set_bg(hl_bg);
+    sanitize_wide_cells_for_diff(&mut prev, &mut history);
+
+    // Virtual terminal receives full Frame 1 (both col 4 and col 5 painted hl_bg).
+    let mut screen = Buffer::empty(area);
+    let blank = Buffer::empty(area);
+    replay_buffer_diff_onto_virtual_terminal(&mut screen, &blank, &prev);
+    assert_eq!(screen[(4, 0)].bg, hl_bg);
+    assert_eq!(screen[(5, 0)].bg, hl_bg);
+
+    // Frame 2: layout shifts left by 1 column -> another CJK glyph sits at x = 3..5 (`base_bg`),
+    // overlapping col 4 while col 5 returns to `base_bg`.
+    // Also place a CJK glyph at x = 7..9 whose tail col 8 is overwritten by splitter `'│'`.
+    let mut next = Buffer::empty(area);
+    for x in 0..area.width {
+        next[(x, 0)].set_bg(base_bg);
+    }
+    next[(3, 0)].set_symbol("文").set_bg(base_bg);
+    next[(7, 0)].set_symbol("字").set_bg(hl_bg);
+    next[(8, 0)]
+        .set_symbol("│")
+        .set_fg(splitter_fg)
+        .set_bg(base_bg);
+    sanitize_wide_cells_for_diff(&mut next, &mut history);
+
+    replay_buffer_diff_onto_virtual_terminal(&mut screen, &prev, &next);
+
+    assert_eq!(
+        screen[(5, 0)].bg,
+        base_bg,
+        "col 5 must not retain Frame 1 highlight bg after 1-col shifted CJK overlap"
+    );
+    assert_eq!(screen[(3, 0)].symbol(), "文");
+    assert_eq!(
+        screen[(8, 0)].symbol(),
+        "│",
+        "splitter cell at col 8 must not be erased by clipped wide glyph at col 7"
+    );
+    assert_eq!(screen[(7, 0)].symbol(), " ");
+}
+
+#[test]
+fn ctrl_b_and_file_switch_diff_preview_has_full_row_bg_no_residual_highlight_and_clears_hover() {
+    let mut ts = TestSession::with_snapshot(snapshot());
+    // Seed a commit with two CJK-heavy changed files (with word-diff highlights).
+    let details_key = DetailsKey::single(oid(12));
+    ts.dispatch(Action::ToggleDiffPreview);
+    ts.deliver_engine_event(EngineEvent::CommitDetailsLoaded {
+        slot: RequestSlotId::LogCommitDetails,
+        bundle: Arc::new(CommitChangesBundle {
+            key: details_key.clone(),
+            details: vec![make_details(oid(12), vec![oid(11)], "cjk diff commit")],
+            changes: vec![
+                FileChange {
+                    path: "a.txt".into(),
+                    old_path: None,
+                    kind: FileStatusKind::Modified,
+                    additions: 1,
+                    deletions: 1,
+                    is_binary: false,
+                    exists_in_workdir: true,
+                    old_oid: None,
+                    new_oid: None,
+                },
+                FileChange {
+                    path: "b.txt".into(),
+                    old_path: None,
+                    kind: FileStatusKind::Modified,
+                    additions: 1,
+                    deletions: 0,
+                    is_binary: false,
+                    exists_in_workdir: true,
+                    old_oid: None,
+                    new_oid: None,
+                },
+            ],
+        }),
+        epoch: 1,
+    });
+    let fk_a = FileDiffKey {
+        details: details_key.clone(),
+        path: "a.txt".into(),
+        old_path: None,
+        context: DiffContext::Three,
+        whitespace: WhitespaceMode::Default,
+    };
+    let fk_b = FileDiffKey {
+        details: details_key,
+        path: "b.txt".into(),
+        old_path: None,
+        context: DiffContext::Three,
+        whitespace: WhitespaceMode::Default,
+    };
+    ts.deliver_engine_event(EngineEvent::FileDiffLoaded {
+        slot: RequestSlotId::LogFileDiff,
+        diff: Arc::new(FileDiff {
+            key: fk_a,
+            hunks: vec![DiffHunk {
+                header: "@@ -1,1 +1,1 @@".into(),
+                lines: vec![
+                    DiffLine {
+                        kind: DiffLineKind::Deleted,
+                        old_lineno: Some(1),
+                        new_lineno: None,
+                        text: "let x = 中文高亮测试_旧值;".into(),
+                        word_ranges: vec![(8, "let x = 中文高亮测试_旧值".len())],
+                    },
+                    DiffLine {
+                        kind: DiffLineKind::Added,
+                        old_lineno: None,
+                        new_lineno: Some(1),
+                        text: "let x = 中文高亮测试_新值;".into(),
+                        word_ranges: vec![(8, "let x = 中文高亮测试_新值".len())],
+                    },
+                ],
+            }],
+            is_binary: false,
+            binary: None,
+            is_truncated: false,
+            is_too_large: false,
+            lfs: None,
+            mode_change: None,
+        }),
+        epoch: ts
+            .state()
+            .request_slots
+            .latest(RequestSlotId::LogFileDiff)
+            .max(1),
+    });
+
+    // Render Frame 1 in Right dock so diff rows are wide and have full-row diff_add_bg.
+    ts.dispatch(Action::DiffCycleDock);
+    assert_eq!(
+        ts.state().log.details.diff_dock,
+        crate::log_view::DiffPreviewDock::Right
+    );
+    let f1 = render_raw_frame(&mut ts, 160, 36);
+    let text1 = screen_text(&f1);
+    let add_row_y = text1
+        .lines()
+        .enumerate()
+        .find(|(_, l)| {
+            let compact: String = l.chars().filter(|c| *c != ' ').collect();
+            compact.contains("中文高亮测试_新值")
+        })
+        .map(|(y, _)| y as u16)
+        .expect("added CJK line rendered");
+    let right_edge_x = f1.area.width - 2;
+    assert_eq!(
+        f1[(right_edge_x, add_row_y)].bg,
+        ts.state().theme.diff_add_bg,
+        "diff_view.rs Unified Added row must fill background to the right edge"
+    );
+
+    // Initialize virtual terminal with Frame 1.
+    let mut vterm = ratatui::buffer::Buffer::empty(f1.area);
+    let empty = ratatui::buffer::Buffer::empty(f1.area);
+    replay_buffer_diff_onto_virtual_terminal(&mut vterm, &empty, &f1);
+
+    // Set a hover target and verify Ctrl+B clears stale hover_target immediately.
+    ts.state_mut().hover_target = Some(crate::hit_test::HitTarget::DiffToolbar(
+        crate::hit_test::DiffToolbarButton::Dock,
+    ));
+    ts.dispatch(Action::ToggleBranchesPane);
+    assert!(
+        ts.state().hover_target.is_none(),
+        "Ctrl+B structural layout shift must clear stale hover_target"
+    );
+
+    // Switch to file b.txt shifted by 1 col with CJK content, deliver diff B, render Frame 2.
+    ts.dispatch(Action::ChangesMove(ChangesHost::Log, 1));
+    ts.deliver_engine_event(EngineEvent::FileDiffLoaded {
+        slot: RequestSlotId::LogFileDiff,
+        diff: Arc::new(FileDiff {
+            key: fk_b,
+            hunks: vec![DiffHunk {
+                header: "@@ -0,0 +1,1 @@".into(),
+                lines: vec![DiffLine {
+                    kind: DiffLineKind::Added,
+                    old_lineno: None,
+                    new_lineno: Some(1),
+                    text: " 另一段中文内容".into(),
+                    word_ranges: vec![],
+                }],
+            }],
+            is_binary: false,
+            binary: None,
+            is_truncated: false,
+            is_too_large: false,
+            lfs: None,
+            mode_change: None,
+        }),
+        epoch: ts
+            .state()
+            .request_slots
+            .latest(RequestSlotId::LogFileDiff)
+            .max(1),
+    });
+    let f2 = render_raw_frame(&mut ts, 160, 36);
+    replay_buffer_diff_onto_virtual_terminal(&mut vterm, &f1, &f2);
+
+    // Every cell's symbol and background color on the virtual terminal must match full redraw f2.
+    for y in 0..f2.area.height {
+        for x in 0..f2.area.width {
+            assert_eq!(
+                vterm[(x, y)].bg,
+                f2[(x, y)].bg,
+                "stale bg at ({x}, {y}) after Ctrl+B + file switch; row y={y} f1={:?} f2={:?} vterm={:?}",
+                (x.saturating_sub(3)..=(x + 3).min(f2.area.width - 1))
+                    .map(|cx| (cx, f1[(cx, y)].symbol().to_string(), f1[(cx, y)].bg, f1[(cx, y)].diff_option))
+                    .collect::<Vec<_>>(),
+                (x.saturating_sub(3)..=(x + 3).min(f2.area.width - 1))
+                    .map(|cx| (cx, f2[(cx, y)].symbol().to_string(), f2[(cx, y)].bg, f2[(cx, y)].diff_option))
+                    .collect::<Vec<_>>(),
+                (x.saturating_sub(3)..=(x + 3).min(f2.area.width - 1))
+                    .map(|cx| (cx, vterm[(cx, y)].symbol().to_string(), vterm[(cx, y)].bg))
+                    .collect::<Vec<_>>(),
+            );
+            assert_eq!(
+                vterm[(x, y)].symbol(),
+                f2[(x, y)].symbol(),
+                "stale glyph at ({x}, {y}) after Ctrl+B + file switch"
+            );
+        }
+    }
+}
