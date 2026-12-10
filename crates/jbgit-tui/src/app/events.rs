@@ -403,8 +403,8 @@ impl AppState {
                         }
                     }
                 }
-                let reflog_sync_key = (slot == RequestSlotId::ReflogCommitDetails)
-                    .then(|| bundle.key.clone());
+                let reflog_sync_key =
+                    (slot == RequestSlotId::ReflogCommitDetails).then(|| bundle.key.clone());
                 if let Some(ref key) = reflog_sync_key
                     && let Some(rf) = self.modal_stack.reflog_mut()
                     && rf.details_requested.as_ref() == Some(key)

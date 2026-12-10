@@ -187,11 +187,11 @@ file_history_ratio = [ 2, 3 ]
 file_history_vertical_ratio = [ 2, 3 ]
 
 # --- Reflog 窗口 ---
-# 横向两栏比例: [左侧 Reflog 列表, 右侧变更与 Diff 预览] (默认 [12, 13])
+# 宽屏横向两栏比例 (>= 96 列): [左侧 Reflog 列表, 右侧变更与 Diff 预览] (默认 [12, 13])
 reflog_ratio = [ 12, 13 ]
-# 右侧上下比例: [上方变更文件树, 下方提交信息/Diff] (默认 [9, 11])
+# 窄屏上下两栏比例 (< 96 列): [上方 Reflog 列表, 下方变更与 Diff 预览] (默认 [9, 11])
 reflog_vertical_ratio = [ 9, 11 ]
-# 变更文件与详情上下比例 (默认 [7, 13])
+# 右侧面板上下比例: [上方变更文件树, 下方 Diff 预览] (默认 [7, 13])
 reflog_right_ratio = [ 7, 13 ]
 
 [performance]

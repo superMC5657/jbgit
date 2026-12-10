@@ -989,7 +989,9 @@ pub fn render_file_diff_body(
                     );
                     spans.push(Span::styled(
                         "│",
-                        Style::default().fg(theme.border_splitter).bg(theme.bg_canvas),
+                        Style::default()
+                            .fg(theme.border_splitter)
+                            .bg(theme.bg_canvas),
                     ));
                     spans.extend(render_diff_side_cell(
                         right.map(|li| {
@@ -1166,7 +1168,9 @@ pub fn render_file_diff_body(
                         .unwrap_or_else(|| empty_cell(half));
                     spans.push(Span::styled(
                         "│",
-                        Style::default().fg(theme.border_splitter).bg(theme.bg_canvas),
+                        Style::default()
+                            .fg(theme.border_splitter)
+                            .bg(theme.bg_canvas),
                     ));
                     spans.extend(
                         right_rows

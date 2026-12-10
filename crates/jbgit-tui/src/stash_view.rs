@@ -38,6 +38,19 @@ impl StashWorkbench {
         }
     }
 
+    pub fn from_config(
+        diff_cfg: &crate::config::jbgit_config::DiffSection,
+        log_cfg: &crate::config::jbgit_config::LogSection,
+    ) -> Self {
+        let mut sw = Self::with_diff_prefs(
+            DiffContext::from_lines(diff_cfg.context_lines),
+            diff_cfg.whitespace.to_core(),
+            diff_cfg.soft_wrap,
+        );
+        sw.apply_view_prefs(diff_cfg.side_by_side, log_cfg.group_changes_by_dir);
+        sw
+    }
+
     pub fn apply_view_prefs(&mut self, side_by_side: bool, group_by_dir: bool) {
         self.diff.side_by_side = side_by_side;
         self.changes.group_by_dir = group_by_dir;
@@ -156,16 +169,7 @@ impl StashWorkbench {
                 self.changes.expand_or_collapse(*expand, store);
             }
             Action::ChangesToggleGroupByDir(ChangesHost::Stash) => {
-                let prev_id = self
-                    .changes
-                    .selected_change(store)
-                    .map(|c| c.path.clone());
-                self.changes.toggle_group_by_dir(store);
-                let new_id = self
-                    .changes
-                    .selected_change(store)
-                    .map(|c| c.path.clone());
-                if prev_id != new_id {
+                if self.changes.toggle_group_by_dir(store) {
                     self.diff.reset_view_offsets();
                 }
             }

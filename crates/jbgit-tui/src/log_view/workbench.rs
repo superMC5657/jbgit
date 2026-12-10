@@ -367,11 +367,7 @@ impl LogWorkbench {
             } else {
                 None
             };
-        if self.details.changes.affected_filter != next {
-            self.details.changes.affected_filter = next;
-            self.details.changes.selected = 0;
-            self.details.changes.pending_select_first_file =
-                self.details.changes.current_key.is_some();
+        if self.details.changes.set_affected_filter(next) {
             self.details.diff.reset_view_offsets();
         }
     }
@@ -1528,16 +1524,7 @@ impl LogWorkbench {
                     .expand_or_collapse(*expand, ctx.diff_caches);
             }
             Action::ChangesToggleGroupByDir(ChangesHost::Log) => {
-                let prev_id = self
-                    .details
-                    .selected_change(ctx.diff_caches)
-                    .map(|c| c.path.clone());
-                self.details.changes.toggle_group_by_dir(ctx.diff_caches);
-                let new_id = self
-                    .details
-                    .selected_change(ctx.diff_caches)
-                    .map(|c| c.path.clone());
-                if prev_id != new_id {
+                if self.details.changes.toggle_group_by_dir(ctx.diff_caches) {
                     self.details.diff.reset_view_offsets();
                 }
             }
@@ -1624,8 +1611,35 @@ impl LogWorkbench {
                     Some(ctx.i18n.t_fmt("toast.diff_dock_set", &[("dock", dock_lbl)]));
             }
             Action::ZoomDiff(on) => {
-                self.details.diff.zoomed =
-                    *on && self.details.selected_change(ctx.diff_caches).is_some();
+                if *on {
+                    let many_blocked = self
+                        .details
+                        .many_changes_blocked
+                        .as_ref()
+                        .is_some_and(|b| Some(b) == self.details.changes.current_key.as_ref());
+                    if !many_blocked && self.details.selected_change(ctx.diff_caches).is_none() {
+                        if let Some(&first_file) =
+                            self.details.file_row_positions(ctx.diff_caches).first()
+                        {
+                            self.details.changes.selected = first_file;
+                            self.details.changes.pending_select_first_file = false;
+                        } else if let Some(first_path) = self
+                            .details
+                            .changes
+                            .current_bundle(ctx.diff_caches)
+                            .and_then(|b| b.changes.first())
+                            .map(|c| c.path.clone())
+                        {
+                            self.details
+                                .changes
+                                .select_path(&first_path, ctx.diff_caches);
+                        }
+                    }
+                    self.details.diff.zoomed =
+                        self.details.selected_change(ctx.diff_caches).is_some();
+                } else {
+                    self.details.diff.zoomed = false;
+                }
                 self.details.diff.reset_view_offsets();
             }
             Action::DiffNextFile(DiffScope::Log, delta) => {

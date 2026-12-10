@@ -90,6 +90,25 @@ impl AnnotateState {
         )
     }
 
+    pub fn from_log_diff(
+        key: BlameKey,
+        log_diff: &DiffSession,
+        cfg: &crate::config::AnnotateSection,
+    ) -> Self {
+        let mut ann = Self::with_diff_prefs(
+            key,
+            log_diff.context,
+            log_diff.whitespace,
+            log_diff.soft_wrap,
+            log_diff.side_by_side,
+        );
+        ann.color_mode = cfg.color_mode.to_mode();
+        ann.show_hash = cfg.show_hash;
+        ann.show_author = cfg.show_author;
+        ann.show_date = cfg.show_date;
+        ann
+    }
+
     pub fn with_diff_prefs(
         key: BlameKey,
         diff_context: DiffContext,

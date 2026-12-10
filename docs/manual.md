@@ -368,11 +368,11 @@ glyph_mode = "nerd_font"
 compact_refs = false
 
 [log]
-# Log 差异预览默认停靠模式: "details" (内嵌在详情栏), "right" (右侧独立第 4 栏), "bottom" (底部栏)
+# Log 差异预览默认停靠模式（快捷键 p）: "details" (内嵌在详情栏), "right" (右侧独立第 4 栏), "bottom" (底部栏)
 diff_dock = "details"
-# 启动时是否默认展开 Log 差异预览面板（配合 diff_dock = "right" / "bottom" 可开箱即用）
+# 启动时是否默认展开 Log 差异预览面板（快捷键 Ctrl+D；配合 diff_dock = "right" / "bottom" 可开箱即用）
 diff_preview = false
-# 左侧分支分栏初始状态: "auto" (窄屏 < 110 列自动折叠), "expanded" (默认展开), "collapsed" (默认收起)
+# 左侧分支分栏初始状态（快捷键 Ctrl+B）: "auto" (窄屏 < 110 列自动折叠), "expanded" (默认展开), "collapsed" (默认收起)
 branches_pane = "auto"
 # Log / Stash / Reflog 变更文件树是否默认按目录层级分组
 group_changes_by_dir = true
@@ -422,7 +422,7 @@ whitespace = "default"
 # 是否默认开启 Diff 软换行
 soft_wrap = false
 
-# Diff 默认对比视图: false = 单列统一 (Unified), true = 双列并排 (Side-by-Side)
+# Diff 默认对比视图（快捷键 s）: false = 单列统一 (Unified), true = 双列并排 (Side-by-Side)
 side_by_side = false
 
 [layout]
@@ -465,7 +465,7 @@ file_history_ratio = [ 2, 3 ]
 file_history_vertical_ratio = [ 2, 3 ]
 
 # --- Reflog 窗口 ---
-# 横向 / 右侧上下 / 详情上下权重
+# 宽屏横向 (>= 96 列) / 窄屏上下 (< 96 列) / 右侧面板变更树与 Diff 上下权重
 reflog_ratio = [ 12, 13 ]
 reflog_vertical_ratio = [ 9, 11 ]
 reflog_right_ratio = [ 7, 13 ]

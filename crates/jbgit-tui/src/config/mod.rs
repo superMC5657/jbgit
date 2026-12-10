@@ -58,6 +58,7 @@ pub struct AppConfig {
     pub jbgit: JbgitConfig,
     pub theme: ThemeConfig,
     pub keymap: KeymapConfig,
+    pub diagnostics: Vec<String>,
 }
 
 impl Default for AppConfig {
@@ -74,12 +75,25 @@ struct OverlayFlags {
     theme_glyph_set: bool,
 }
 
-fn load_toml_overlay<T: DeserializeOwned>(path: &Path, apply: impl FnOnce(&T)) {
-    if path.is_file()
-        && let Ok(content) = fs::read_to_string(path)
-        && let Ok(overlay) = toml::from_str::<T>(&content)
-    {
-        apply(&overlay);
+fn load_toml_overlay<T: DeserializeOwned>(
+    path: &Path,
+    diagnostics: &mut Vec<String>,
+    apply: impl FnOnce(&T),
+) {
+    if !path.is_file() {
+        return;
+    }
+    let Ok(content) = fs::read_to_string(path) else {
+        return;
+    };
+    let (res, field_diags) =
+        jbgit_config::with_overlay_diagnostics(|| toml::from_str::<T>(&content));
+    for diag in field_diags {
+        diagnostics.push(format!("{}: {diag}", path.display()));
+    }
+    match res {
+        Ok(overlay) => apply(&overlay),
+        Err(err) => diagnostics.push(format!("{}: {err}", path.display())),
     }
 }
 
@@ -103,6 +117,7 @@ impl AppConfig {
             jbgit,
             theme,
             keymap,
+            diagnostics: Vec::new(),
         }
     }
 
@@ -163,19 +178,31 @@ impl AppConfig {
             };
 
             if allow_config_toml_alias {
-                load_toml_overlay::<JbgitConfigOverlay>(&dir.join("config.toml"), &mut apply_jbgit);
+                load_toml_overlay::<JbgitConfigOverlay>(
+                    &dir.join("config.toml"),
+                    &mut config.diagnostics,
+                    &mut apply_jbgit,
+                );
             }
-            load_toml_overlay::<JbgitConfigOverlay>(&dir.join("jbgit.toml"), &mut apply_jbgit);
+            load_toml_overlay::<JbgitConfigOverlay>(
+                &dir.join("jbgit.toml"),
+                &mut config.diagnostics,
+                &mut apply_jbgit,
+            );
 
-            load_toml_overlay::<ThemeConfigOverlay>(&dir.join("theme.toml"), |ov| {
-                if ov.flavor.is_some() {
-                    flags.theme_flavor_set = true;
-                }
-                if ov.glyphs.as_ref().and_then(|g| g.mode).is_some() {
-                    flags.theme_glyph_set = true;
-                }
-                config.theme.merge_overlay(ov);
-            });
+            load_toml_overlay::<ThemeConfigOverlay>(
+                &dir.join("theme.toml"),
+                &mut config.diagnostics,
+                |ov| {
+                    if ov.flavor.is_some() {
+                        flags.theme_flavor_set = true;
+                    }
+                    if ov.glyphs.as_ref().and_then(|g| g.mode).is_some() {
+                        flags.theme_glyph_set = true;
+                    }
+                    config.theme.merge_overlay(ov);
+                },
+            );
             if flags.jbgit_flavor_set && !flags.theme_flavor_set {
                 config.theme.flavor = config.jbgit.general.flavor.clone();
             }
@@ -198,9 +225,13 @@ impl AppConfig {
         // Pass 2: Load layered `themes/<final_flavor>.toml` overrides.
         if let Some(filename) = safe_preset_filename(config.theme.flavor.as_str()) {
             for &(dir, _) in layers {
-                load_toml_overlay::<ThemeFlavorData>(&dir.join("themes").join(&filename), |data| {
-                    config.theme.flavor_overrides.merge_from(data);
-                });
+                load_toml_overlay::<ThemeFlavorData>(
+                    &dir.join("themes").join(&filename),
+                    &mut config.diagnostics,
+                    |data| {
+                        config.theme.flavor_overrides.merge_from(data);
+                    },
+                );
             }
         }
 
@@ -210,6 +241,7 @@ impl AppConfig {
         for &(dir, _) in layers {
             load_toml_overlay::<KeymapConfigOverlay>(
                 &dir.join("keymaps").join("default.toml"),
+                &mut config.diagnostics,
                 |ov| {
                     keymap.apply_preset_overlay(ov);
                 },
@@ -222,6 +254,7 @@ impl AppConfig {
                 for &(dir, _) in layers {
                     load_toml_overlay::<KeymapConfigOverlay>(
                         &dir.join("keymaps").join(&filename),
+                        &mut config.diagnostics,
                         |ov| {
                             disk_preset_overlays.push(ov.clone());
                         },
@@ -260,7 +293,29 @@ impl AppConfig {
     fn apply_dir_overlays(&mut self, dir: &Path, allow_config_toml_alias: bool) {
         let mut flags = OverlayFlags::default();
         if allow_config_toml_alias {
-            load_toml_overlay::<JbgitConfigOverlay>(&dir.join("config.toml"), |ov| {
+            load_toml_overlay::<JbgitConfigOverlay>(
+                &dir.join("config.toml"),
+                &mut self.diagnostics,
+                |ov| {
+                    if ov
+                        .general
+                        .as_ref()
+                        .and_then(|g| g.flavor.as_ref())
+                        .is_some()
+                    {
+                        flags.jbgit_flavor_set = true;
+                    }
+                    if ov.graph.as_ref().and_then(|g| g.glyph_mode).is_some() {
+                        flags.jbgit_glyph_set = true;
+                    }
+                    self.jbgit.merge_overlay(ov);
+                },
+            );
+        }
+        load_toml_overlay::<JbgitConfigOverlay>(
+            &dir.join("jbgit.toml"),
+            &mut self.diagnostics,
+            |ov| {
                 if ov
                     .general
                     .as_ref()
@@ -273,31 +328,21 @@ impl AppConfig {
                     flags.jbgit_glyph_set = true;
                 }
                 self.jbgit.merge_overlay(ov);
-            });
-        }
-        load_toml_overlay::<JbgitConfigOverlay>(&dir.join("jbgit.toml"), |ov| {
-            if ov
-                .general
-                .as_ref()
-                .and_then(|g| g.flavor.as_ref())
-                .is_some()
-            {
-                flags.jbgit_flavor_set = true;
-            }
-            if ov.graph.as_ref().and_then(|g| g.glyph_mode).is_some() {
-                flags.jbgit_glyph_set = true;
-            }
-            self.jbgit.merge_overlay(ov);
-        });
-        load_toml_overlay::<ThemeConfigOverlay>(&dir.join("theme.toml"), |ov| {
-            if ov.flavor.is_some() {
-                flags.theme_flavor_set = true;
-            }
-            if ov.glyphs.as_ref().and_then(|g| g.mode).is_some() {
-                flags.theme_glyph_set = true;
-            }
-            self.theme.merge_overlay(ov);
-        });
+            },
+        );
+        load_toml_overlay::<ThemeConfigOverlay>(
+            &dir.join("theme.toml"),
+            &mut self.diagnostics,
+            |ov| {
+                if ov.flavor.is_some() {
+                    flags.theme_flavor_set = true;
+                }
+                if ov.glyphs.as_ref().and_then(|g| g.mode).is_some() {
+                    flags.theme_glyph_set = true;
+                }
+                self.theme.merge_overlay(ov);
+            },
+        );
 
         // Honor jbgit.toml `[general].flavor` / `[graph].glyph_mode` when theme.toml in this layer did not override them.
         if flags.jbgit_flavor_set && !flags.theme_flavor_set {
@@ -308,9 +353,13 @@ impl AppConfig {
         }
 
         if let Some(filename) = safe_preset_filename(self.theme.flavor.as_str()) {
-            load_toml_overlay::<ThemeFlavorData>(&dir.join("themes").join(&filename), |data| {
-                self.theme.flavor_overrides.merge_from(data);
-            });
+            load_toml_overlay::<ThemeFlavorData>(
+                &dir.join("themes").join(&filename),
+                &mut self.diagnostics,
+                |data| {
+                    self.theme.flavor_overrides.merge_from(data);
+                },
+            );
         }
     }
 
@@ -1826,6 +1875,37 @@ gpg_sign = "unknown"
         assert_eq!(cfg.jbgit.log.diff_dock, DiffDockPref::Right);
         assert_eq!(cfg.jbgit.log.sort_type, LogSortTypePref::Topo);
         assert_eq!(cfg.jbgit.commit.gpg_sign, CommitGpgSignPref::Sign);
+        assert_eq!(cfg.diagnostics.len(), 3, "{:?}", cfg.diagnostics);
+        assert!(
+            cfg.diagnostics
+                .iter()
+                .any(|d| d.contains("[log].diff_dock") && d.contains("invalid-dock")),
+            "{:?}",
+            cfg.diagnostics
+        );
+        assert!(
+            cfg.diagnostics
+                .iter()
+                .any(|d| d.contains("[log].sort_type") && d.contains("bogus")),
+            "{:?}",
+            cfg.diagnostics
+        );
+        assert!(
+            cfg.diagnostics
+                .iter()
+                .any(|d| d.contains("[commit].gpg_sign") && d.contains("unknown")),
+            "{:?}",
+            cfg.diagnostics
+        );
+
+        // Strict full-config TOML deserialization produces a clear locatable error for invalid enums.
+        let strict_err = toml::from_str::<JbgitConfig>("[log]\ndiff_dock = \"top\"\n")
+            .expect_err("invalid enum value must fail strict JbgitConfig deserialization");
+        let err_msg = strict_err.to_string();
+        assert!(
+            err_msg.contains("top") && err_msg.contains("details"),
+            "expected clear variant diagnostic, got: {err_msg}"
+        );
 
         // Verify AppState startup wiring across Log, Branches, Diff, Commit, Stash, Reflog, Annotate.
         let mut state = AppState::new_with_config(std::env::current_dir().unwrap(), None, cfg);
@@ -1856,9 +1936,14 @@ gpg_sign = "unknown"
         assert!(state.stash.diff().side_by_side);
         assert!(!state.stash.changes().group_by_dir);
 
+        // Reflog must inherit live whitespace / soft_wrap / side_by_side from Log diff.
+        state.log.details.diff.whitespace = jbgit_core::WhitespaceMode::IgnoreAll;
+        state.log.details.diff.soft_wrap = true;
         state.dispatch(Action::OpenReflog("HEAD".into()));
         let rf = state.modal_stack.reflog().expect("reflog opened");
         assert!(rf.diff.side_by_side);
+        assert_eq!(rf.diff.whitespace, jbgit_core::WhitespaceMode::IgnoreAll);
+        assert!(rf.diff.soft_wrap);
         assert!(!rf.changes.group_by_dir);
         state.dispatch(Action::CloseReflog);
 

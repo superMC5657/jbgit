@@ -1,8 +1,41 @@
+use std::cell::RefCell;
+
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::keymap_config::KeymapPreset;
 
+thread_local! {
+    static OVERLAY_DIAGNOSTICS: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
+}
+
+/// Captures overlay validation diagnostics emitted while `f` parses a TOML overlay.
+pub(crate) fn with_overlay_diagnostics<R>(f: impl FnOnce() -> R) -> (R, Vec<String>) {
+    struct Guard;
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            OVERLAY_DIAGNOSTICS.with(|slot| *slot.borrow_mut() = None);
+        }
+    }
+    OVERLAY_DIAGNOSTICS.with(|slot| *slot.borrow_mut() = Some(Vec::new()));
+    let _guard = Guard;
+    let res = f();
+    let diags = OVERLAY_DIAGNOSTICS
+        .with(|slot| slot.borrow_mut().take())
+        .unwrap_or_default();
+    (res, diags)
+}
+
+fn push_overlay_diagnostic(msg: String) {
+    OVERLAY_DIAGNOSTICS.with(|slot| {
+        if let Some(buf) = slot.borrow_mut().as_mut() {
+            buf.push(msg);
+        }
+    });
+}
+
 trait ConfigStringPref: Sized {
+    const PREF_NAME: &'static str;
+    const VALID_VALUES: &'static [&'static str];
     fn parse_pref(s: &str) -> Option<Self>;
 }
 
@@ -12,13 +45,28 @@ where
     T: ConfigStringPref,
 {
     let raw = Option::<String>::deserialize(deserializer)?;
-    Ok(raw.as_deref().and_then(T::parse_pref))
+    let Some(s) = raw else {
+        return Ok(None);
+    };
+    match T::parse_pref(&s) {
+        Some(v) => Ok(Some(v)),
+        None => {
+            push_overlay_diagnostic(format!(
+                "invalid value {:?} for {} (expected one of: {}); falling back to default",
+                s,
+                T::PREF_NAME,
+                T::VALID_VALUES.join(", ")
+            ));
+            Ok(None)
+        }
+    }
 }
 
 macro_rules! define_string_pref_enum {
     (
         $(#[$meta:meta])*
         pub enum $name:ident {
+            key = $pref_name:literal;
             $(
                 $(#[$vmeta:meta])*
                 $variant:ident => $str:literal $(| $alias:literal)*
@@ -42,6 +90,8 @@ macro_rules! define_string_pref_enum {
         }
 
         impl $name {
+            pub const VALID_VALUES: &'static [&'static str] = &[$($str),+];
+
             pub fn parse(s: &str) -> Option<Self> {
                 match s.trim().to_ascii_lowercase().as_str() {
                     $($str $(| $alias)* => Some(Self::$variant),)+
@@ -57,6 +107,9 @@ macro_rules! define_string_pref_enum {
         }
 
         impl ConfigStringPref for $name {
+            const PREF_NAME: &'static str = $pref_name;
+            const VALID_VALUES: &'static [&'static str] = Self::VALID_VALUES;
+
             fn parse_pref(s: &str) -> Option<Self> {
                 Self::parse(s)
             }
@@ -71,7 +124,9 @@ macro_rules! define_string_pref_enum {
         impl<'de> Deserialize<'de> for $name {
             fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
                 let s = String::deserialize(deserializer)?;
-                Ok(Self::parse(&s).unwrap_or_default())
+                Self::parse(&s).ok_or_else(|| {
+                    serde::de::Error::unknown_variant(&s, Self::VALID_VALUES)
+                })
             }
         }
     };
@@ -80,7 +135,8 @@ macro_rules! define_string_pref_enum {
 define_string_pref_enum! {
     /// `[log].diff_dock` — default dock position of the Log Diff preview pane.
     pub enum DiffDockPref {
-        Details => "details" | "inline",
+        key = "[log].diff_dock";
+        Details => "details",
         Right => "right",
         Bottom => "bottom",
     }
@@ -100,9 +156,10 @@ impl DiffDockPref {
 define_string_pref_enum! {
     /// `[log].branches_pane` — initial visibility mode of the Log left Branches tree.
     pub enum BranchesPanePref {
+        key = "[log].branches_pane";
         Auto => "auto",
-        Expanded => "expanded" | "open" | "shown",
-        Collapsed => "collapsed" | "hidden" | "closed",
+        Expanded => "expanded",
+        Collapsed => "collapsed",
     }
     default = Auto;
 }
@@ -110,8 +167,9 @@ define_string_pref_enum! {
 define_string_pref_enum! {
     /// `[log].sort_type` — graph topological sorting strategy.
     pub enum LogSortTypePref {
-        IntelliSort => "intellisort" | "intelli_sort" | "intelli-sort" | "bek",
-        Topo => "topo" | "normal",
+        key = "[log].sort_type";
+        IntelliSort => "intellisort",
+        Topo => "topo",
     }
     default = IntelliSort;
 }
@@ -128,9 +186,10 @@ impl LogSortTypePref {
 define_string_pref_enum! {
     /// `[commit].gpg_sign` — default commit GPG signing override.
     pub enum CommitGpgSignPref {
+        key = "[commit].gpg_sign";
         Auto => "auto",
-        Sign => "sign" | "true" | "yes" | "on",
-        NoSign => "no-sign" | "nosign" | "no_sign" | "false" | "no" | "off",
+        Sign => "sign",
+        NoSign => "no-sign",
     }
     default = Auto;
 }
@@ -148,15 +207,16 @@ impl CommitGpgSignPref {
 define_string_pref_enum! {
     /// `[annotate].color_mode` — gutter coloring mode for Git Blame.
     pub enum AnnotateColorModePref {
+        key = "[annotate].color_mode";
         Age => "age",
         Author => "author",
-        None => "none" | "off",
+        None => "none",
     }
     default = Age;
 }
 
 impl AnnotateColorModePref {
-    pub const fn to_core(self) -> crate::log_view::AnnotateColorMode {
+    pub const fn to_mode(self) -> crate::log_view::AnnotateColorMode {
         match self {
             Self::Age => crate::log_view::AnnotateColorMode::Age,
             Self::Author => crate::log_view::AnnotateColorMode::Author,

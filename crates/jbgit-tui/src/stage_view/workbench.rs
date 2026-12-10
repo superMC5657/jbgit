@@ -330,6 +330,19 @@ impl CommitWorkbench {
         }
     }
 
+    pub fn from_config(
+        diff_cfg: &crate::config::jbgit_config::DiffSection,
+        commit_cfg: &crate::config::jbgit_config::CommitSection,
+    ) -> Self {
+        let mut sw = Self::with_diff_prefs(
+            DiffContext::from_lines(diff_cfg.context_lines),
+            diff_cfg.whitespace.to_core(),
+            diff_cfg.soft_wrap,
+        );
+        sw.apply_config(diff_cfg, commit_cfg);
+        sw
+    }
+
     pub fn apply_config(
         &mut self,
         diff_cfg: &crate::config::jbgit_config::DiffSection,

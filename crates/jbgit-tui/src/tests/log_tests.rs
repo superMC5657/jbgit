@@ -1658,3 +1658,105 @@ fn switching_commits_auto_selects_first_file_for_diff_preview_across_log_stash_a
         Some("nested/dir/stash.rs")
     );
 }
+
+#[test]
+fn zoom_diff_from_dir_row_collapsed_dir_across_commit_and_pending_path_miss_fallback() {
+    let mut ts = fixture_session();
+    let key0 = DetailsKey::single(oid(M));
+    ts.deliver_engine_event(EngineEvent::CommitDetailsLoaded {
+        slot: jbgit_core::RequestSlotId::LogCommitDetails,
+        bundle: bundle_for(
+            key0,
+            vec![
+                change("src/nested/alpha.rs", FileStatusKind::Modified),
+                change("src/other/gamma.rs", FileStatusKind::Modified),
+            ],
+        ),
+        epoch: ts
+            .state()
+            .request_slots
+            .latest(jbgit_core::RequestSlotId::LogCommitDetails)
+            .max(1),
+    });
+
+    // Manually move to directory row 0 and collapse it, then press `z` (ZoomDiff(true)).
+    ts.dispatch(Action::ChangesSelect(ChangesHost::Log, 0));
+    ts.dispatch(Action::ChangesExpand(ChangesHost::Log, false));
+    assert!(
+        ts.state()
+            .log
+            .details
+            .selected_change(&ts.state().diff_caches)
+            .is_none()
+    );
+
+    ts.dispatch(Action::ZoomDiff(true));
+    assert!(
+        ts.state().log.details.diff.zoomed,
+        "ZoomDiff(true) on a directory row must advance to first file and enter zoom"
+    );
+    assert_eq!(
+        ts.state()
+            .log
+            .details
+            .selected_change(&ts.state().diff_caches)
+            .map(|c| c.path.as_str()),
+        Some("src/nested/alpha.rs")
+    );
+    ts.dispatch(Action::ZoomDiff(false));
+
+    // Collapse `src` on commit 0, then switch to commit 1 that also only touches `src/*`.
+    // `set_key` must clear collapsed dirs so commit 1 lands on its first file instead of dir row 0.
+    ts.dispatch(Action::ChangesSelect(ChangesHost::Log, 0));
+    ts.dispatch(Action::ChangesExpand(ChangesHost::Log, false));
+    assert!(ts.state().log.details.changes.collapsed.contains("src"));
+
+    ts.dispatch(Action::SelectLogRow(1));
+    let row1_oid = ts
+        .state()
+        .log
+        .graph
+        .selected_oids(ts.state().repo_snapshot.as_ref())[0];
+    let key1 = DetailsKey::single(row1_oid);
+    ts.deliver_engine_event(EngineEvent::CommitDetailsLoaded {
+        slot: jbgit_core::RequestSlotId::LogCommitDetails,
+        bundle: bundle_for(
+            key1,
+            vec![change("src/other/beta.rs", FileStatusKind::Added)],
+        ),
+        epoch: ts
+            .state()
+            .request_slots
+            .latest(jbgit_core::RequestSlotId::LogCommitDetails)
+            .max(1),
+    });
+    assert!(
+        !ts.state().log.details.changes.collapsed.contains("src"),
+        "switching commits must clear stale collapsed dirs"
+    );
+    assert_eq!(
+        ts.state()
+            .log
+            .details
+            .selected_change(&ts.state().diff_caches)
+            .map(|c| c.path.as_str()),
+        Some("src/other/beta.rs")
+    );
+
+    // When `pending_select_path` misses on `select_path`, `pending_select_first_file`
+    // must remain armed so the first file is still auto-selected.
+    let mut tree = crate::diff_session::ChangesTreeSession::default();
+    let mut store = crate::diff_session::DiffCacheStore::new();
+    let miss_key = DetailsKey::single(oid(M));
+    store.insert_details(bundle_for(
+        miss_key.clone(),
+        vec![change("sub/file.rs", FileStatusKind::Modified)],
+    ));
+    tree.set_key(Some(miss_key), &store, false);
+    assert!(!tree.select_path("nonexistent/file.rs", &store));
+    assert!(tree.try_select_first_file(&store));
+    assert_eq!(
+        tree.selected_change(&store).map(|c| c.path.as_str()),
+        Some("sub/file.rs")
+    );
+}
