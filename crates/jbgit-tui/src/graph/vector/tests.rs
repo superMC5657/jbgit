@@ -1303,7 +1303,8 @@ mod app_level {
             commits: commits.into(),
             ..Default::default()
         };
-        let mut state = AppState::new(".".into(), None);
+        let mut state =
+            AppState::new_with_config(".".into(), None, crate::config::AppConfig::default());
         state.apply_engine_event(EngineEvent::RepoSnapshotLoaded {
             snapshot: Arc::new(snap),
             epoch: 1,
