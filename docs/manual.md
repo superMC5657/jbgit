@@ -311,11 +311,15 @@ jbgit 默认采用**三层零冲突单键体系（`preset = "default"`）**：**
 
 jbgit 采用与 Yazi 类似的**多文件 TOML + 分层覆盖**配置体系，所有配置文件均可按需缺省或仅写需修改的字段。
 
-### 1. 配置文件生成
+### 1. 配置文件生成与升级
 
 ```bash
 # 在全局用户配置目录下生成主配置 jbgit.toml 及全部主题与快捷键预设（themes/*.toml、keymaps/*.toml，已存在的文件会跳过）
 jbgit --init-config
+
+# 老用户升级配置：将新版模板中新增的字段及注释合并进全局配置的现有 jbgit.toml、themes/*.toml、keymaps/*.toml
+# （保留已有值与注释不覆盖，修改前自动备份为 .bak，重复运行无副作用，无法解析的文件跳过并报告）
+jbgit --update-config
 ```
 
 ### 2. 配置文件路径与 4 级覆盖优先级
