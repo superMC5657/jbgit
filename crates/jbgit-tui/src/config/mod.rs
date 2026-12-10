@@ -2,6 +2,7 @@ pub mod discovery;
 pub mod jbgit_config;
 pub mod keymap_config;
 pub mod theme_config;
+pub mod update;
 
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -23,6 +24,10 @@ pub use theme_config::{
     GlyphsSection, GraphThemeSection, PaletteSection, RefStyleConfig, RefsSection, SyntaxSection,
     ThemeConfig, ThemeConfigOverlay, ThemeFlavorData, TrackColorConfig,
 };
+pub use update::{
+    ConfigFileUpdateEntry, ConfigFileUpdateStatus, ConfigUpdateReport, MergeOutcome,
+    backup_path_for, merge_toml_template, update_config_in_dir,
+};
 
 pub const DEFAULT_JBGIT_TOML: &str = include_str!("defaults/jbgit.default.toml");
 
@@ -34,6 +39,20 @@ pub const BUILTIN_THEME_GRUVBOX_DARK_TOML: &str = include_str!("defaults/themes/
 pub const BUILTIN_KEYMAP_DEFAULT_TOML: &str = include_str!("defaults/keymaps/default.toml");
 pub const BUILTIN_KEYMAP_JETBRAINS_TOML: &str = include_str!("defaults/keymaps/jetbrains.toml");
 pub const BUILTIN_KEYMAP_VIM_TOML: &str = include_str!("defaults/keymaps/vim.toml");
+
+/// Canonical list of built-in configuration templates managed by `--init-config` and `--update-config`.
+pub const BUILTIN_CONFIG_TEMPLATES: [(&str, &str); 7] = [
+    ("jbgit.toml", DEFAULT_JBGIT_TOML),
+    ("themes/darcula.toml", BUILTIN_THEME_DARCULA_TOML),
+    (
+        "themes/catppuccin-mocha.toml",
+        BUILTIN_THEME_CATPPUCCIN_MOCHA_TOML,
+    ),
+    ("themes/gruvbox-dark.toml", BUILTIN_THEME_GRUVBOX_DARK_TOML),
+    ("keymaps/default.toml", BUILTIN_KEYMAP_DEFAULT_TOML),
+    ("keymaps/jetbrains.toml", BUILTIN_KEYMAP_JETBRAINS_TOML),
+    ("keymaps/vim.toml", BUILTIN_KEYMAP_VIM_TOML),
+];
 
 /// Validates a flavor/preset name and returns `<name>.toml` if it is a single safe path segment.
 pub(crate) fn safe_preset_filename(name: &str) -> Option<String> {
@@ -377,21 +396,8 @@ impl AppConfig {
         fs::create_dir_all(&dir)
             .with_context(|| format!("Failed to create config directory at {:?}", dir))?;
 
-        let files = [
-            ("jbgit.toml", DEFAULT_JBGIT_TOML),
-            ("themes/darcula.toml", BUILTIN_THEME_DARCULA_TOML),
-            (
-                "themes/catppuccin-mocha.toml",
-                BUILTIN_THEME_CATPPUCCIN_MOCHA_TOML,
-            ),
-            ("themes/gruvbox-dark.toml", BUILTIN_THEME_GRUVBOX_DARK_TOML),
-            ("keymaps/default.toml", BUILTIN_KEYMAP_DEFAULT_TOML),
-            ("keymaps/jetbrains.toml", BUILTIN_KEYMAP_JETBRAINS_TOML),
-            ("keymaps/vim.toml", BUILTIN_KEYMAP_VIM_TOML),
-        ];
-
-        let mut report = Vec::with_capacity(files.len());
-        for (name, content) in files {
+        let mut report = Vec::with_capacity(BUILTIN_CONFIG_TEMPLATES.len());
+        for (name, content) in BUILTIN_CONFIG_TEMPLATES {
             let file_path = dir.join(name);
             if file_path.exists() && !force {
                 report.push((name, false));
@@ -413,6 +419,16 @@ impl AppConfig {
     pub fn init_config(custom_dir: Option<&Path>, force: bool) -> Result<PathBuf> {
         let (dir, _) = Self::init_config_detailed(custom_dir, force)?;
         Ok(dir)
+    }
+
+    /// Merges newly added fields and comments from built-in templates into existing
+    /// configuration files in `custom_dir` (or [`global_config_dir`] when `None`).
+    pub fn update_config_detailed(custom_dir: Option<&Path>) -> ConfigUpdateReport {
+        let dir = match custom_dir {
+            Some(d) => d.to_path_buf(),
+            None => global_config_dir(),
+        };
+        update::update_config_in_dir(&dir)
     }
 
     /// Persists `[commit] warn_crlf = <value>` into `<workdir>/.jbgit/jbgit.toml`

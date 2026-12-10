@@ -24,6 +24,7 @@ enum CliCommand {
     Version,
     Update { check_only: bool },
     InitConfig,
+    UpdateConfig,
     OpenRepo(PathBuf),
 }
 
@@ -64,6 +65,10 @@ fn classify_cli_args(args: &[String]) -> std::result::Result<CliCommand, String>
             ensure_no_extra("--init-config")?;
             Ok(CliCommand::InitConfig)
         }
+        "--update-config" => {
+            ensure_no_extra("--update-config")?;
+            Ok(CliCommand::UpdateConfig)
+        }
         other if other.starts_with('-') => Err(format!("unknown option '{other}'")),
         other => {
             if let Some(extra) = rest.first() {
@@ -101,6 +106,7 @@ fn parse_cli_args() -> std::result::Result<Option<PathBuf>, i32> {
                 "cli.opt_version",
                 "cli.opt_update",
                 "cli.opt_init_config",
+                "cli.opt_update_config",
             ] {
                 if k.is_empty() {
                     println!();
@@ -149,6 +155,90 @@ fn parse_cli_args() -> std::result::Result<Option<PathBuf>, i32> {
                 }
             }
         }
+        CliCommand::UpdateConfig => run_update_config(),
+    }
+}
+
+fn run_update_config() -> std::result::Result<Option<PathBuf>, i32> {
+    let cli_i18n = jbgit_tui::i18n::I18n::load_for_cli();
+    let report = jbgit_tui::config::AppConfig::update_config_detailed(None);
+    if report.existing_count() == 0 {
+        println!(
+            "{}",
+            cli_i18n.t_fmt(
+                "cli.update_config_none_found",
+                &[("dir", &format!("{:?}", report.dir))]
+            )
+        );
+        return Ok(None);
+    }
+    for entry in &report.entries {
+        let path_s = format!("{:?}", entry.path);
+        match &entry.status {
+            jbgit_tui::config::ConfigFileUpdateStatus::Updated {
+                added_fields,
+                backup_path,
+            } => {
+                let added_s = added_fields.to_string();
+                let backup_s = format!("{backup_path:?}");
+                println!(
+                    "{}",
+                    cli_i18n.t_fmt(
+                        "cli.update_config_updated",
+                        &[
+                            ("path", &path_s),
+                            ("added", &added_s),
+                            ("backup", &backup_s),
+                        ],
+                    )
+                );
+            }
+            jbgit_tui::config::ConfigFileUpdateStatus::UpToDate => {
+                println!(
+                    "{}",
+                    cli_i18n.t_fmt("cli.update_config_up_to_date", &[("path", &path_s)])
+                );
+            }
+            jbgit_tui::config::ConfigFileUpdateStatus::SkippedInvalid { error } => {
+                eprintln!(
+                    "{}",
+                    cli_i18n.t_fmt(
+                        "cli.update_config_skipped_invalid",
+                        &[("path", &path_s), ("err", error)],
+                    )
+                );
+            }
+            jbgit_tui::config::ConfigFileUpdateStatus::SkippedIoError { error } => {
+                eprintln!(
+                    "{}",
+                    cli_i18n.t_fmt(
+                        "cli.update_config_skipped_io",
+                        &[("path", &path_s), ("err", error)],
+                    )
+                );
+            }
+            jbgit_tui::config::ConfigFileUpdateStatus::Missing => {}
+        }
+    }
+    let updated_s = report.updated_count().to_string();
+    let up_to_date_s = report.up_to_date_count().to_string();
+    let skipped_s = report.skipped_count().to_string();
+    println!(
+        "{}",
+        cli_i18n.t_fmt(
+            "cli.update_config_ok",
+            &[
+                ("dir", &format!("{:?}", report.dir)),
+                ("updated", &updated_s),
+                ("up_to_date", &up_to_date_s),
+                ("skipped", &skipped_s),
+            ],
+        )
+    );
+    if report.has_errors() {
+        Err(1)
+    } else {
+        Ok(None)
     }
 }
 
@@ -692,6 +782,10 @@ mod tests {
             Ok(CliCommand::InitConfig)
         );
         assert_eq!(
+            classify_cli_args(&s(&["--update-config"])),
+            Ok(CliCommand::UpdateConfig)
+        );
+        assert_eq!(
             classify_cli_args(&s(&["/tmp/my-repo"])),
             Ok(CliCommand::OpenRepo(PathBuf::from("/tmp/my-repo")))
         );
@@ -700,6 +794,7 @@ mod tests {
         assert!(classify_cli_args(&s(&["update", "--bogus"])).is_err());
         assert!(classify_cli_args(&s(&["--update", "-c", "extra"])).is_err());
         assert!(classify_cli_args(&s(&["--version", "extra"])).is_err());
+        assert!(classify_cli_args(&s(&["--update-config", "extra"])).is_err());
         assert!(classify_cli_args(&s(&["--print-default-config"])).is_err());
         assert!(classify_cli_args(&s(&["/tmp/a", "/tmp/b"])).is_err());
     }

@@ -144,6 +144,9 @@ jbgit /path/to/repo
 # 在用户配置目录下生成默认配置文件（jbgit.toml / themes/*.toml / keymaps/*.toml）
 jbgit --init-config
 
+# 将新版模板新增字段及注释合并进现有全局配置（保留已有值与注释，修改前自动备份为 .bak）
+jbgit --update-config
+
 # 查看版本信息、自更新或命令行帮助
 jbgit --version                        # 或 jbgit -V / jbgit version
 jbgit --update                         # 检查并更新到最新 GitHub Release（--check 仅检查）
