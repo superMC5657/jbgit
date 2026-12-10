@@ -58,6 +58,22 @@ impl ReflogState {
         )
     }
 
+    pub fn from_log_diff(
+        ref_name: impl Into<String>,
+        log_diff: &DiffSession,
+        group_by_dir: bool,
+    ) -> Self {
+        let mut state = Self::new_with_prefs(
+            ref_name,
+            log_diff.context,
+            log_diff.whitespace,
+            log_diff.soft_wrap,
+        );
+        state.diff.side_by_side = log_diff.side_by_side;
+        state.changes.group_by_dir = group_by_dir;
+        state
+    }
+
     pub fn new_with_prefs(
         ref_name: impl Into<String>,
         diff_context: DiffContext,
@@ -132,9 +148,7 @@ impl ReflogState {
     pub fn sync_selection_key(&mut self) {
         let next_key = self.desired_details_key();
         if self.changes.current_key != next_key {
-            self.changes.current_key = next_key;
-            self.changes.selected = 0;
-            self.changes.pending_select_first_file = self.changes.current_key.is_some();
+            self.changes.reset_key(next_key);
             self.diff.reset_view_offsets();
             self.diff.requested = None;
         }

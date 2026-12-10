@@ -744,6 +744,7 @@ impl TuiSession {
         let prev = &mut self.state;
         next.session_generation = prev.session_generation.wrapping_add(1);
         next.terminal_area = prev.terminal_area;
+        next.wide_cell_history = std::mem::take(&mut prev.wide_cell_history);
         next.log
             .graph_renderer
             .set_capabilities(prev.log.graph_renderer.capabilities());

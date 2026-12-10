@@ -644,12 +644,11 @@ pub(crate) fn sanitize_wide_cells_for_diff(buf: &mut Buffer, history: &mut WideC
                         .all(|tx| matches!(buf[(area.x + tx as u16, y)].symbol(), " " | ""));
                 if intact {
                     let visible_mods = head_mods & VISIBLE_ON_BLANK_MODIFIERS;
-                    let reset_unmarked =
-                        if head_bg == Color::Reset && visible_mods.is_empty() {
-                            0x80
-                        } else {
-                            0
-                        };
+                    let reset_unmarked = if head_bg == Color::Reset && visible_mods.is_empty() {
+                        0x80
+                    } else {
+                        0
+                    };
                     cur_row[rx] = (sym_w.min(0x7F) as u8) | reset_unmarked;
                     for tx in (rx + 1)..end {
                         covered_tail[tx] = true;

@@ -428,16 +428,34 @@ impl ChangesTreeSession {
             .unwrap_or(0)
     }
 
+    /// Resets selection and collapsed state for `key`, arming deferred
+    /// first-file selection when `key` is `Some`.
+    pub fn reset_key(&mut self, key: Option<DetailsKey>) {
+        self.current_key = key;
+        self.selected = 0;
+        self.collapsed.clear();
+        self.pending_select_first_file = self.current_key.is_some();
+    }
+
     /// Switches the active `DetailsKey`, resetting selection and arming
     /// first-file selection once the bundle is loaded. When `select_now` is
     /// `true` and the bundle is already cached, selection resolves at once.
     pub fn set_key(&mut self, key: Option<DetailsKey>, store: &DiffCacheStore, select_now: bool) {
-        self.current_key = key;
-        self.selected = 0;
-        self.pending_select_first_file = self.current_key.is_some();
+        self.reset_key(key);
         if select_now {
             self.try_select_first_file(store);
         }
+    }
+
+    /// Updates `affected_filter` and resets selection when it changed.
+    pub fn set_affected_filter(&mut self, next: Option<jbgit_core::PathFilter>) -> bool {
+        if self.affected_filter == next {
+            return false;
+        }
+        self.affected_filter = next;
+        self.selected = 0;
+        self.pending_select_first_file = self.current_key.is_some();
+        true
     }
 
     /// Resolves deferred initial selection onto the first visible file row once
@@ -502,20 +520,24 @@ impl ChangesTreeSession {
         true
     }
 
-    pub fn toggle_group_by_dir(&mut self, store: &DiffCacheStore) {
+    /// Toggles directory grouping while preserving the currently selected file
+    /// when possible, returning `true` if the selected file changed.
+    pub fn toggle_group_by_dir(&mut self, store: &DiffCacheStore) -> bool {
         let prev_path = self.selected_change(store).map(|c| c.path.clone());
         self.group_by_dir = !self.group_by_dir;
         if self.current_bundle(store).is_none() {
             self.selected = 0;
-            return;
+            return prev_path.is_some();
         }
         self.pending_select_first_file = false;
-        if let Some(path) = prev_path
-            && self.select_path(&path, store)
-        {
-            return;
+        let landed = prev_path
+            .as_deref()
+            .is_some_and(|path| self.select_path(path, store));
+        if !landed {
+            self.selected = self.first_file_row_idx(store);
         }
-        self.selected = self.first_file_row_idx(store);
+        let new_path = self.selected_change(store).map(|c| c.path.as_str());
+        prev_path.as_deref() != new_path
     }
 
     pub fn expand_or_collapse(&mut self, expand: bool, store: &DiffCacheStore) {
@@ -551,13 +573,13 @@ impl ChangesTreeSession {
 
     /// Expands collapsed ancestor directories of `path` and selects its file row.
     pub fn select_path(&mut self, path: &str, store: &DiffCacheStore) -> bool {
-        self.pending_select_first_file = false;
         let Some(bundle) = self.current_bundle(store) else {
             return false;
         };
         let Some(target_idx) = bundle.changes.iter().position(|c| c.path == path) else {
             return false;
         };
+        self.pending_select_first_file = false;
         if self.group_by_dir {
             let mut prefix = String::new();
             let mut parts = path.split('/').peekable();
@@ -1507,10 +1529,7 @@ mod tests {
         store.insert_details(Arc::new(CommitChangesBundle {
             key: key_hot.clone(),
             details: vec![],
-            changes: vec![
-                mk_change("a/nested/hot.rs", 2),
-                mk_change("z.rs", 4),
-            ],
+            changes: vec![mk_change("a/nested/hot.rs", 2), mk_change("z.rs", 4)],
         }));
 
         let mut tree = ChangesTreeSession::default();

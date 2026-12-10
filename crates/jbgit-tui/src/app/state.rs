@@ -177,9 +177,6 @@ impl AppState {
             GraphBackendPref::Vector => crate::graph::GraphRendererMode::Vector,
             GraphBackendPref::Cell => crate::graph::GraphRendererMode::CharacterGrid,
         };
-        let diff_context = jbgit_core::DiffContext::from_lines(config.jbgit.diff.context_lines);
-        let diff_whitespace = config.jbgit.diff.whitespace.to_core();
-        let diff_soft_wrap = config.jbgit.diff.soft_wrap;
 
         let locales_dir =
             crate::config::discovery::find_config_file("locales", Some(&repo_path_display))
@@ -202,15 +199,10 @@ impl AppState {
             &config.jbgit.log,
             graph_mode,
         );
-        let mut stage_workbench =
-            CommitWorkbench::with_diff_prefs(diff_context, diff_whitespace, diff_soft_wrap);
-        stage_workbench.apply_config(&config.jbgit.diff, &config.jbgit.commit);
-        let mut stash =
-            StashWorkbench::with_diff_prefs(diff_context, diff_whitespace, diff_soft_wrap);
-        stash.apply_view_prefs(
-            config.jbgit.diff.side_by_side,
-            config.jbgit.log.group_changes_by_dir,
-        );
+        let stage_workbench =
+            CommitWorkbench::from_config(&config.jbgit.diff, &config.jbgit.commit);
+        let stash = StashWorkbench::from_config(&config.jbgit.diff, &config.jbgit.log);
+        let initial_notice = config.diagnostics.first().cloned();
 
         Self {
             theme,
@@ -246,7 +238,7 @@ impl AppState {
             loading_more_commits: false,
             commit_page_size: jbgit_engine::DEFAULT_COMMIT_PAGE_SIZE,
             async_graph_enabled: false,
-            status_notice: None,
+            status_notice: initial_notice,
             spinner_frame: 0,
             needs_redraw: true,
             should_quit: false,

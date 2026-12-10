@@ -12,7 +12,7 @@ use jbgit_engine::{EngineEvent, StageDiffKey, StageDiffSide, TaskRequest, ThreeD
 use super::{
     TestSession, find_item, item_run_actions, local, make_details, oid, screen_text, snapshot,
 };
-use crate::app::{Action, ChangesHost, Effect, ModalLayer};
+use crate::app::{Action, ChangesHost, DiffScope, Effect, ModalLayer};
 use crate::config::jbgit_config::WhitespaceModePref;
 use crate::config::{AppConfig, KeymapConfig, KeymapPreset};
 use crate::keymap::actions::check_scopes;
@@ -1122,8 +1122,7 @@ fn ctrl_f_opens_inline_diff_search_in_commit_diff_annotate_and_reflog() {
 }
 
 fn render_raw_frame(ts: &mut TestSession, w: u16, h: u16) -> ratatui::buffer::Buffer {
-    let mut terminal =
-        ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap();
+    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap();
     let mut captured = ratatui::buffer::Buffer::empty(ratatui::layout::Rect::new(0, 0, w, h));
     terminal
         .draw(|f| {
@@ -1157,10 +1156,10 @@ fn replay_buffer_diff_onto_virtual_terminal(
 
 #[test]
 fn wide_cell_buffer_diff_sanitization_prevents_residual_highlight_on_overlap_and_splitter_clip() {
+    use crate::views::{WideCellHistory, sanitize_wide_cells_for_diff};
     use ratatui::buffer::Buffer;
     use ratatui::layout::Rect;
     use ratatui::style::Color;
-    use crate::views::{WideCellHistory, sanitize_wide_cells_for_diff};
 
     let area = Rect::new(0, 0, 12, 2);
     let hl_bg = Color::Rgb(120, 40, 40);
@@ -1383,10 +1382,20 @@ fn ctrl_b_and_file_switch_diff_preview_has_full_row_bg_no_residual_highlight_and
                 f2[(x, y)].bg,
                 "stale bg at ({x}, {y}) after Ctrl+B + file switch; row y={y} f1={:?} f2={:?} vterm={:?}",
                 (x.saturating_sub(3)..=(x + 3).min(f2.area.width - 1))
-                    .map(|cx| (cx, f1[(cx, y)].symbol().to_string(), f1[(cx, y)].bg, f1[(cx, y)].diff_option))
+                    .map(|cx| (
+                        cx,
+                        f1[(cx, y)].symbol().to_string(),
+                        f1[(cx, y)].bg,
+                        f1[(cx, y)].diff_option
+                    ))
                     .collect::<Vec<_>>(),
                 (x.saturating_sub(3)..=(x + 3).min(f2.area.width - 1))
-                    .map(|cx| (cx, f2[(cx, y)].symbol().to_string(), f2[(cx, y)].bg, f2[(cx, y)].diff_option))
+                    .map(|cx| (
+                        cx,
+                        f2[(cx, y)].symbol().to_string(),
+                        f2[(cx, y)].bg,
+                        f2[(cx, y)].diff_option
+                    ))
                     .collect::<Vec<_>>(),
                 (x.saturating_sub(3)..=(x + 3).min(f2.area.width - 1))
                     .map(|cx| (cx, vterm[(cx, y)].symbol().to_string(), vterm[(cx, y)].bg))
@@ -1399,4 +1408,186 @@ fn ctrl_b_and_file_switch_diff_preview_has_full_row_bg_no_residual_highlight_and
             );
         }
     }
+}
+
+#[test]
+fn split_mode_search_highlight_and_tree_reset_clear_offsets_without_residual() {
+    let mut ts = TestSession::with_snapshot(snapshot());
+    let head = oid(12);
+    let details_key = DetailsKey::single(head);
+    ts.dispatch(Action::ToggleDiffPreview);
+    ts.dispatch(Action::DiffCycleDock);
+    ts.dispatch(Action::DiffToggleSideBySide(DiffScope::Log));
+    assert!(ts.state().log.details.diff.side_by_side);
+
+    ts.deliver_engine_event(EngineEvent::CommitDetailsLoaded {
+        slot: RequestSlotId::LogCommitDetails,
+        bundle: Arc::new(CommitChangesBundle {
+            key: details_key.clone(),
+            details: vec![make_details(head, vec![oid(11)], "split cjk search")],
+            changes: vec![
+                FileChange {
+                    path: "dir/first.rs".into(),
+                    old_path: None,
+                    kind: FileStatusKind::Modified,
+                    additions: 1,
+                    deletions: 1,
+                    is_binary: false,
+                    exists_in_workdir: true,
+                    old_oid: None,
+                    new_oid: None,
+                },
+                FileChange {
+                    path: "dir/second.rs".into(),
+                    old_path: None,
+                    kind: FileStatusKind::Modified,
+                    additions: 1,
+                    deletions: 0,
+                    is_binary: false,
+                    exists_in_workdir: true,
+                    old_oid: None,
+                    new_oid: None,
+                },
+            ],
+        }),
+        epoch: ts
+            .state()
+            .request_slots
+            .latest(RequestSlotId::LogCommitDetails)
+            .max(1),
+    });
+
+    let fk_1 = FileDiffKey {
+        details: details_key.clone(),
+        path: "dir/first.rs".into(),
+        old_path: None,
+        context: DiffContext::Three,
+        whitespace: WhitespaceMode::Default,
+    };
+    let fk_2 = FileDiffKey {
+        details: details_key,
+        path: "dir/second.rs".into(),
+        old_path: None,
+        context: DiffContext::Three,
+        whitespace: WhitespaceMode::Default,
+    };
+
+    ts.deliver_engine_event(EngineEvent::FileDiffLoaded {
+        slot: RequestSlotId::LogFileDiff,
+        diff: Arc::new(FileDiff {
+            key: fk_1,
+            hunks: vec![DiffHunk {
+                header: "@@ -1,1 +1,1 @@".into(),
+                lines: vec![
+                    DiffLine {
+                        kind: DiffLineKind::Deleted,
+                        old_lineno: Some(1),
+                        new_lineno: None,
+                        text: "let old = 搜索目标_甲;".into(),
+                        word_ranges: vec![(10, "let old = 搜索目标_甲".len())],
+                    },
+                    DiffLine {
+                        kind: DiffLineKind::Added,
+                        old_lineno: None,
+                        new_lineno: Some(1),
+                        text: "let new = 搜索目标_乙;".into(),
+                        word_ranges: vec![(10, "let new = 搜索目标_乙".len())],
+                    },
+                ],
+            }],
+            is_binary: false,
+            binary: None,
+            is_truncated: false,
+            is_too_large: false,
+            lfs: None,
+            mode_change: None,
+        }),
+        epoch: ts
+            .state()
+            .request_slots
+            .latest(RequestSlotId::LogFileDiff)
+            .max(1),
+    });
+
+    // Activate inline search on Split mode so search highlight covers CJK glyphs.
+    ts.dispatch(Action::FocusPane(PaneId::LogDetailsDiff));
+    ts.send_key(KeyCode::Char('/'), KeyModifiers::NONE);
+    for ch in "搜索目标".chars() {
+        ts.send_key(KeyCode::Char(ch), KeyModifiers::NONE);
+    }
+    ts.send_key(KeyCode::Enter, KeyModifiers::NONE);
+    ts.dispatch(Action::DiffScrollHoriz(DiffScope::Log, 4));
+    assert!(ts.state().log.details.diff.search.active);
+    assert!(!ts.state().log.details.diff.search.matches.is_empty());
+    assert!(ts.state().log.details.diff.horiz_scroll > 0);
+
+    let f1 = render_raw_frame(&mut ts, 160, 36);
+    let mut vterm = ratatui::buffer::Buffer::empty(f1.area);
+    let empty = ratatui::buffer::Buffer::empty(f1.area);
+    replay_buffer_diff_onto_virtual_terminal(&mut vterm, &empty, &f1);
+
+    // Shift layout by 1 col via Ctrl+B and switch to shifted CJK file -> clears matches & scroll, zero residual on virtual terminal.
+    ts.dispatch(Action::ToggleBranchesPane);
+    ts.dispatch(Action::ChangesMove(ChangesHost::Log, 1));
+    assert!(ts.state().log.details.diff.search.matches.is_empty());
+    assert_eq!(ts.state().log.details.diff.search.current, 0);
+    assert_eq!(ts.state().log.details.diff.horiz_scroll, 0);
+
+    ts.deliver_engine_event(EngineEvent::FileDiffLoaded {
+        slot: RequestSlotId::LogFileDiff,
+        diff: Arc::new(FileDiff {
+            key: fk_2,
+            hunks: vec![DiffHunk {
+                header: "@@ -0,0 +1,1 @@".into(),
+                lines: vec![DiffLine {
+                    kind: DiffLineKind::Added,
+                    old_lineno: None,
+                    new_lineno: Some(1),
+                    text: " 另一行中文对比".into(),
+                    word_ranges: vec![],
+                }],
+            }],
+            is_binary: false,
+            binary: None,
+            is_truncated: false,
+            is_too_large: false,
+            lfs: None,
+            mode_change: None,
+        }),
+        epoch: ts
+            .state()
+            .request_slots
+            .latest(RequestSlotId::LogFileDiff)
+            .max(1),
+    });
+    let f2 = render_raw_frame(&mut ts, 160, 36);
+    replay_buffer_diff_onto_virtual_terminal(&mut vterm, &f1, &f2);
+    for y in 0..f2.area.height {
+        for x in 0..f2.area.width {
+            assert_eq!(vterm[(x, y)].bg, f2[(x, y)].bg, "split bg at ({x}, {y})");
+            assert_eq!(
+                vterm[(x, y)].symbol(),
+                f2[(x, y)].symbol(),
+                "split glyph at ({x}, {y})"
+            );
+        }
+    }
+
+    // Re-open search & horiz scroll on dir row -> ToggleGroupByDir changes selection and resets matches/scroll.
+    ts.dispatch(Action::ChangesSelect(ChangesHost::Log, 0));
+    ts.dispatch(Action::DiffSearchOpen(DiffScope::Log));
+    ts.dispatch(Action::DiffSearchChar(DiffScope::Log, 'x'));
+    ts.dispatch(Action::DiffScrollHoriz(DiffScope::Log, 6));
+    ts.dispatch(Action::ChangesToggleGroupByDir(ChangesHost::Log));
+    assert!(ts.state().log.details.diff.search.matches.is_empty());
+    assert_eq!(ts.state().log.details.diff.horiz_scroll, 0);
+
+    // ConfirmLoadManyChanges also clears active inline search matches & horiz scroll.
+    ts.dispatch(Action::DiffSearchOpen(DiffScope::Log));
+    ts.dispatch(Action::DiffSearchChar(DiffScope::Log, 'y'));
+    ts.dispatch(Action::DiffScrollHoriz(DiffScope::Log, 5));
+    ts.state_mut().log.details.many_changes_blocked = Some(DetailsKey::single(oid(11)));
+    ts.dispatch(Action::ConfirmLoadManyChanges);
+    assert!(ts.state().log.details.diff.search.matches.is_empty());
+    assert_eq!(ts.state().log.details.diff.horiz_scroll, 0);
 }

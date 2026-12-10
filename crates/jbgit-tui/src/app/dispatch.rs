@@ -1783,17 +1783,11 @@ impl AppState {
                         prefer_commit_date: self.config.jbgit.annotate.prefer_commit_date,
                     },
                 };
-                let mut ann = AnnotateState::with_diff_prefs(
+                let ann = AnnotateState::from_log_diff(
                     key.clone(),
-                    self.log.details.diff.context,
-                    self.log.details.diff.whitespace,
-                    self.log.details.diff.soft_wrap,
-                    self.log.details.diff.side_by_side,
+                    &self.log.details.diff,
+                    &self.config.jbgit.annotate,
                 );
-                ann.color_mode = self.config.jbgit.annotate.color_mode.to_core();
-                ann.show_hash = self.config.jbgit.annotate.show_hash;
-                ann.show_author = self.config.jbgit.annotate.show_author;
-                ann.show_date = self.config.jbgit.annotate.show_date;
                 self.blur_active_pane(false);
                 self.modal_stack.dismiss_context_menus();
                 self.modal_stack.open_annotate(ann);
@@ -2925,14 +2919,11 @@ impl AppState {
                 } else {
                     ref_name.trim().to_string()
                 };
-                let mut state = crate::log_view::ReflogState::new_with_prefs(
+                let state = crate::log_view::ReflogState::from_log_diff(
                     ref_name,
-                    self.log.details.diff.context,
-                    self.config.jbgit.diff.whitespace.to_core(),
-                    self.config.jbgit.diff.soft_wrap,
+                    &self.log.details.diff,
+                    self.config.jbgit.log.group_changes_by_dir,
                 );
-                state.diff.side_by_side = self.log.details.diff.side_by_side;
-                state.changes.group_by_dir = self.config.jbgit.log.group_changes_by_dir;
                 let key = state.key.clone();
                 self.blur_active_pane(false);
                 self.modal_stack.dismiss_context_menus();
