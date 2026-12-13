@@ -172,6 +172,91 @@ fn late_results_of_the_previous_repository_are_dropped_after_rebind() {
 }
 
 #[test]
+fn snapshot_uses_background_commit_files_without_rereading_disk() {
+    let tmp = TempDir::new().unwrap();
+    let snap = repo_snapshot_at(tmp.path(), "repo", "main");
+    std::fs::create_dir_all(&snap.git_dir).unwrap();
+    std::fs::write(snap.git_dir.join("jbgit-commit-draft"), "late draft").unwrap();
+    std::fs::write(snap.common_dir.join("jbgit-commit-history"), "late history").unwrap();
+    let mut ts = TestSession::new(test_state(tmp.path().to_path_buf()));
+    ts.deliver_engine_event(EngineEvent::CommitFilesLoaded {
+        draft: None,
+        history: Some("background history".into()),
+    });
+    ts.deliver_engine_event(loaded(snap));
+    assert_eq!(ts.state().stage_workbench.editor().text(), "");
+    assert_eq!(
+        ts.state().stage_workbench.commit_history_candidates(None),
+        vec!["background history"]
+    );
+}
+
+#[test]
+fn draft_edits_before_first_snapshot_survive_delayed_load_and_unbind() {
+    for clear in [false, true] {
+        let tmp = TempDir::new().unwrap();
+        let snap = repo_snapshot_at(tmp.path(), "repo", "main");
+        std::fs::create_dir_all(&snap.git_dir).unwrap();
+        let file = snap.git_dir.join("jbgit-commit-draft");
+        std::fs::write(&file, "old draft").unwrap();
+        let mut ts = TestSession::new(test_state(tmp.path().to_path_buf()));
+        ts.dispatch(Action::SwitchTab(WorkspaceTab::Commit));
+        ts.dispatch(Action::FocusPane(PaneId::CommitMessageEditor));
+        ts.send_event(Event::Paste("x".into()));
+        if clear {
+            ts.dispatch(Action::CommitEditorBackspace);
+        }
+        ts.deliver_engine_event(EngineEvent::CommitFilesLoaded {
+            draft: Some("old draft".into()),
+            history: None,
+        });
+        ts.deliver_engine_event(loaded(snap));
+        assert_eq!(
+            ts.state().stage_workbench.editor().text(),
+            if clear { "" } else { "x" }
+        );
+        ts.session.prepare_unbind();
+        if clear {
+            assert!(!file.exists());
+        } else {
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), "x");
+        }
+    }
+}
+
+#[test]
+fn late_history_preserves_commit_made_during_first_load() {
+    let tmp = TempDir::new().unwrap();
+    let snap = repo_snapshot_at(tmp.path(), "repo", "main");
+    std::fs::create_dir_all(&snap.git_dir).unwrap();
+    let file = snap.common_dir.join("jbgit-commit-history");
+    std::fs::write(&file, "old").unwrap();
+    let mut ts = TestSession::new(test_state(tmp.path().to_path_buf()));
+    ts.dispatch(Action::SwitchTab(WorkspaceTab::Commit));
+    ts.dispatch(Action::FocusPane(PaneId::CommitMessageEditor));
+    ts.send_event(Event::Paste("latest".into()));
+    ts.deliver_engine_event(EngineEvent::CommitCompleted(jbgit_engine::CommitOutcome {
+        success: true,
+        commit_oid: Some(oid(1)),
+        short_sha: Some("0101010".into()),
+        summary: "Committed".into(),
+        error_output: None,
+        and_push: false,
+        preserved_message: None,
+    }));
+    ts.deliver_engine_event(EngineEvent::CommitFilesLoaded {
+        draft: Some("stale".into()),
+        history: Some("old".into()),
+    });
+    ts.deliver_engine_event(loaded(snap));
+    assert_eq!(
+        ts.state().stage_workbench.commit_history_candidates(None),
+        vec!["latest", "old"]
+    );
+    assert_eq!(std::fs::read_to_string(file).unwrap(), "latest\n---\nold");
+}
+
+#[test]
 fn drafts_are_saved_and_restored_per_repository() {
     let a = TempDir::new().unwrap();
     let wt = TempDir::new().unwrap();
@@ -220,6 +305,10 @@ fn drafts_are_saved_and_restored_per_repository() {
 
     // Back to the main repository: its draft comes back, untouched.
     ts.session.rebind(test_state(a.path().to_path_buf()), true);
+    ts.deliver_engine_event(EngineEvent::CommitFilesLoaded {
+        draft: Some(std::fs::read_to_string(&main_draft).unwrap()),
+        history: None,
+    });
     ts.deliver_engine_event(loaded(main_snap));
     assert_eq!(
         ts.state().stage_workbench.editor().text(),
@@ -849,4 +938,34 @@ fn submodule_rebind_records_parent_instead_and_exposes_parent_tag() {
     assert!(text.contains("parent"), "{text}");
     assert!(text.contains("recent"), "{text}");
     assert!(text.contains("────────"), "{text}");
+}
+
+#[tokio::test]
+async fn first_snapshot_uses_branch_settings_from_each_background_binding() {
+    let root = TempDir::new().unwrap();
+    let mut ts = TestSession::new(test_state(root.path().to_owned()));
+    for (name, expected) in [("first", true), ("second", false)] {
+        let path = root.path().join(name);
+        let dir = path.clone();
+        let (repo, state, file) = tokio::task::spawn_blocking(move || {
+            let loc = jbgit_engine::init_repository_sync(&dir, None).unwrap();
+            let file = loc.common_dir.join("jbgit-branches-panel");
+            std::fs::write(&file, format!("navigate_on_select={expected}")).unwrap();
+            let (repo, state) = crate::session::RepoSession::bind_location(loc, None);
+            (repo, state, file)
+        })
+        .await
+        .unwrap();
+        assert!(repo.handle.is_some());
+        ts.session.prepare_unbind();
+        ts.session.rebind(state, true);
+        // A second read while handling the snapshot would observe the opposite setting.
+        std::fs::write(&file, format!("navigate_on_select={}", !expected)).unwrap();
+        ts.deliver_engine_event(loaded(repo_snapshot_at(&path, name, "main")));
+        assert_eq!(
+            ts.state().log.branches.settings.navigate_on_select,
+            expected
+        );
+        assert!(repo.unbind().await);
+    }
 }

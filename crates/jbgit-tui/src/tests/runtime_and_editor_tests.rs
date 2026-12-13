@@ -3368,6 +3368,36 @@ fn commit_polish_template_merge_msg_reformat_author_identity_allow_empty_and_und
 }
 
 #[test]
+fn published_commit_with_index_warning_shows_recovery_without_retry_or_push() {
+    let mut ts = TestSession::with_snapshot(super::snapshot());
+    ts.dispatch(Action::SwitchTab(WorkspaceTab::Commit));
+    ts.dispatch(Action::FocusPane(PaneId::CommitMessageEditor));
+    ts.dispatch(Action::CommitEditorPaste("completed".into()));
+    ts.deliver_engine_event(EngineEvent::CommitCompleted(CommitOutcome {
+        success: true,
+        commit_oid: Some(Oid::from_bytes([12; 20])),
+        short_sha: Some("abcdef0".into()),
+        summary: "Committed abcdef0".into(),
+        error_output: Some("Recovery index: /safe/index".into()),
+        and_push: false,
+        preserved_message: None,
+    }));
+    assert!(ts.state().stage_workbench.editor().is_empty());
+    assert!(
+        !ts.state()
+            .stage_workbench
+            .last_commit_banner()
+            .unwrap()
+            .can_undo
+    );
+    assert!(
+        matches!(ts.state().modal_stack.last(), Some(ModalLayer::Dialog(d))
+        if matches!(d.as_ref(), crate::dialogs::Dialog::Choice(c)
+            if c.body.iter().any(|s| s.contains("/safe/index"))))
+    );
+}
+
+#[test]
 fn rollback_undo_rejects_external_edits_and_clears_on_commit_and_git_op() {
     use jbgit_core::{
         DiffContext, FileStatusKind, StageEntry, StageStatusSnapshot, WhitespaceMode,
@@ -3460,7 +3490,21 @@ fn rollback_undo_rejects_external_edits_and_clears_on_commit_and_git_op() {
         "expected rollback WriteWorktreeBuffer, got {reqs:?}"
     );
 
-    // Simulate external modification after rollback.
+    assert!(reqs.iter().any(|(req, _)| matches!(req,
+        TaskRequest::WriteWorktreeBuffer { expected: Some(bytes), .. } if bytes == &before
+    )));
+    // A second keypress must not stage bytes from the pending rollback's old diff.
+    ts.dispatch(Action::StageDiffStageSelection);
+    assert!(
+        !ts.take_requests()
+            .iter()
+            .any(|(r, _)| matches!(r, TaskRequest::ApplyStageBuffer { .. }))
+    );
+    // A rejected write must not leave an undo entry.
+    ts.deliver_engine_event(EngineEvent::WorktreeWriteCompleted {
+        request_id: 1,
+        result: Err("external edit".into()),
+    });
     std::fs::write(&file_path, b"line1\nbrand_new_external_edit\n").unwrap();
     ts.dispatch(Action::StageDiffUndoRollback);
     let undo_reqs = ts.take_requests();
@@ -3493,11 +3537,33 @@ fn rollback_undo_rejects_external_edits_and_clears_on_commit_and_git_op() {
         .find_map(|(r, _)| match r {
             TaskRequest::WriteWorktreeBuffer {
                 new_local_bytes, ..
-            } => Some(new_local_bytes),
+            } => new_local_bytes,
             _ => None,
         })
         .expect("expected rollback buffer");
     std::fs::write(&file_path, &rolled).unwrap();
+    ts.deliver_engine_event(EngineEvent::WorktreeWriteCompleted {
+        request_id: 2,
+        result: Ok(()),
+    });
+    ts.dispatch(Action::StageDiffUndoRollback);
+    assert!(ts.take_requests().iter().any(|(req, _)| matches!(req,
+        TaskRequest::WriteWorktreeBuffer { expected: Some(old), new_local_bytes: Some(new), .. }
+            if old == &rolled && new == &before)));
+    ts.deliver_engine_event(EngineEvent::WorktreeWriteCompleted {
+        request_id: 3,
+        result: Err("write failed".into()),
+    });
+    ts.dispatch(Action::StageDiffUndoRollback);
+    assert!(
+        ts.take_requests()
+            .iter()
+            .any(|(req, _)| matches!(req, TaskRequest::WriteWorktreeBuffer { .. }))
+    );
+    ts.deliver_engine_event(EngineEvent::WorktreeWriteCompleted {
+        request_id: 4,
+        result: Err("write failed".into()),
+    });
 
     ts.deliver_engine_event(EngineEvent::CommitCompleted(CommitOutcome {
         success: true,

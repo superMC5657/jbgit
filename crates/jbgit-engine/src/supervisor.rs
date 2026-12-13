@@ -37,7 +37,7 @@ use crate::stage::{
     probe_commit_precheck_sync, remove_conflict_path_sync, stage_all_tracked_sync,
     stage_targets_sync, undo_last_commit_sync, unstage_targets_sync, write_worktree_buffer_sync,
 };
-use crate::watcher::{MutationGuard, MutationPermit, RepoWatcher};
+use crate::watcher::{MutationGuard, MutationPermit, MutationToken, RepoWatcher};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BlameFailureKind {
@@ -136,8 +136,11 @@ pub enum TaskRequest {
         remove_from_index: bool,
     },
     WriteWorktreeBuffer {
+        request_id: u64,
         path: String,
-        new_local_bytes: Vec<u8>,
+        file_mode: u32,
+        expected: Option<Vec<u8>>,
+        new_local_bytes: Option<Vec<u8>>,
     },
     StageTargets {
         targets: Vec<StageTarget>,
@@ -221,6 +224,15 @@ impl TaskRequest {
 
 #[derive(Debug, Clone)]
 pub enum EngineEvent {
+    /// Sent once per repository binding, immediately before its first snapshot.
+    CommitFilesLoaded {
+        draft: Option<String>,
+        history: Option<String>,
+    },
+    WorktreeWriteCompleted {
+        request_id: u64,
+        result: Result<(), String>,
+    },
     RepoSnapshotLoaded {
         snapshot: Arc<RepoSnapshot>,
         epoch: u64,
@@ -557,6 +569,7 @@ impl EngineBackend for RecordingEngineBackend {
 }
 
 struct ScheduledTask {
+    write: Option<MutationToken>,
     req: TaskRequest,
     token: Option<EpochToken>,
 }
@@ -616,7 +629,15 @@ impl EngineBackend for EngineHandle {
     fn dispatch(&self, req: TaskRequest) -> Option<u64> {
         let token = req.slot().map(|slot| self.slots.issue(slot));
         let epoch = token.as_ref().map(EpochToken::epoch);
-        let _ = self.task_tx.send(ScheduledTask { req, token });
+        // Reserve before send: shutdown may run before the supervisor polls
+        // the queue, or between dequeue and the first poll of a spawned task.
+        let mutating = match &req {
+            TaskRequest::RunGitCli { is_read_only, .. } => !is_read_only && self.git_info.is_some(),
+            TaskRequest::RunGitOp { op } => !op.is_read_only() && self.git_info.is_some(),
+            _ => token.is_none(),
+        };
+        let write = mutating.then(|| self.mutation_guard.begin());
+        let _ = self.task_tx.send(ScheduledTask { req, token, write });
         epoch
     }
 }
@@ -647,7 +668,6 @@ struct SupervisorContext {
     pool: Arc<Git2WorkerPool>,
     cli: Option<Arc<GitCliExecutor>>,
     cli_error: Option<String>,
-    mutation_guard: Arc<MutationGuard>,
     event_tx: UnboundedSender<EngineEvent>,
     op_ids: Arc<AtomicU64>,
     sig_cache: Arc<Mutex<LruCache<Oid, CommitSignature>>>,
@@ -748,7 +768,6 @@ impl EngineSupervisor {
             pool,
             cli: cli.map(Arc::new),
             cli_error,
-            mutation_guard: Arc::clone(&mutation_guard),
             event_tx,
             op_ids: Arc::new(AtomicU64::new(1)),
             sig_cache: Arc::new(Mutex::new(LruCache::new(1024))),
@@ -779,7 +798,7 @@ impl EngineSupervisor {
 }
 
 fn handle_task_request(ctx: &SupervisorContext, task: ScheduledTask) {
-    let ScheduledTask { req, token } = task;
+    let ScheduledTask { req, token, write } = task;
     match req {
         TaskRequest::LoadRepoSnapshot => {
             let limit = ctx.commit_limit.load(Ordering::Relaxed);
@@ -1007,6 +1026,7 @@ fn handle_task_request(ctx: &SupervisorContext, task: ScheduledTask) {
             let loc = ctx.location.clone();
             let tx = ctx.event_tx.clone();
             tokio::spawn(async move {
+                let permit = write.expect("export reservation").acquire().await;
                 let path_for_task = path.clone();
                 let dest_for_task = dest.clone();
                 let res = pool
@@ -1016,6 +1036,10 @@ fn handle_task_request(ctx: &SupervisorContext, task: ScheduledTask) {
                     .await;
                 let result = res.map_err(|e| e.to_string());
                 let _ = tx.send(EngineEvent::TreeBlobExported { path, dest, result });
+                let deferred = permit.finish();
+                if deferred != RefreshScope::None {
+                    let _ = tx.send(EngineEvent::ExternalFsChanged(deferred));
+                }
             });
         }
         TaskRequest::VerifyCommitSignatures { oids } => {
@@ -1163,9 +1187,10 @@ fn handle_task_request(ctx: &SupervisorContext, task: ScheduledTask) {
             remove_from_index,
         } => spawn_guarded_mutation(
             ctx,
+            write.expect("write reservation"),
             RefreshScope::StageStatus,
-            move |pool, loc| async move {
-                pool.run_with(TaskPriority::Interactive, move || {
+            move |_, loc| async move {
+                crate::stage_process::run(move || {
                     apply_stage_buffer_sync(
                         &loc,
                         &path,
@@ -1178,45 +1203,58 @@ fn handle_task_request(ctx: &SupervisorContext, task: ScheduledTask) {
             },
         ),
         TaskRequest::WriteWorktreeBuffer {
+            request_id,
             path,
+            file_mode,
+            expected,
             new_local_bytes,
-        } => spawn_guarded_mutation(
-            ctx,
-            RefreshScope::WorktreeStatus,
-            move |pool, loc| async move {
-                pool.run_with(TaskPriority::Interactive, move || {
-                    write_worktree_buffer_sync(&loc, &path, &new_local_bytes)
-                })
-                .await
-            },
-        ),
+        } => {
+            let pool = Arc::clone(&ctx.pool);
+            let loc = ctx.location.clone();
+            let tx = ctx.event_tx.clone();
+            tokio::spawn(async move {
+                let permit = write.expect("write reservation").acquire().await;
+                let result = pool
+                    .run_with(TaskPriority::Interactive, move || {
+                        crate::stage::apply_rollback_sync(
+                            &loc,
+                            &path,
+                            expected.as_deref(),
+                            new_local_bytes.as_deref(),
+                            file_mode,
+                        )
+                    })
+                    .await
+                    .map_err(|e| e.to_string());
+                let _ = tx.send(EngineEvent::WorktreeWriteCompleted { request_id, result });
+                let scope = RefreshScope::WorktreeStatus.merge(permit.finish());
+                let _ = tx.send(EngineEvent::ExternalFsChanged(scope));
+            });
+        }
         TaskRequest::StageTargets { targets } => {
             spawn_guarded_mutation(
                 ctx,
+                write.expect("write reservation"),
                 RefreshScope::StageStatus,
-                move |pool, loc| async move {
-                    pool.run_with(TaskPriority::Interactive, move || {
-                        stage_targets_sync(&loc, &targets)
-                    })
-                    .await
+                move |_, loc| async move {
+                    crate::stage_process::run(move || stage_targets_sync(&loc, &targets)).await
                 },
             );
         }
         TaskRequest::StageAllTracked => {
             spawn_guarded_mutation(
                 ctx,
+                write.expect("write reservation"),
                 RefreshScope::StageStatus,
-                move |pool, loc| async move {
-                    pool.run_with(TaskPriority::Interactive, move || {
-                        stage_all_tracked_sync(&loc)
-                    })
-                    .await
+                move |_, loc| async move {
+                    crate::stage_process::run(move || stage_all_tracked_sync(&loc)).await
                 },
             );
         }
         TaskRequest::UnstageTargets { targets } => {
             spawn_guarded_mutation(
                 ctx,
+                write.expect("write reservation"),
                 RefreshScope::StageStatus,
                 move |pool, loc| async move {
                     pool.run_with(TaskPriority::Interactive, move || {
@@ -1229,18 +1267,20 @@ fn handle_task_request(ctx: &SupervisorContext, task: ScheduledTask) {
         TaskRequest::DiscardTargets { targets } => {
             spawn_guarded_mutation(
                 ctx,
+                write.expect("write reservation"),
                 RefreshScope::WorktreeStatus,
-                move |pool, loc| async move {
-                    pool.run_with(TaskPriority::Interactive, move || {
-                        discard_targets_sync(&loc, &targets)
-                    })
-                    .await
+                move |_, loc| async move {
+                    crate::stage_process::run(move || discard_targets_sync(&loc, &targets)).await
                 },
             );
         }
-        TaskRequest::ExecuteCommit { id, request } => spawn_execute_commit(ctx, id, request),
-        TaskRequest::UndoLastCommit => spawn_undo_last_commit(ctx),
-        TaskRequest::RunGitOp { op } => spawn_run_git_op(ctx, op),
+        TaskRequest::ExecuteCommit { id, request } => {
+            spawn_execute_commit(ctx, id, request, write.expect("commit reservation"))
+        }
+        TaskRequest::UndoLastCommit => {
+            spawn_undo_last_commit(ctx, write.expect("undo reservation"))
+        }
+        TaskRequest::RunGitOp { op } => spawn_run_git_op(ctx, op, write),
         TaskRequest::LoadConflictDocument { path } => {
             let pool = Arc::clone(&ctx.pool);
             let loc = ctx.location.clone();
@@ -1268,14 +1308,12 @@ fn handle_task_request(ctx: &SupervisorContext, task: ScheduledTask) {
             stage,
             delete,
         } => {
-            let pool = Arc::clone(&ctx.pool);
             let loc = ctx.location.clone();
             let tx = ctx.event_tx.clone();
-            let guard = Arc::clone(&ctx.mutation_guard);
             tokio::spawn(async move {
-                let permit = guard.acquire().await;
-                let res: Result<(), (EngineError, RefreshScope)> = pool
-                    .run_with(TaskPriority::Interactive, move || {
+                let permit = write.expect("write reservation").acquire().await;
+                let res: Result<(), (EngineError, RefreshScope)> =
+                    crate::stage_process::run(move || {
                         if delete {
                             if let Err(e) = remove_conflict_path_sync(&loc, &path, stage) {
                                 return Ok(Err((e, RefreshScope::None)));
@@ -1326,17 +1364,9 @@ fn handle_task_request(ctx: &SupervisorContext, task: ScheduledTask) {
             args,
             stdin_payload,
             env,
-            is_read_only,
+            is_read_only: _,
             refresh_after,
-        } => spawn_run_git_cli(
-            ctx,
-            id,
-            args,
-            stdin_payload,
-            env,
-            is_read_only,
-            refresh_after,
-        ),
+        } => spawn_run_git_cli(ctx, id, args, stdin_payload, env, write, refresh_after),
     }
 }
 
@@ -1362,25 +1392,50 @@ fn spawn_load_repo_snapshot(
                 .unwrap_or_else(|e| e.into_inner())
                 .clone()
         };
+        let first_load = snapshot_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_none();
         let loc_snap = loc.clone();
-        let snap_res = pool
-            .run_epoch(TaskPriority::Background, token.clone(), move |tok| {
-                let (snap, pending, new_cache, _kind) = load_repo_snapshot_incremental_sync(
-                    &loc_snap,
-                    tok,
-                    max_commits,
-                    scan_config,
-                    prev_cache.as_deref(),
-                    mode,
-                )?;
-                Ok((Arc::new(snap), pending, Arc::new(new_cache)))
-            })
-            .await;
+        // A linked-worktree snapshot can invoke Git. Keep that wait off
+        // Git2WorkerPool and close the subprocess scope on supersession.
+        let snapshot_token = token.clone();
+        let load = crate::stage_process::run(move || {
+            let (snap, pending, new_cache, _kind) = load_repo_snapshot_incremental_sync(
+                &loc_snap,
+                &snapshot_token,
+                max_commits,
+                scan_config,
+                prev_cache.as_deref(),
+                mode,
+            )?;
+            let files = first_load.then(|| EngineEvent::CommitFilesLoaded {
+                draft: std::fs::read_to_string(loc_snap.git_dir.join("jbgit-commit-draft")).ok(),
+                history: std::fs::read_to_string(loc_snap.common_dir.join("jbgit-commit-history"))
+                    .ok(),
+            });
+            Ok((Arc::new(snap), pending, Arc::new(new_cache), files))
+        });
+        let snap_res = tokio::select! {
+            result = load => result,
+            _ = async {
+                while !token.is_stale() {
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                }
+            } => return,
+        };
 
         match snap_res {
-            Ok((snapshot, pending, new_cache)) => {
+            Ok((snapshot, pending, new_cache, files)) => {
                 if !token.is_stale() {
-                    *snapshot_cache.lock().unwrap_or_else(|e| e.into_inner()) = Some(new_cache);
+                    let initial = snapshot_cache
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .replace(new_cache)
+                        .is_none();
+                    if initial && let Some(files) = files {
+                        let _ = tx.send(files);
+                    }
                     let _ = tx.send(EngineEvent::RepoSnapshotLoaded { snapshot, epoch });
                 }
                 if !pending.is_empty() && !token.is_stale() {
@@ -1521,16 +1576,20 @@ fn spawn_verify_commit_signatures(ctx: &SupervisorContext, oids: Vec<Oid>, token
     });
 }
 
-fn spawn_execute_commit(ctx: &SupervisorContext, id: u64, mut request: CommitRequest) {
+fn spawn_execute_commit(
+    ctx: &SupervisorContext,
+    id: u64,
+    request: CommitRequest,
+    write: MutationToken,
+) {
     let pool = Arc::clone(&ctx.pool);
     let cli_exec = ctx.cli.as_ref().map(Arc::clone);
     let cli_error = ctx.cli_error.clone();
     let loc = ctx.location.clone();
     let tx = ctx.event_tx.clone();
-    let guard = Arc::clone(&ctx.mutation_guard);
     let op_ids = Arc::clone(&ctx.op_ids);
     tokio::spawn(async move {
-        let permit = guard.acquire().await;
+        let permit = write.acquire().await;
         let finish_permit =
             |permit: MutationPermit, tx: &UnboundedSender<EngineEvent>, extra: RefreshScope| {
                 let scope = extra.merge(permit.finish());
@@ -1555,8 +1614,62 @@ fn spawn_execute_commit(ctx: &SupervisorContext, id: u64, mut request: CommitReq
                 return;
             }
         }
-        let mut staged_tracked_early = false;
-        let mut mutated_index = false;
+        let preparing_index = request.stage_all_tracked || request.fix_autocrlf;
+        let loc_pre = loc.clone();
+        let validation = request.clone();
+        let precheck = match pool
+            .run_with(TaskPriority::Interactive, move || {
+                if preparing_index {
+                    crate::stage::validate_commit_inputs(&loc_pre, &validation)?;
+                }
+                Ok(probe_commit_precheck_sync(&loc_pre))
+            })
+            .await
+        {
+            Ok(info) => info,
+            Err(e) => {
+                finish_permit(permit, &tx, RefreshScope::StageStatus);
+                let _ = tx.send(EngineEvent::CommitCompleted(CommitOutcome {
+                    success: false,
+                    commit_oid: None,
+                    short_sha: None,
+                    summary: "Commit validation failed".into(),
+                    error_output: Some(e.to_string()),
+                    and_push: false,
+                    preserved_message: Some(request.message),
+                }));
+                return;
+            }
+        };
+        let effective_gpg = request.gpg_sign.unwrap_or(precheck.gpg_sign);
+        let needs_cli = (precheck.has_commit_hooks && request.run_hooks)
+            || effective_gpg
+            || request.gpg_sign.is_some()
+            || precheck.has_sequencer_state;
+
+        if needs_cli && cli_exec.is_none() {
+            let extra = if preparing_index {
+                RefreshScope::StageStatus
+            } else {
+                RefreshScope::None
+            };
+            finish_permit(permit, &tx, extra);
+            let detail = cli_error.unwrap_or_else(|| {
+                "Git CLI is required for signed commits, commit hooks, or merge/sequencer commits."
+                    .to_string()
+            });
+            let _ = tx.send(EngineEvent::CommitCompleted(CommitOutcome {
+                success: false,
+                commit_oid: None,
+                short_sha: None,
+                summary: "Git CLI unavailable for commit".to_string(),
+                error_output: Some(detail),
+                and_push: false,
+                preserved_message: Some(request.message),
+            }));
+            return;
+        }
+
         if request.fix_autocrlf {
             let fixed = if let Some(cli) = cli_exec.as_ref() {
                 let cfg_id = crate::ops::OP_CONSOLE_ID_BASE
@@ -1606,140 +1719,49 @@ fn spawn_execute_commit(ctx: &SupervisorContext, id: u64, mut request: CommitReq
                     return;
                 }
             }
-            if request.stage_all_tracked {
-                let loc_stage = loc.clone();
-                if let Err(e) = pool
-                    .run_with(TaskPriority::Interactive, move || {
-                        stage_all_tracked_sync(&loc_stage)
-                    })
-                    .await
-                {
-                    finish_permit(permit, &tx, RefreshScope::None);
-                    let _ = tx.send(EngineEvent::CommitCompleted(CommitOutcome {
-                        success: false,
-                        commit_oid: None,
-                        short_sha: None,
-                        summary: "Stage all tracked failed".to_string(),
-                        error_output: Some(e.to_string()),
-                        and_push: false,
-                        preserved_message: Some(request.message),
-                    }));
-                    return;
-                }
-                staged_tracked_early = true;
-                mutated_index = true;
-            }
-            let loc_norm = loc.clone();
-            if let Err(e) = pool
-                .run_with(TaskPriority::Interactive, move || {
-                    crate::stage::renormalize_staged_crlf_entries_sync(&loc_norm)
-                })
-                .await
-            {
-                let extra = if mutated_index {
-                    RefreshScope::StageStatus
-                } else {
-                    RefreshScope::None
-                };
-                finish_permit(permit, &tx, extra);
-                let _ = tx.send(EngineEvent::CommitCompleted(CommitOutcome {
-                    success: false,
-                    commit_oid: None,
-                    short_sha: None,
-                    summary: "Failed to normalize staged CRLF entries".to_string(),
-                    error_output: Some(e.to_string()),
-                    and_push: false,
-                    preserved_message: Some(request.message),
-                }));
-                return;
-            }
-            mutated_index = true;
         }
-        let loc_pre = loc.clone();
-        let precheck = pool
-            .run_with(TaskPriority::Interactive, move || {
-                Ok(probe_commit_precheck_sync(&loc_pre))
+        let (outcome, index_lock) = if needs_cli {
+            let prep_loc = loc.clone();
+            let prep_req = request.clone();
+            let lock = match crate::stage_process::run(move || {
+                let repo = git2::Repository::open(&prep_loc.git_dir)?;
+                let index = crate::stage::prepare_commit_index(&prep_loc, &repo, &prep_req)?;
+                let head = match repo.head() {
+                    Ok(h) => h.target().map(crate::probe::to_core_oid),
+                    Err(e) if e.code() == git2::ErrorCode::UnbornBranch => None,
+                    Err(e) => return Err(e.into()),
+                };
+                Ok((index, head))
             })
             .await
-            .unwrap_or_default();
-        let effective_gpg = request.gpg_sign.unwrap_or(precheck.gpg_sign);
-        let needs_cli = (precheck.has_commit_hooks && request.run_hooks)
-            || effective_gpg
-            || request.gpg_sign.is_some()
-            || precheck.has_sequencer_state;
-
-        if needs_cli && cli_exec.is_none() {
-            let extra = if mutated_index {
-                RefreshScope::StageStatus
-            } else {
-                RefreshScope::None
-            };
-            finish_permit(permit, &tx, extra);
-            let detail = cli_error.unwrap_or_else(|| {
-                "Git CLI is required for signed commits, commit hooks, or merge/sequencer commits."
-                    .to_string()
-            });
-            let _ = tx.send(EngineEvent::CommitCompleted(CommitOutcome {
-                success: false,
-                commit_oid: None,
-                short_sha: None,
-                summary: "Git CLI unavailable for commit".to_string(),
-                error_output: Some(detail),
-                and_push: false,
-                preserved_message: Some(request.message),
-            }));
-            return;
-        }
-
-        let (outcome, index_lock) = if needs_cli {
-            if request.stage_all_tracked && !staged_tracked_early {
-                let loc_stage = loc.clone();
-                if let Err(e) = pool
-                    .run_with(TaskPriority::Interactive, move || {
-                        stage_all_tracked_sync(&loc_stage)
-                    })
-                    .await
-                {
-                    let extra = if mutated_index {
-                        RefreshScope::StageStatus
-                    } else {
-                        RefreshScope::None
-                    };
-                    finish_permit(permit, &tx, extra);
+            {
+                Ok(lock) => lock,
+                Err(e) => {
+                    finish_permit(permit, &tx, RefreshScope::StageStatus);
                     let _ = tx.send(EngineEvent::CommitCompleted(CommitOutcome {
                         success: false,
                         commit_oid: None,
                         short_sha: None,
-                        summary: "Stage all tracked failed".to_string(),
+                        summary: "Commit preparation failed".into(),
                         error_output: Some(e.to_string()),
                         and_push: false,
                         preserved_message: Some(request.message),
                     }));
                     return;
                 }
-                mutated_index = true;
-            }
+            };
             let cli = cli_exec.expect("checked is_some");
             let fwd = tx.clone();
-            execute_commit_cli_async(cli.as_ref(), &loc, id, request, move |ev| {
+            execute_commit_cli_async(cli.as_ref(), &loc, id, request, lock, move |ev| {
                 forward_cli_event(&fwd, ev);
             })
             .await
         } else {
-            if staged_tracked_early {
-                request.stage_all_tracked = false;
-            }
-            if request.stage_all_tracked {
-                // `execute_commit_git2_sync` writes updated tracked entries to `.git/index`
-                // before validating the commit message or signature.
-                mutated_index = true;
-            }
             let req_for_git2 = request.clone();
-            let outcome = match pool
-                .run_with(TaskPriority::Interactive, move || {
-                    execute_commit_git2_sync(&loc, &req_for_git2)
-                })
-                .await
+            let outcome = match crate::stage_process::run(move || {
+                execute_commit_git2_sync(&loc, &req_for_git2)
+            })
+            .await
             {
                 Ok(o) => o,
                 Err(e) => CommitOutcome {
@@ -1755,7 +1777,8 @@ fn spawn_execute_commit(ctx: &SupervisorContext, id: u64, mut request: CommitReq
             (outcome, None)
         };
 
-        let ok = outcome.success;
+        // Hooks and interrupted CLI commands may have moved refs even on failure.
+        let refresh_all = outcome.success || needs_cli;
         let deferred = permit.finish();
         if let Some(conflict) = index_lock {
             let _ = tx.send(EngineEvent::IndexLockDetected {
@@ -1769,9 +1792,9 @@ fn spawn_execute_commit(ctx: &SupervisorContext, id: u64, mut request: CommitReq
             });
         }
         let _ = tx.send(EngineEvent::CommitCompleted(outcome));
-        let scope = if ok {
+        let scope = if refresh_all {
             RefreshScope::All.merge(deferred)
-        } else if mutated_index {
+        } else if preparing_index {
             RefreshScope::StageStatus.merge(deferred)
         } else {
             deferred
@@ -1782,13 +1805,12 @@ fn spawn_execute_commit(ctx: &SupervisorContext, id: u64, mut request: CommitReq
     });
 }
 
-fn spawn_undo_last_commit(ctx: &SupervisorContext) {
+fn spawn_undo_last_commit(ctx: &SupervisorContext, write: MutationToken) {
     let pool = Arc::clone(&ctx.pool);
     let loc = ctx.location.clone();
     let tx = ctx.event_tx.clone();
-    let guard = Arc::clone(&ctx.mutation_guard);
     tokio::spawn(async move {
-        let permit = guard.acquire().await;
+        let permit = write.acquire().await;
         let res = pool
             .run_with(TaskPriority::Interactive, move || {
                 undo_last_commit_sync(&loc)
@@ -1812,7 +1834,7 @@ fn spawn_undo_last_commit(ctx: &SupervisorContext) {
     });
 }
 
-fn spawn_run_git_op(ctx: &SupervisorContext, op: GitOp) {
+fn spawn_run_git_op(ctx: &SupervisorContext, op: GitOp, write: Option<MutationToken>) {
     let Some(cli_exec) = ctx.cli.as_ref().map(Arc::clone) else {
         let msg = ctx
             .cli_error
@@ -1823,16 +1845,13 @@ fn spawn_run_git_op(ctx: &SupervisorContext, op: GitOp) {
     };
     let loc = ctx.location.clone();
     let tx = ctx.event_tx.clone();
-    let guard = Arc::clone(&ctx.mutation_guard);
     let ids = Arc::clone(&ctx.op_ids);
     let askpass = ctx.askpass.clone();
     tokio::spawn(async move {
-        let read_only = op.is_read_only();
         let refresh = op.refresh_scope();
-        let permit = if read_only {
-            None
-        } else {
-            Some(guard.acquire().await)
+        let permit = match write {
+            Some(write) => Some(write.acquire().await),
+            None => None,
         };
         let fwd = tx.clone();
         let res = crate::ops::run_git_op(
@@ -1872,7 +1891,7 @@ fn spawn_run_git_cli(
     args: Vec<String>,
     stdin_payload: Option<Vec<u8>>,
     env: Vec<(String, String)>,
-    is_read_only: bool,
+    write: Option<MutationToken>,
     refresh_after: RefreshScope,
 ) {
     let Some(cli_exec) = ctx.cli.as_ref().map(Arc::clone) else {
@@ -1885,12 +1904,11 @@ fn spawn_run_git_cli(
     };
     let loc = ctx.location.clone();
     let tx = ctx.event_tx.clone();
-    let guard = Arc::clone(&ctx.mutation_guard);
     tokio::spawn(async move {
-        let permit = if is_read_only {
-            None
-        } else {
-            Some(guard.acquire().await)
+        let is_read_only = write.is_none();
+        let permit = match write {
+            Some(write) => Some(write.acquire().await),
+            None => None,
         };
 
         let res = cli_exec
@@ -1956,30 +1974,28 @@ pub(crate) fn forward_cli_event(tx: &UnboundedSender<EngineEvent>, ev: CliStream
     });
 }
 
-fn spawn_guarded_mutation<F, Fut>(ctx: &SupervisorContext, scope: RefreshScope, op: F)
-where
+fn spawn_guarded_mutation<F, Fut>(
+    ctx: &SupervisorContext,
+    write: MutationToken,
+    scope: RefreshScope,
+    op: F,
+) where
     F: FnOnce(Arc<Git2WorkerPool>, RepoLocation) -> Fut + Send + 'static,
     Fut: std::future::Future<Output = Result<(), EngineError>> + Send + 'static,
 {
     let pool = Arc::clone(&ctx.pool);
     let loc = ctx.location.clone();
     let tx = ctx.event_tx.clone();
-    let guard = Arc::clone(&ctx.mutation_guard);
     tokio::spawn(async move {
-        let permit = guard.acquire().await;
+        let permit = write.acquire().await;
         let res = op(pool, loc).await;
-        let deferred = permit.finish();
-        match res {
-            Ok(()) => {
-                let _ = tx.send(EngineEvent::ExternalFsChanged(scope.merge(deferred)));
-            }
-            Err(e) => {
-                let _ = tx.send(EngineEvent::Error(e.to_string()));
-                if deferred != RefreshScope::None {
-                    let _ = tx.send(EngineEvent::ExternalFsChanged(deferred));
-                }
-            }
+        // A later filter, submodule or discard can fail after earlier paths
+        // were written. The watcher may be disabled or have no events yet.
+        let refresh = scope.merge(permit.finish());
+        if let Err(e) = res {
+            let _ = tx.send(EngineEvent::Error(e.to_string()));
         }
+        let _ = tx.send(EngineEvent::ExternalFsChanged(refresh));
     });
 }
 
@@ -2093,8 +2109,7 @@ mod tests {
         std::fs::write(tmp.path().join("a.txt"), "v2\n").unwrap();
         let (handle, mut rx) = EngineSupervisor::start(loc, false).unwrap();
 
-        // 1. ExecuteCommit with `stage_all_tracked: true` mutates `.git/index`, then fails
-        // on empty commit message — must still emit StageStatus so UI syncs with the index.
+        // Reject an empty stage-all commit before preparation and refresh stage status.
         handle.dispatch(TaskRequest::ExecuteCommit {
             id: 1,
             request: CommitRequest {

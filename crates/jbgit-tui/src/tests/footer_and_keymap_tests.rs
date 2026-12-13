@@ -1709,6 +1709,7 @@ prepend_keymap = [
         .stage_workbench
         .set_diff_for_test(Some(build_diff()));
     rb_ts.dispatch(Action::StageDiffRollbackSelection);
+    rb_ts.complete_rollback();
     let no_key_notice = rb_ts.state().status_notice.clone().unwrap_or_default();
     assert!(
         !no_key_notice.contains(" w ") && !no_key_notice.contains("(w)"),
@@ -1743,6 +1744,7 @@ append_keymap = [
         .stage_workbench
         .set_diff_for_test(Some(build_diff()));
     rb_ts.dispatch(Action::StageDiffRollbackSelection);
+    rb_ts.complete_rollback();
     let fallback_notice = rb_ts.state().status_notice.clone().unwrap_or_default();
     assert!(
         fallback_notice.contains('U'),

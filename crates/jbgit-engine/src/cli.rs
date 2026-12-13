@@ -218,83 +218,110 @@ impl GitCliExecutor {
             cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
         }
 
-        let mut child = cmd.spawn()?;
-        #[cfg(windows)]
-        let _job_guard = child
-            .raw_handle()
-            .and_then(win_job::WindowsJobGuard::assign);
+        let (mut child, mut tree) = spawn_contained(&mut cmd)?;
+        // Network transfers and multi-step porcelain may legitimately take
+        // longer than an interactive local query or commit.
+        let limit = std::time::Duration::from_secs(match args.first().map(String::as_str) {
+            Some("fetch" | "pull" | "push" | "clone" | "rebase" | "submodule") => 1800,
+            _ => 120,
+        });
+        let run = async {
+            // Write stdin concurrently with reading stdout/stderr to avoid OS pipe buffer deadlocks.
+            let stdin_writer = AbortOnDrop(
+                if let Some(payload) = stdin_payload
+                    && let Some(mut stdin) = child.stdin.take()
+                {
+                    let owned = payload.to_vec();
+                    Some(tokio::spawn(async move {
+                        stdin.write_all(&owned).await?;
+                        stdin.flush().await
+                    }))
+                } else {
+                    None
+                },
+            );
 
-        // Write stdin concurrently with reading stdout/stderr to avoid OS pipe buffer deadlocks.
-        let stdin_writer = AbortOnDrop(
-            if let Some(payload) = stdin_payload
-                && let Some(mut stdin) = child.stdin.take()
-            {
-                let owned = payload.to_vec();
-                Some(tokio::spawn(async move {
-                    let _ = stdin.write_all(&owned).await;
-                    let _ = stdin.shutdown().await;
-                }))
-            } else {
-                None
-            },
-        );
+            let mut stdout_reader = child.stdout.take().map(BufReader::new);
+            let mut stderr_reader = child.stderr.take().map(BufReader::new);
 
-        let mut stdout_reader = child.stdout.take().map(BufReader::new);
-        let mut stderr_reader = child.stderr.take().map(BufReader::new);
+            let mut stdout_buf = Vec::new();
+            let mut stderr_state = StderrLineState::default();
+            let mut stdout_lines = Vec::new();
+            let mut stderr_lines: Vec<String> = Vec::new();
+            let mut stdout_done = stdout_reader.is_none();
+            let mut stderr_done = stderr_reader.is_none();
 
-        let mut stdout_buf = Vec::new();
-        let mut stderr_state = StderrLineState::default();
-        let mut stdout_lines = Vec::new();
-        let mut stderr_lines: Vec<String> = Vec::new();
-        let mut stdout_done = stdout_reader.is_none();
-        let mut stderr_done = stderr_reader.is_none();
-
-        while !stdout_done || !stderr_done {
-            tokio::select! {
-                res = next_lf_line_lossy(&mut stdout_reader, &mut stdout_buf), if !stdout_done => {
-                    match res {
-                        Some(line) => {
-                            on_event(CliStreamEvent::Output {
-                                id,
-                                stream: ConsoleStream::Stdout,
-                                line: jbgit_core::redact_urls_in(line.trim_end_matches('\r')),
-                            });
-                            stdout_lines.push(line);
+            while !stdout_done || !stderr_done {
+                tokio::select! {
+                    res = next_lf_line_lossy(&mut stdout_reader, &mut stdout_buf), if !stdout_done => {
+                        match res {
+                            Some(line) => {
+                                on_event(CliStreamEvent::Output {
+                                    id,
+                                    stream: ConsoleStream::Stdout,
+                                    line: jbgit_core::redact_urls_in(line.trim_end_matches('\r')),
+                                });
+                                stdout_lines.push(line);
+                            }
+                            None => stdout_done = true,
                         }
-                        None => stdout_done = true,
                     }
-                }
-                res = next_cr_or_lf_segment(&mut stderr_reader, &mut stderr_state), if !stderr_done => {
-                    match res {
-                        Some(StderrSegment { line, overwrites_prev }) => {
-                            let redacted = jbgit_core::redact_urls_in(&line);
-                            let out_line = if overwrites_prev {
-                                if !line.is_empty() {
-                                    if let Some(last) = stderr_lines.last_mut() {
-                                        *last = line;
-                                    } else {
-                                        stderr_lines.push(line);
+                    res = next_cr_or_lf_segment(&mut stderr_reader, &mut stderr_state), if !stderr_done => {
+                        match res {
+                            Some(StderrSegment { line, overwrites_prev }) => {
+                                let redacted = jbgit_core::redact_urls_in(&line);
+                                let out_line = if overwrites_prev {
+                                    if !line.is_empty() {
+                                        if let Some(last) = stderr_lines.last_mut() {
+                                            *last = line;
+                                        } else {
+                                            stderr_lines.push(line);
+                                        }
                                     }
-                                }
-                                format!("\r{redacted}")
-                            } else {
-                                stderr_lines.push(line);
-                                redacted
-                            };
-                            on_event(CliStreamEvent::Output {
-                                id,
-                                stream: ConsoleStream::Stderr,
-                                line: out_line,
-                            });
+                                    format!("\r{redacted}")
+                                } else {
+                                    stderr_lines.push(line);
+                                    redacted
+                                };
+                                on_event(CliStreamEvent::Output {
+                                    id,
+                                    stream: ConsoleStream::Stderr,
+                                    line: out_line,
+                                });
+                            }
+                            None => stderr_done = true,
                         }
-                        None => stderr_done = true,
                     }
                 }
             }
-        }
 
-        stdin_writer.finish().await;
-        let status = child.wait().await?;
+            let written = stdin_writer.finish().await;
+            let status = child.wait().await?;
+            Ok::<_, EngineError>((status, stdout_lines, stderr_lines, written))
+        };
+        let mut run = Box::pin(run);
+        let (status, stdout_lines, stderr_lines, written) =
+            match tokio::time::timeout(limit, &mut run).await {
+                Ok(result) => result?,
+                Err(_) => {
+                    let cleanup = tree.terminate();
+                    let _ = tokio::time::timeout(std::time::Duration::from_secs(3), &mut run).await;
+                    drop(run);
+                    on_event(CliStreamEvent::Finished {
+                        id,
+                        exit_code: -1,
+                        duration_ms: start.elapsed().as_millis() as u64,
+                    });
+                    cleanup?;
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::TimedOut,
+                        format!("Git command timed out after {limit:?}"),
+                    )
+                    .into());
+                }
+            };
+        drop(run);
+        tree.completed();
         let exit_code = status.code().unwrap_or(-1);
         let duration_ms = start.elapsed().as_millis() as u64;
 
@@ -306,6 +333,9 @@ impl GitCliExecutor {
             duration_ms,
         });
 
+        if status.success() {
+            written?;
+        }
         Ok(GitCliOutput {
             exit_code,
             duration_ms,
@@ -331,13 +361,16 @@ pub enum CliStreamEvent {
     },
 }
 
-struct AbortOnDrop(Option<tokio::task::JoinHandle<()>>);
+struct AbortOnDrop(Option<tokio::task::JoinHandle<std::io::Result<()>>>);
 
 impl AbortOnDrop {
-    async fn finish(mut self) {
-        if let Some(handle) = self.0.take() {
-            let _ = handle.await;
+    async fn finish(mut self) -> std::io::Result<()> {
+        // Keep ownership while awaiting so cancellation still runs abort().
+        if let Some(handle) = self.0.as_mut() {
+            handle.await??;
         }
+        self.0 = None;
+        Ok(())
     }
 }
 
@@ -349,8 +382,81 @@ impl Drop for AbortOnDrop {
     }
 }
 
+/// Keep process-tree containment alive until both the child and its pipes
+/// have completed, including while waiting on a blocked stdin writer.
+pub(crate) struct ProcessTree {
+    #[cfg(unix)]
+    group: Option<u32>,
+    #[cfg(windows)]
+    job: Option<win_job::WindowsJobGuard>,
+}
+
+impl ProcessTree {
+    pub(crate) fn terminate(&mut self) -> std::io::Result<()> {
+        #[cfg(windows)]
+        drop(self.job.take());
+        #[cfg(unix)]
+        if let Some(group) = self.group.take() {
+            // Only descendants still in our process group are covered.
+            // SAFETY: process_group(0) created a group led by this child.
+            if unsafe { libc::kill(-(group as libc::pid_t), libc::SIGKILL) } != 0 {
+                let err = std::io::Error::last_os_error();
+                if err.raw_os_error() != Some(libc::ESRCH) {
+                    return Err(err);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn completed(&mut self) {
+        #[cfg(unix)]
+        {
+            self.group = None;
+        }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for ProcessTree {
+    fn drop(&mut self) {
+        let _ = self.terminate();
+    }
+}
+
+pub(crate) fn spawn_contained(
+    cmd: &mut Command,
+) -> Result<(tokio::process::Child, ProcessTree), EngineError> {
+    cmd.kill_on_drop(true);
+    #[cfg(unix)]
+    cmd.process_group(0);
+    // No Git or hook code may run before the Job owns the child.
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, CREATE_SUSPENDED};
+        cmd.creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED);
+    }
+    let child = cmd.spawn()?;
+    let tree = ProcessTree {
+        #[cfg(unix)]
+        group: child.id(),
+        #[cfg(windows)]
+        job: Some(
+            child
+                .raw_handle()
+                .and_then(win_job::WindowsJobGuard::assign)
+                .ok_or_else(|| {
+                    EngineError::Other("Cannot contain Git subprocess in a Windows job".into())
+                })?,
+        ),
+    };
+    #[cfg(windows)]
+    win_job::resume_child(&child)?;
+    Ok((child, tree))
+}
+
 #[cfg(windows)]
-mod win_job {
+pub(crate) mod win_job {
     use std::ffi::c_void;
     use std::mem::{size_of, zeroed};
     use std::ptr::null_mut;
@@ -404,10 +510,94 @@ mod win_job {
         fn AssignProcessToJobObject(h_job: HANDLE, h_process: HANDLE) -> i32;
     }
 
+    // Stable Tokio exposes the process handle but not its primary thread.
+    // Prefer resuming our own suspended process by handle. Taking a snapshot
+    // of every system thread per Git invocation serializes concurrent queries.
+    pub(super) fn resume_child(child: &tokio::process::Child) -> std::io::Result<()> {
+        use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
+        type Resume = unsafe extern "system" fn(HANDLE) -> i32;
+        let process = child
+            .raw_handle()
+            .ok_or_else(|| std::io::Error::other("Missing Git handle"))?;
+        // SAFETY: ntdll stays loaded for the process lifetime. NtResumeProcess
+        // takes a HANDLE and returns NTSTATUS. The borrowed process handle
+        // belongs to the child we just created and assigned to our Job.
+        unsafe {
+            let module = GetModuleHandleA(c"ntdll.dll".as_ptr().cast());
+            if !module.is_null()
+                && let Some(proc) = GetProcAddress(module, c"NtResumeProcess".as_ptr().cast())
+            {
+                let resume: Resume = std::mem::transmute(proc);
+                let status = resume(process);
+                if status < 0 {
+                    return Err(std::io::Error::other(format!(
+                        "Cannot resume Git (NTSTATUS {status:#x})"
+                    )));
+                }
+                return Ok(());
+            }
+        }
+        // The native export is optional. Fall back to documented Win32 APIs
+        // and verify the initial thread still belongs to our child.
+        resume_initial_thread(
+            child
+                .id()
+                .ok_or_else(|| std::io::Error::other("Missing Git process ID"))?,
+        )
+    }
+
+    fn resume_initial_thread(pid: u32) -> std::io::Result<()> {
+        use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+        use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+        use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+            CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
+        };
+        use windows_sys::Win32::System::Threading::{
+            GetProcessIdOfThread, OpenThread, ResumeThread, THREAD_QUERY_LIMITED_INFORMATION,
+            THREAD_SUSPEND_RESUME,
+        };
+        // SAFETY: both handles are checked before transfer to OwnedHandle.
+        // The initialized entry remains valid throughout enumeration.
+        unsafe {
+            let raw = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+            if raw == INVALID_HANDLE_VALUE {
+                return Err(std::io::Error::last_os_error());
+            }
+            let snapshot = OwnedHandle::from_raw_handle(raw);
+            let mut entry = THREADENTRY32 {
+                dwSize: size_of::<THREADENTRY32>() as u32,
+                ..Default::default()
+            };
+            let mut ok = Thread32First(snapshot.as_raw_handle(), &mut entry);
+            while ok != 0 {
+                if entry.th32OwnerProcessID == pid {
+                    let raw = OpenThread(
+                        THREAD_QUERY_LIMITED_INFORMATION | THREAD_SUSPEND_RESUME,
+                        0,
+                        entry.th32ThreadID,
+                    );
+                    if raw.is_null() {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    let thread = OwnedHandle::from_raw_handle(raw);
+                    if GetProcessIdOfThread(thread.as_raw_handle()) != pid {
+                        return Err(std::io::Error::other("Git thread owner changed"));
+                    }
+                    if ResumeThread(thread.as_raw_handle()) != 1 {
+                        return Err(std::io::Error::other("Cannot resume suspended Git thread"));
+                    }
+                    return Ok(());
+                }
+                ok = Thread32Next(snapshot.as_raw_handle(), &mut entry);
+            }
+            Err(std::io::Error::other("Cannot locate suspended Git thread"))
+        }
+    }
+
     /// Binds a spawned Windows child process (and all grandchildren) to a Job
     /// Object configured with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, so dropping
     /// the executing future terminates the entire process tree.
-    pub(super) struct WindowsJobGuard {
+    pub(crate) struct WindowsJobGuard {
         handle: HANDLE,
     }
 
@@ -416,7 +606,7 @@ mod win_job {
     unsafe impl Sync for WindowsJobGuard {}
 
     impl WindowsJobGuard {
-        pub(super) fn assign(process_handle: *mut c_void) -> Option<Self> {
+        pub(crate) fn assign(process_handle: *mut c_void) -> Option<Self> {
             unsafe {
                 let job = CreateJobObjectW(null_mut(), null_mut());
                 if job.is_null() {
@@ -688,7 +878,7 @@ pub(crate) fn worktree_list_sync(cwd: &Path) -> Option<Vec<jbgit_core::WorktreeI
     if version.is_some_and(|v| v >= jbgit_core::GitVersion::WORKTREE_LIST_Z) {
         cmd.arg("-z");
     }
-    let out = cmd.output().ok()?;
+    let out = crate::stage_process::probe(cmd, std::time::Duration::from_secs(10)).ok()?;
     out.status
         .success()
         .then(|| jbgit_core::parse_worktree_list_porcelain(&out.stdout))
@@ -787,16 +977,17 @@ pub fn detect_git_executable(configured: Option<&str>) -> Result<GitExecutableIn
     let git_bin = find_git_executable_with_override(configured)?;
     let mut cmd = non_interactive_std_command(&git_bin, None);
     cmd.arg("--version");
-    let output = cmd.output().map_err(|e| {
-        if explicit {
-            EngineError::InvalidGitExecutable {
-                path: git_bin.clone(),
-                detail: e.to_string(),
+    let output =
+        crate::stage_process::probe(cmd, std::time::Duration::from_secs(5)).map_err(|e| {
+            if explicit {
+                EngineError::InvalidGitExecutable {
+                    path: git_bin.clone(),
+                    detail: e.to_string(),
+                }
+            } else {
+                EngineError::GitNotFound
             }
-        } else {
-            EngineError::GitNotFound
-        }
-    })?;
+        })?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
         return Err(if explicit {
@@ -1082,6 +1273,105 @@ mod tests {
         );
     }
 
+    #[test]
+    fn git_version_probe_rejects_a_hanging_executable() {
+        let dir = tempfile::tempdir().unwrap();
+        let wrapper = dir
+            .path()
+            .join(if cfg!(windows) { "git.cmd" } else { "git" });
+        #[cfg(windows)]
+        std::fs::write(&wrapper, "@echo off\r\npowershell.exe -NoProfile -Command Start-Sleep 10\r\necho git version 2.45.1\r\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::write(&wrapper, "#!/bin/sh\nsleep 10\necho git version 2.45.1\n").unwrap();
+            std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let start = Instant::now();
+        let result = GitCliExecutor::detect_with_executable(wrapper.to_str());
+        assert!(
+            matches!(result, Err(EngineError::InvalidGitExecutable { .. })),
+            "{result:?}"
+        );
+        assert!(start.elapsed() < std::time::Duration::from_secs(9));
+    }
+
+    #[tokio::test]
+    async fn cli_requires_delivery_on_success_but_keeps_git_failure_diagnostics() {
+        let tmp = tempfile::tempdir().unwrap();
+        let exec = GitCliExecutor::detect().unwrap();
+        for arg in ["bad-git-subcommand-for-stdin-test", "--version"] {
+            let result = exec
+                .execute(
+                    CliCommand {
+                        id: 1,
+                        workdir: tmp.path(),
+                        git_dir: tmp.path(),
+                        args: &[arg.into()],
+                        stdin_payload: Some(&vec![1; 4_000_000]),
+                        is_read_only: true,
+                        env: &[],
+                    },
+                    |_| {},
+                )
+                .await;
+            if arg == "--version" {
+                assert!(
+                    matches!(result, Err(EngineError::Io(ref e)) if e.kind()==std::io::ErrorKind::BrokenPipe),
+                    "{result:?}"
+                );
+            } else {
+                let out = result.unwrap();
+                assert_ne!(out.exit_code, 0);
+                assert!(out.stderr_lines.iter().any(|line| line.contains(arg)));
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn cli_deadline_covers_blocked_stdin_and_descendants() {
+        let dir = tempfile::tempdir().unwrap();
+        let cwd = dir.path().to_owned();
+        let exec = GitCliExecutor::detect().unwrap();
+        let task = tokio::spawn(async move {
+            let args = [
+                "-c".into(),
+                "alias.waitall=!echo ready > ready; sleep 2; echo leaked > orphan".into(),
+                "waitall".into(),
+            ];
+            exec.execute(
+                CliCommand {
+                    id: 12,
+                    workdir: &cwd,
+                    git_dir: &cwd,
+                    args: &args,
+                    stdin_payload: Some(&vec![1; 4_000_000]),
+                    is_read_only: true,
+                    env: &[],
+                },
+                |_| {},
+            )
+            .await
+        });
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while !dir.path().join("ready").exists() {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        tokio::time::pause();
+        tokio::time::advance(std::time::Duration::from_secs(3601)).await;
+        tokio::time::resume();
+        let result = task.await.unwrap();
+        assert!(
+            matches!(result, Err(EngineError::Io(ref e)) if e.kind() == std::io::ErrorKind::TimedOut),
+            "{result:?}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(2200)).await;
+        assert!(!dir.path().join("orphan").exists());
+    }
+
     #[tokio::test]
     async fn execute_drop_kills_child_and_aborts_stdin_writer() {
         let dir = tempfile::tempdir().unwrap();
@@ -1092,6 +1382,7 @@ mod tests {
         let guard = AbortOnDrop(Some(tokio::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_secs(30)).await;
             let _ = tx.send(());
+            Ok(())
         })));
         drop(guard);
         tokio::time::sleep(std::time::Duration::from_millis(30)).await;

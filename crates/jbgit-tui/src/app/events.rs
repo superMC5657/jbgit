@@ -306,13 +306,6 @@ impl AppState {
                 let prev_ongoing = self.ongoing_kind();
                 let head_changed = prev_head.is_some() && prev_head != snapshot.head_oid;
                 let shallow_changed = prev_is_shallow.is_some_and(|was| was != snapshot.is_shallow);
-                if self.log.branches.settings_path.is_none()
-                    && !snapshot.common_dir.as_os_str().is_empty()
-                {
-                    self.log
-                        .branches
-                        .load_settings(snapshot.common_dir.join("jbgit-branches-panel"));
-                }
                 self.stage_workbench
                     .on_repo_snapshot_loaded(&snapshot, head_changed, &mut effects);
                 self.log.graph.on_snapshot_loaded();
@@ -832,6 +825,8 @@ impl AppState {
                 }
             }
             EngineEvent::StageStatusLoaded { .. }
+            | EngineEvent::CommitFilesLoaded { .. }
+            | EngineEvent::WorktreeWriteCompleted { .. }
             | EngineEvent::StageFileDiffLoaded { .. }
             | EngineEvent::AmendPreviewLoaded { .. }
             | EngineEvent::CommitPrecheckLoaded { .. }

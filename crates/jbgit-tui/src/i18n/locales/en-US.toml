@@ -1389,6 +1389,7 @@ yesterday = "Yesterday"
 days_ago = "{n}d ago"
 
 [toast]
+index_recovery = "Commit created. Do not retry. Review the recovery index before continuing."
 linear_bek_expanded = "Expanded LinearBek merge {short}"
 ongoing_in_progress = "Finish or abort the ongoing Git operation first"
 repo_clone_cancelled = "Repository clone cancelled"

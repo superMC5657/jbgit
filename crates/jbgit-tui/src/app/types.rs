@@ -971,8 +971,11 @@ pub enum Effect {
         remove_from_index: bool,
     },
     WriteWorktreeBuffer {
+        request_id: u64,
         path: String,
-        new_local_bytes: Vec<u8>,
+        file_mode: u32,
+        expected: Option<Vec<u8>>,
+        new_local_bytes: Option<Vec<u8>>,
     },
     StageTargets(Vec<jbgit_core::StageTarget>),
     StageAllTracked,

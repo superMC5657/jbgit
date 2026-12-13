@@ -173,15 +173,9 @@ pub fn load_stage_status_with_config_sync(
             }
 
             if st.contains(Status::WT_NEW) {
-                let wt_path = entry
-                    .index_to_workdir()
-                    .and_then(|d| {
-                        d.new_file()
-                            .path()
-                            .or_else(|| d.old_file().path())
-                            .map(|p| p.to_string_lossy().replace('\\', "/"))
-                    })
-                    .unwrap_or(fallback_path);
+                // Git already uses '/' separators. On Unix a backslash is
+                // part of a filename, including at the end of a leaf.
+                let wt_path = entry.path()?.to_owned();
                 snap.untracked.push(StageEntry {
                     path: wt_path,
                     old_path: None,

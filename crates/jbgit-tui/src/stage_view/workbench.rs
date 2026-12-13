@@ -61,7 +61,8 @@ pub const DRAFT_DEBOUNCE: Duration = Duration::from_millis(300);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RollbackUndoEntry {
     pub path: String,
-    pub prev_local_bytes: Vec<u8>,
+    pub file_mode: u32,
+    pub prev_local_bytes: Option<Vec<u8>>,
     pub post_rollback_bytes: Vec<u8>,
 }
 
@@ -170,6 +171,21 @@ struct StageSyntaxCtx<'a> {
 }
 
 #[derive(Debug)]
+enum PendingRollback {
+    Apply(RollbackUndoEntry, String),
+    Undo(String),
+}
+
+impl PendingRollback {
+    fn path(&self) -> &str {
+        match self {
+            Self::Apply(entry, _) => &entry.path,
+            Self::Undo(path) => path,
+        }
+    }
+}
+
+#[derive(Debug)]
 pub struct CommitWorkbench {
     tree_opts: StageTreeOptions,
     collapsed: FxHashSet<String>,
@@ -199,6 +215,8 @@ pub struct CommitWorkbench {
     diff_cache: LruCache<StageDiffKey, Arc<ThreeDocStageDiff>>,
     diff_syntax_cache: LruCache<StageDiffKey, Arc<HighlightedDiff>>,
     rollback_undo_stack: Vec<RollbackUndoEntry>,
+    pending_rollback: Option<PendingRollback>,
+    rollback_id: u64,
     bracket_jump_at: Option<Instant>,
 
     editor: CommitMessageEditor,
@@ -226,6 +244,7 @@ pub struct CommitWorkbench {
     empty_message_error: bool,
     commit_history: Vec<String>,
     history_path: Option<PathBuf>,
+    history_dirty: bool,
     history_seq: u64,
     history_io: Arc<DraftPersistence>,
     draft_path: Option<PathBuf>,
@@ -271,6 +290,8 @@ impl Default for CommitWorkbench {
             diff_cache: LruCache::new(STAGE_DIFF_CACHE_CAPACITY),
             diff_syntax_cache: LruCache::new(STAGE_DIFF_CACHE_CAPACITY),
             rollback_undo_stack: Vec::new(),
+            pending_rollback: None,
+            rollback_id: 0,
             bracket_jump_at: None,
             editor: CommitMessageEditor::default(),
             amend: false,
@@ -296,6 +317,7 @@ impl Default for CommitWorkbench {
             empty_message_error: false,
             commit_history: Vec::new(),
             history_path: None,
+            history_dirty: false,
             history_seq: 0,
             history_io: Arc::default(),
             draft_path: None,
@@ -981,26 +1003,40 @@ impl CommitWorkbench {
         });
     }
 
+    #[cfg(test)]
     pub fn load_draft(&mut self, path: PathBuf) {
+        self.restore_draft(std::fs::read_to_string(&path).ok());
+        self.draft_path = Some(path);
+    }
+
+    pub(crate) fn bind_draft_dir(&mut self, git_dir: &std::path::Path) {
+        if self.draft_path.is_none() {
+            self.draft_path = Some(git_dir.join("jbgit-commit-draft"));
+            if self.draft_dirty {
+                self.flush_draft_async();
+            }
+        }
+    }
+
+    fn restore_draft(&mut self, draft: Option<String>) {
         if self.editor.is_empty()
-            && let Ok(raw) = std::fs::read_to_string(&path)
+            && !self.amend
+            && !self.draft_dirty
+            && self.draft_seq == 0
+            && let Some(raw) = draft
             && !raw.trim().is_empty()
         {
             self.editor.set_text(&raw);
             self.editor_from_draft = true;
         }
-        self.draft_path = Some(path);
     }
 
     /// Records a commit-message edit; the draft is written [`DRAFT_DEBOUNCE`]
     /// after the last edit by [`Self::flush_draft_due`] on a background thread.
     pub fn mark_draft_dirty(&mut self, now: Instant) {
         self.editor_from_draft = false;
-        if self.draft_path.is_none() {
-            return;
-        }
         self.draft_dirty = true;
-        self.draft_save_deadline = Some(now + DRAFT_DEBOUNCE);
+        self.draft_save_deadline = self.draft_path.as_ref().map(|_| now + DRAFT_DEBOUNCE);
     }
 
     fn draft_contents(&self) -> Option<String> {
@@ -1082,17 +1118,22 @@ impl CommitWorkbench {
         }
     }
 
-    pub fn load_history(&mut self, path: PathBuf) {
-        if let Ok(raw) = std::fs::read_to_string(&path) {
-            self.commit_history = raw
+    fn restore_history(&mut self, history: Option<String>) {
+        if let Some(raw) = history {
+            let mut seen: FxHashSet<_> = self.commit_history.iter().cloned().collect();
+            for message in raw
                 .split("\n---\n")
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .take(MAX_COMMIT_HISTORY)
-                .map(ToString::to_string)
-                .collect();
+            {
+                if self.commit_history.len() >= MAX_COMMIT_HISTORY {
+                    break;
+                }
+                if seen.insert(message.to_owned()) {
+                    self.commit_history.push(message.to_owned());
+                }
+            }
         }
-        self.history_path = Some(path);
     }
 
     pub fn push_history(&mut self, message: &str) {
@@ -1103,7 +1144,15 @@ impl CommitWorkbench {
         self.commit_history.retain(|m| m != &trimmed);
         self.commit_history.insert(0, trimmed);
         self.commit_history.truncate(MAX_COMMIT_HISTORY);
-        if let Some(path) = self.history_path.clone() {
+        self.history_dirty = true;
+        self.flush_history();
+    }
+
+    fn flush_history(&mut self) {
+        if self.history_dirty
+            && let Some(path) = self.history_path.clone()
+        {
+            self.history_dirty = false;
             let serialized = self.commit_history.join("\n---\n");
             self.history_seq += 1;
             let seq = self.history_seq;
@@ -1519,26 +1568,43 @@ impl CommitWorkbench {
 
     pub fn clear_rollback_undo(&mut self) {
         self.rollback_undo_stack.clear();
+        self.pending_rollback = None;
     }
 
     pub fn clear_rollback_undo_for_path(&mut self, path: &str) {
         self.rollback_undo_stack.retain(|e| e.path != path);
+        if self
+            .pending_rollback
+            .as_ref()
+            .is_some_and(|p| p.path() == path)
+        {
+            self.pending_rollback = None;
+        }
     }
 
     pub fn clear_rollback_undo_for_targets(&mut self, targets: &[StageTarget]) {
-        self.rollback_undo_stack.retain(|e| {
-            !targets.iter().any(|t| {
-                t.path == e.path
-                    || t.old_path.as_deref() == Some(e.path.as_str())
-                    || e.path
-                        .starts_with(&format!("{}/", t.path.trim_end_matches('/')))
+        let affected = |path: &str| {
+            targets.iter().any(|t| {
+                t.path == path
+                    || t.old_path.as_deref() == Some(path)
+                    || path
+                        .strip_prefix(t.path.trim_end_matches('/'))
+                        .is_some_and(|p| p.starts_with('/'))
             })
-        });
+        };
+        self.rollback_undo_stack.retain(|e| !affected(&e.path));
+        if self
+            .pending_rollback
+            .as_ref()
+            .is_some_and(|p| affected(p.path()))
+        {
+            self.pending_rollback = None;
+        }
     }
 
     pub fn on_git_op_succeeded(&mut self) {
         self.invalidate_all_diff_caches();
-        self.rollback_undo_stack.clear();
+        self.clear_rollback_undo();
         self.pending_select_immediate = true;
     }
 
@@ -1553,7 +1619,8 @@ impl CommitWorkbench {
         effects: &mut Vec<Effect>,
     ) {
         if self.history_path.is_none() && !snapshot.common_dir.as_os_str().is_empty() {
-            self.load_history(snapshot.common_dir.join("jbgit-commit-history"));
+            self.history_path = Some(snapshot.common_dir.join("jbgit-commit-history"));
+            self.flush_history();
             // Per working tree (`git_dir` == `common_dir` for the main one):
             // linked worktrees each keep their own draft.
             let draft_dir = if snapshot.git_dir.as_os_str().is_empty() {
@@ -1561,10 +1628,10 @@ impl CommitWorkbench {
             } else {
                 &snapshot.git_dir
             };
-            self.load_draft(draft_dir.join("jbgit-commit-draft"));
+            self.bind_draft_dir(draft_dir);
         }
         if head_changed {
-            self.rollback_undo_stack.clear();
+            self.clear_rollback_undo();
             if !self.amend {
                 self.amend_preview = None;
             }
@@ -1813,6 +1880,43 @@ impl CommitWorkbench {
         ctx: &mut CommitContext<'_>,
     ) -> Option<EngineEvent> {
         match event {
+            EngineEvent::CommitFilesLoaded { draft, history } => {
+                self.restore_draft(draft);
+                self.restore_history(history);
+                None
+            }
+            EngineEvent::WorktreeWriteCompleted { request_id, result } => {
+                if request_id != self.rollback_id {
+                    return None;
+                }
+                let pending = self.pending_rollback.take()?;
+                if let Err(msg) = result {
+                    self.invalidate_diff_cache_for_path(pending.path());
+                    self.pending_select_immediate = true;
+                    return Some(EngineEvent::Error(msg));
+                }
+                match pending {
+                    PendingRollback::Apply(entry, notice) => {
+                        self.invalidate_diff_cache_for_path(&entry.path);
+                        self.rollback_undo_stack.push(entry);
+                        *ctx.status_notice = Some(notice);
+                    }
+                    PendingRollback::Undo(path) => {
+                        self.invalidate_diff_cache_for_path(&path);
+                        if self
+                            .rollback_undo_stack
+                            .last()
+                            .is_some_and(|e| e.path == path)
+                        {
+                            self.rollback_undo_stack.pop();
+                        }
+                        *ctx.status_notice =
+                            Some(ctx.i18n.t_fmt("toast.undid_rollback", &[("path", &path)]));
+                    }
+                }
+                self.pending_select_immediate = true;
+                None
+            }
             EngineEvent::StageStatusLoaded { status, epoch } => {
                 if !request_slots.accept(RequestSlotId::StageStatus, epoch) {
                     return None;
@@ -1956,7 +2060,7 @@ impl CommitWorkbench {
                 self.commit_in_progress = false;
                 if outcome.success {
                     self.invalidate_all_diff_caches();
-                    self.rollback_undo_stack.clear();
+                    self.clear_rollback_undo();
                     self.pending_select_immediate = true;
                     let was_amend = self.amend;
                     let committed_msg = self.editor.text();
@@ -1980,9 +2084,23 @@ impl CommitWorkbench {
                     };
                     self.last_commit_banner = Some(CommitBanner {
                         summary: localized_summary.clone(),
-                        can_undo: true,
+                        can_undo: outcome.error_output.is_none(),
                     });
-                    *ctx.status_notice = Some(localized_summary);
+                    *ctx.status_notice = Some(localized_summary.clone());
+                    if let Some(warning) = outcome.error_output {
+                        ctx.modals.push(ModalLayer::Dialog(Box::new(Dialog::Choice(
+                            ChoiceDialog::confirm_with_default(
+                                localized_summary,
+                                vec![ctx.i18n.t("toast.index_recovery").to_string(), warning],
+                                ctx.i18n.ok(),
+                                ctx.i18n.close(),
+                                false,
+                                true,
+                                vec![],
+                            ),
+                        ))));
+                        return None;
+                    }
                     if outcome.and_push {
                         // Forward `CommitCompleted` to `AppState` so it opens the full PushDialog.
                         return Some(EngineEvent::CommitCompleted(outcome));
@@ -2004,7 +2122,7 @@ impl CommitWorkbench {
                 None
             }
             EngineEvent::UndoCommitCompleted { restored_message } => {
-                self.rollback_undo_stack.clear();
+                self.clear_rollback_undo();
                 self.last_commit_banner = None;
                 self.set_amend_preview(None);
                 let editor_is_only_template = self
@@ -2472,43 +2590,17 @@ impl CommitWorkbench {
                 }
             }
             Action::StageDiffUndoRollback => {
-                if let Some(entry) = self.rollback_undo_stack.pop() {
-                    let diff_mismatch = self.current_diff.as_fresh().is_some_and(|d| {
-                        d.key.path == entry.path && d.local_bytes != entry.post_rollback_bytes
-                    });
-                    let disk_mismatch = ctx
-                        .snap
-                        .filter(|s| !s.workdir.as_os_str().is_empty())
-                        .is_some_and(|s| {
-                            let full = s.workdir.join(&entry.path);
-                            match std::fs::read(&full) {
-                                Ok(bytes) => bytes != entry.post_rollback_bytes,
-                                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                                    !entry.post_rollback_bytes.is_empty()
-                                        && self.status.as_ref().is_some_and(|st| {
-                                            st.unstaged.iter().any(|item| {
-                                                item.path == entry.path
-                                                    && item.kind
-                                                        == jbgit_core::FileStatusKind::Deleted
-                                            })
-                                        })
-                                }
-                                Err(_) => true,
-                            }
-                        });
-                    if diff_mismatch || disk_mismatch {
-                        self.rollback_undo_stack.retain(|e| e.path != entry.path);
-                        return true;
-                    }
-                    self.invalidate_diff_cache_for_path(&entry.path);
-                    self.pending_select_immediate = true;
-                    *ctx.status_notice = Some(
-                        ctx.i18n
-                            .t_fmt("toast.undid_rollback", &[("path", &entry.path)]),
-                    );
+                if self.pending_rollback.is_none()
+                    && let Some(entry) = self.rollback_undo_stack.last()
+                {
+                    self.pending_rollback = Some(PendingRollback::Undo(entry.path.clone()));
+                    self.rollback_id = self.rollback_id.wrapping_add(1);
                     ctx.effects.push(Effect::WriteWorktreeBuffer {
-                        path: entry.path,
-                        new_local_bytes: entry.prev_local_bytes,
+                        request_id: self.rollback_id,
+                        path: entry.path.clone(),
+                        file_mode: entry.file_mode,
+                        expected: Some(entry.post_rollback_bytes.clone()),
+                        new_local_bytes: entry.prev_local_bytes.clone(),
                     });
                 }
             }
@@ -2648,6 +2740,13 @@ impl CommitWorkbench {
             *ctx.status_notice = Some(ctx.i18n.t(key).to_string());
             return;
         }
+        if self
+            .pending_rollback
+            .as_ref()
+            .is_some_and(|pending| pending.path() == diff.key.path)
+        {
+            return;
+        }
         match op {
             StageDiffOp::Stage if !sel.staged_side => {
                 let new_staged = diff.tracker.stage_lines(&sel);
@@ -2680,17 +2779,20 @@ impl CommitWorkbench {
                         Some(ctx.i18n.t("toast.untracked_rollback_disabled").to_string());
                     return;
                 }
+                if self.pending_rollback.is_some() {
+                    return;
+                }
                 let new_local = diff.tracker.rollback_lines(&sel);
-                self.rollback_undo_stack.push(RollbackUndoEntry {
+                let expected = diff.local_exists.then(|| diff.local_bytes.clone());
+                let entry = RollbackUndoEntry {
                     path: diff.key.path.clone(),
-                    prev_local_bytes: diff.local_bytes.clone(),
+                    file_mode: diff.file_mode,
+                    prev_local_bytes: expected.clone(),
                     post_rollback_bytes: new_local.clone(),
-                });
+                };
                 self.visual_anchor_row = None;
-                self.invalidate_diff_cache_for_path(&diff.key.path);
-                self.pending_select_immediate = true;
                 let undo_key = ctx.undo_rollback_key.as_deref();
-                *ctx.status_notice = Some(match undo_key {
+                let notice = match undo_key {
                     Some(key) => {
                         let toast_key = if whole_hunk {
                             "toast.rolled_back_hunk"
@@ -2708,10 +2810,15 @@ impl CommitWorkbench {
                         };
                         ctx.i18n.t_fmt(toast_key, &[("path", &diff.key.path)])
                     }
-                });
+                };
+                self.pending_rollback = Some(PendingRollback::Apply(entry, notice));
+                self.rollback_id = self.rollback_id.wrapping_add(1);
                 ctx.effects.push(Effect::WriteWorktreeBuffer {
+                    request_id: self.rollback_id,
                     path: diff.key.path.clone(),
-                    new_local_bytes: new_local,
+                    file_mode: diff.file_mode,
+                    expected,
+                    new_local_bytes: Some(new_local),
                 });
             }
             _ => {}

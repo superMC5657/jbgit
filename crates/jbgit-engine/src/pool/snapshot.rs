@@ -267,9 +267,11 @@ pub(crate) fn load_conflict_document_sync(
             }));
         }
 
-        let worktree_file_type = std::fs::symlink_metadata(&full_path)
-            .ok()
-            .map(|m| m.file_type());
+        let worktree_file_type = match std::fs::symlink_metadata(&full_path) {
+            Ok(m) => Some(m.file_type()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e.into()),
+        };
         if worktree_file_type.is_some_and(|ft| ft.is_dir()) {
             return Ok(LoadedConflict::Special(SpecialConflictInfo {
                 path: path.to_string(),
@@ -301,7 +303,7 @@ pub(crate) fn load_conflict_document_sync(
         };
         let worktree_checked =
             if worktree_file_type.is_some_and(|ft| ft.is_file() || ft.is_symlink()) {
-                match crate::blob_reader::read_worktree_path(&location.workdir, path) {
+                match crate::blob_reader::read_worktree_path(&location.workdir, path)? {
                     crate::blob_reader::CheckedBlob::Loaded {
                         is_binary: true, ..
                     }

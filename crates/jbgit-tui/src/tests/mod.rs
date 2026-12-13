@@ -232,6 +232,20 @@ pub(super) struct TestSession {
 }
 
 impl TestSession {
+    fn complete_rollback(&mut self) {
+        let request_id = self
+            .take_requests()
+            .into_iter()
+            .find_map(|(r, _)| match r {
+                TaskRequest::WriteWorktreeBuffer { request_id, .. } => Some(request_id),
+                _ => None,
+            })
+            .expect("rollback request");
+        self.deliver_engine_event(EngineEvent::WorktreeWriteCompleted {
+            request_id,
+            result: Ok(()),
+        });
+    }
     pub(super) fn new(state: AppState) -> Self {
         let clock = Instant::now();
         Self {

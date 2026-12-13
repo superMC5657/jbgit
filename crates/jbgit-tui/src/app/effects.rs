@@ -181,11 +181,17 @@ pub fn execute_effects_with_host(
                         });
                     }
                     Effect::WriteWorktreeBuffer {
+                        request_id,
                         path,
+                        file_mode,
+                        expected,
                         new_local_bytes,
                     } => {
                         let _ = handle.dispatch(TaskRequest::WriteWorktreeBuffer {
+                            request_id,
                             path,
+                            file_mode,
+                            expected,
                             new_local_bytes,
                         });
                     }

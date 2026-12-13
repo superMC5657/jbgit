@@ -9,8 +9,10 @@ pub(crate) mod ops;
 pub mod pool;
 pub mod probe;
 pub mod stage;
+mod stage_process;
 pub mod supervisor;
 pub(crate) mod watcher;
+mod worktree_write;
 
 pub use cli::{
     GitExecutableInfo, configured_git_executable, detect_git_executable,

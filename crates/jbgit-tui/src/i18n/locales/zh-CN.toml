@@ -1389,6 +1389,7 @@ yesterday = "昨天"
 days_ago = "{n}天前"
 
 [toast]
+index_recovery = "提交已创建，请勿重复提交。继续操作前请检查保留的恢复索引。"
 linear_bek_expanded = "已展开 LinearBek 合并提交 {short}"
 ongoing_in_progress = "请先完成或中止当前正在进行的 Git 操作"
 repo_clone_cancelled = "已取消克隆仓库"

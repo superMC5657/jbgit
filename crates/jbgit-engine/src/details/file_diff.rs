@@ -23,16 +23,16 @@ pub(super) fn read_new_bytes_checked(
     repo: &Repository,
     key: &DetailsKey,
     item: &ResolvedChange,
-) -> CheckedBlob {
+) -> std::io::Result<CheckedBlob> {
     if key.mode == DetailsMode::CompareWithLocal
         && item.new_oid.is_zero()
         && item.kind != FileStatusKind::Deleted
     {
-        return repo
-            .workdir()
-            .map_or(CheckedBlob::Missing, |w| read_worktree_path(w, &item.path));
+        return repo.workdir().map_or(Ok(CheckedBlob::Missing), |w| {
+            read_worktree_path(w, &item.path)
+        });
     }
-    read_blob(repo, item.new_oid, item.new_mode)
+    Ok(read_blob(repo, item.new_oid, item.new_mode))
 }
 
 pub(super) fn imara_line_stats(
@@ -332,9 +332,9 @@ pub fn load_file_diff_with_oids_sync(
                         read_tree_path(repo, &base_tree, lookup_old)
                     }
                 };
-                let new = repo
-                    .workdir()
-                    .map_or(CheckedBlob::Missing, |w| read_worktree_path(w, &key.path));
+                let new = repo.workdir().map_or(Ok(CheckedBlob::Missing), |w| {
+                    read_worktree_path(w, &key.path)
+                })?;
                 let eff_new_mode = effective_worktree_mode(repo, new.mode(), old.mode());
                 let mc = FileModeChange::from_modes(old.mode(), eff_new_mode);
                 return populate_file_diff(out, old, new, mc, lfs_filter, context_lines, token);
@@ -418,7 +418,7 @@ pub fn load_file_diff_with_oids_sync(
         } else {
             read_blob(repo, item.old_oid, item.old_mode)
         };
-        let new = read_new_bytes_checked(repo, &key.details, &item);
+        let new = read_new_bytes_checked(repo, &key.details, &item)?;
         let eff_new_mode = if key.details.mode == DetailsMode::CompareWithLocal {
             effective_worktree_mode(repo, new.mode(), old.mode())
         } else {

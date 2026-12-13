@@ -895,6 +895,55 @@ fn input_dialog_ctrl_a_select_all_clears_and_replaces() {
     }
 }
 
+#[test]
+fn rollback_restores_deleted_executable_with_index_mode() {
+    let build_diff = || {
+        let base = b"line 1\nline 2\nline 3\n";
+        let local = b"";
+        let tracker = StageLineTracker::new(base, base, local);
+        let (hunks, is_truncated) =
+            tracker.build_interactive_hunks(false, DiffContext::Three, 1000);
+        Arc::new(ThreeDocStageDiff {
+            key: StageDiffKey {
+                path: "src/app.rs".into(),
+                old_path: None,
+                side: StageDiffSide::Unstaged,
+                context: DiffContext::Three,
+                whitespace: WhitespaceMode::Default,
+            },
+            vcs_exists: true,
+            staged_exists: true,
+            local_exists: false,
+            vcs_bytes: base.to_vec(),
+            staged_bytes: base.to_vec(),
+            local_bytes: local.to_vec(),
+            file_mode: 0o100755,
+            mode_change: None,
+            is_symlink: false,
+            is_binary: false,
+            binary: None,
+            is_conflicted: false,
+            submodule: None,
+            lfs: None,
+            tracker,
+            hunks,
+            is_truncated,
+            is_too_large: false,
+        })
+    };
+    let mut ts = zh_session_with_snapshot(snapshot());
+    ts.dispatch(Action::SwitchTab(WorkspaceTab::Commit));
+    ts.state_mut()
+        .stage_workbench
+        .set_diff_for_test(Some(build_diff()));
+    ts.dispatch(Action::StageDiffRollbackSelection);
+    assert!(ts.take_requests().iter().any(|(req, _)| matches!(req,
+        TaskRequest::WriteWorktreeBuffer {
+            expected: None, file_mode: 0o100755, new_local_bytes: Some(bytes), ..
+        } if bytes == b"line 1\nline 2\nline 3\n"
+    )));
+}
+
 /// P3-04c: Rolling back a whole hunk (non-visual `d` or hunk button) shows
 /// `toast.rolled_back_hunk` (`选中代码块`), while visual line selection rollback shows
 /// `toast.rolled_back_lines` (`选中行`).
@@ -935,6 +984,41 @@ fn stage_diff_rollback_toast_distinguishes_hunk_from_visual_line_selection() {
         })
     };
 
+    // A commit can invalidate the pending rollback before its ack arrives.
+    let mut delayed = zh_session_with_snapshot(snapshot());
+    delayed.dispatch(Action::SwitchTab(WorkspaceTab::Commit));
+    delayed
+        .state_mut()
+        .stage_workbench
+        .set_diff_for_test(Some(build_diff()));
+    delayed.dispatch(Action::StageDiffRollbackSelection);
+    assert!(
+        delayed
+            .take_requests()
+            .iter()
+            .any(|(r, _)| matches!(r, TaskRequest::WriteWorktreeBuffer { .. }))
+    );
+    delayed.deliver_engine_event(EngineEvent::CommitCompleted(jbgit_engine::CommitOutcome {
+        success: true,
+        commit_oid: Some(oid(5)),
+        short_sha: Some("0505050".into()),
+        summary: "Committed".into(),
+        error_output: None,
+        and_push: false,
+        preserved_message: None,
+    }));
+    delayed.deliver_engine_event(EngineEvent::WorktreeWriteCompleted {
+        request_id: 1,
+        result: Ok(()),
+    });
+    delayed.dispatch(Action::StageDiffUndoRollback);
+    assert!(
+        !delayed
+            .take_requests()
+            .iter()
+            .any(|(r, _)| matches!(r, TaskRequest::WriteWorktreeBuffer { .. }))
+    );
+
     // 1. Non-visual mode rollback (`d` -> StageDiffRollbackSelection) -> whole hunk toast.
     let mut ts = zh_session_with_snapshot(snapshot());
     ts.dispatch(Action::SwitchTab(WorkspaceTab::Commit));
@@ -942,6 +1026,14 @@ fn stage_diff_rollback_toast_distinguishes_hunk_from_visual_line_selection() {
         .stage_workbench
         .set_diff_for_test(Some(build_diff()));
     ts.dispatch(Action::StageDiffRollbackSelection);
+    assert!(
+        !ts.state()
+            .status_notice
+            .as_deref()
+            .unwrap_or_default()
+            .contains("选中代码块")
+    );
+    ts.complete_rollback();
     let hunk_notice = ts.state().status_notice.clone().unwrap_or_default();
     assert!(
         hunk_notice.contains("选中代码块"),
@@ -956,6 +1048,11 @@ fn stage_diff_rollback_toast_distinguishes_hunk_from_visual_line_selection() {
     ts.dispatch(Action::StageDiffMoveCursor(2));
     ts.dispatch(Action::StageDiffToggleVisual);
     ts.dispatch(Action::StageDiffRollbackSelection);
+    ts.deliver_engine_event(EngineEvent::WorktreeWriteCompleted {
+        request_id: 1,
+        result: Err("late reply".into()),
+    });
+    ts.complete_rollback();
     let lines_notice = ts.state().status_notice.clone().unwrap_or_default();
     assert!(
         lines_notice.contains("选中行"),
@@ -983,6 +1080,7 @@ prepend_keymap = [
         .stage_workbench
         .set_diff_for_test(Some(build_diff()));
     ts.dispatch(Action::StageDiffRollbackSelection);
+    ts.complete_rollback();
     let rebound_notice = ts.state().status_notice.clone().unwrap_or_default();
     assert!(
         rebound_notice.contains("Alt+Z") && !rebound_notice.contains("Ctrl+Z"),
@@ -1003,6 +1101,7 @@ prepend_keymap = [
         .stage_workbench
         .set_diff_for_test(Some(build_diff()));
     ts.dispatch(Action::StageDiffRollbackSelection);
+    ts.complete_rollback();
     let no_key_notice = ts.state().status_notice.clone().unwrap_or_default();
     assert!(
         no_key_notice.contains("选中代码块")

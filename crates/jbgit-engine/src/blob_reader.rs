@@ -257,25 +257,28 @@ pub(crate) fn read_index_entry(repo: &Repository, rel_path: &str) -> (CheckedBlo
     (CheckedBlob::Missing, is_conflicted)
 }
 
-pub(crate) fn read_worktree_path(workdir: &Path, rel_path: &str) -> CheckedBlob {
+pub(crate) fn read_worktree_path(workdir: &Path, rel_path: &str) -> std::io::Result<CheckedBlob> {
     let full = workdir.join(rel_path);
-    let Ok(meta) = fs::symlink_metadata(&full) else {
-        return CheckedBlob::Missing;
+    let unreadable = |err: std::io::Error| {
+        std::io::Error::new(err.kind(), format!("Cannot read '{rel_path}': {err}"))
+    };
+    let meta = match fs::symlink_metadata(&full) {
+        Ok(meta) => meta,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(CheckedBlob::Missing),
+        Err(err) => return Err(unreadable(err)),
     };
     if meta.file_type().is_symlink() {
-        let Ok(bytes) = read_symlink_target_bytes(&full) else {
-            return CheckedBlob::Missing;
-        };
-        return CheckedBlob::Loaded {
+        let bytes = read_symlink_target_bytes(&full).map_err(unreadable)?;
+        return Ok(CheckedBlob::Loaded {
             bytes,
             mode: Some(GIT_MODE_SYMLINK),
             is_binary: false,
             is_symlink: true,
             oid: None,
-        };
+        });
     }
     if meta.file_type().is_dir() {
-        return CheckedBlob::Missing;
+        return Ok(CheckedBlob::Missing);
     }
 
     #[cfg(unix)]
@@ -291,21 +294,19 @@ pub(crate) fn read_worktree_path(workdir: &Path, rel_path: &str) -> CheckedBlob 
     let mode = Some(GIT_MODE_REGULAR);
 
     if meta.len() > MAX_DIFF_FILE_BYTES as u64 {
-        return CheckedBlob::TooLarge {
+        return Ok(CheckedBlob::TooLarge {
             mode,
             size: Some(meta.len()),
             oid: None,
-        };
+        });
     }
-    let Ok(bytes) = fs::read(&full) else {
-        return CheckedBlob::Missing;
-    };
+    let bytes = fs::read(&full).map_err(unreadable)?;
     if bytes.len() > MAX_DIFF_FILE_BYTES {
-        return CheckedBlob::TooLarge {
+        return Ok(CheckedBlob::TooLarge {
             mode,
             size: Some(bytes.len() as u64),
             oid: None,
-        };
+        });
     }
     let is_binary = is_binary_bytes(&bytes);
     let oid = if is_binary {
@@ -315,11 +316,11 @@ pub(crate) fn read_worktree_path(workdir: &Path, rel_path: &str) -> CheckedBlob 
     } else {
         None
     };
-    CheckedBlob::Loaded {
+    Ok(CheckedBlob::Loaded {
         bytes,
         mode,
         is_binary,
         is_symlink: false,
         oid,
-    }
+    })
 }

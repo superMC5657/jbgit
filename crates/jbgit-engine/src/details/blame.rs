@@ -340,7 +340,7 @@ fn precheck_blame_target(location: &RepoLocation, key: &BlameKey) -> Result<(), 
             let tree = commit.tree()?;
             Ok(read_tree_path(repo, &tree, &key.path))
         })?,
-        None => read_worktree_path(&location.workdir, &key.path),
+        None => read_worktree_path(&location.workdir, &key.path)?,
     };
 
     match checked {

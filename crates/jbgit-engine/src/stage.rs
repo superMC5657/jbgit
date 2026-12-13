@@ -1,7 +1,7 @@
+use crate::stage_process;
 use std::fs;
 use std::io::Write;
 use std::path::{Component, Path};
-use std::process::Stdio;
 
 use git2::build::CheckoutBuilder;
 use git2::{
@@ -284,7 +284,7 @@ pub fn detect_crlf_commit_problem_sync(
                 continue;
             }
             let blob = if from_workdir {
-                read_worktree_path(&location.workdir, &path)
+                read_worktree_path(&location.workdir, &path)?
             } else {
                 read_index_entry(repo, &path).0
             };
@@ -323,101 +323,118 @@ pub fn set_core_autocrlf_true_sync(location: &RepoLocation) -> Result<(), Engine
 /// Re-normalizes already-staged CRLF index blobs through `git hash-object --path`
 /// after `core.autocrlf = true` has been enabled, preserving partial/hunk staging
 /// without touching unstaged working-tree edits.
-pub(crate) fn renormalize_staged_crlf_entries_sync(
+fn renormalize_staged_crlf_entries_sync(
     location: &RepoLocation,
+    repo: &Repository,
 ) -> Result<(), EngineError> {
-    with_thread_repo(&location.git_dir, |repo| {
-        let mut index = repo.index()?;
-        index.read(true)?;
+    let mut index = repo.index()?;
+    index.read(true)?;
 
-        let head_tree = repo.head().ok().and_then(|h| h.peel_to_tree().ok());
-        let mut staged_opts = DiffOptions::new();
-        staged_opts.include_typechange(true);
-        let staged_diff =
-            repo.diff_tree_to_index(head_tree.as_ref(), Some(&index), Some(&mut staged_opts))?;
+    let head_tree = repo.head().ok().and_then(|h| h.peel_to_tree().ok());
+    let mut staged_opts = DiffOptions::new();
+    staged_opts.include_typechange(true);
+    let staged_diff =
+        repo.diff_tree_to_index(head_tree.as_ref(), Some(&index), Some(&mut staged_opts))?;
 
-        let mut paths = Vec::new();
-        let mut seen = std::collections::HashSet::new();
-        for delta in staged_diff.deltas() {
-            if matches!(
-                delta.status(),
-                Delta::Added | Delta::Modified | Delta::Copied | Delta::Renamed
-            ) && let Some(path) = delta.new_file().path()
-            {
-                let p = path.to_string_lossy().replace('\\', "/");
-                if seen.insert(p.clone()) {
-                    paths.push(p);
-                }
+    let mut paths = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for delta in staged_diff.deltas() {
+        if matches!(
+            delta.status(),
+            Delta::Added | Delta::Modified | Delta::Copied | Delta::Renamed
+        ) && let Some(path) = delta.new_file().path()
+        {
+            let p = path
+                .to_str()
+                .ok_or_else(|| {
+                    EngineError::Other("Cannot renormalize a non-UTF-8 Git path".into())
+                })?
+                .to_owned();
+            if seen.insert(p.clone()) {
+                paths.push(p);
             }
         }
+    }
 
-        let attr_flags = git2::AttrCheckFlags::FILE_THEN_INDEX;
-        let mut dirty = false;
-        for path in paths {
-            let rel = Path::new(&path);
-            let text_attr = repo.get_attr(rel, "text", attr_flags).ok().flatten();
-            let crlf_attr = repo.get_attr(rel, "crlf", attr_flags).ok().flatten();
-            let eol_attr = repo.get_attr(rel, "eol", attr_flags).ok().flatten();
-            if gitattributes_handles_crlf(text_attr, crlf_attr, eol_attr)
-                || path_has_lfs_filter(repo, &path)
-            {
-                continue;
-            }
-            let Some(mut entry) = index.get_path(rel, 0) else {
-                continue;
-            };
-            if entry.mode == GIT_MODE_SYMLINK || entry.mode == GIT_MODE_GITLINK {
-                continue;
-            }
-            if repo
-                .odb()
-                .ok()
-                .and_then(|odb| odb.read_header(entry.id).ok())
-                .is_some_and(|(sz, _)| sz > jbgit_core::MAX_DIFF_FILE_BYTES)
-            {
-                continue;
-            }
-            let Ok(blob) = repo.find_blob(entry.id) else {
-                continue;
-            };
-            let content = blob.content();
-            if !bytes_contain_crlf_text(content) {
-                continue;
-            }
+    let attr_flags = git2::AttrCheckFlags::FILE_THEN_INDEX;
+    let mut dirty = false;
+    for path in paths {
+        let rel = Path::new(&path);
+        let text_attr = repo.get_attr(rel, "text", attr_flags)?;
+        let crlf_attr = repo.get_attr(rel, "crlf", attr_flags)?;
+        let eol_attr = repo.get_attr(rel, "eol", attr_flags)?;
+        if gitattributes_handles_crlf(text_attr, crlf_attr, eol_attr) {
+            continue;
+        }
+        let Some(mut entry) = index.get_path(rel, 0) else {
+            continue;
+        };
+        if entry.mode == GIT_MODE_SYMLINK || entry.mode == GIT_MODE_GITLINK {
+            continue;
+        }
+        if repo
+            .odb()
+            .ok()
+            .and_then(|odb| odb.read_header(entry.id).ok())
+            .is_some_and(|(sz, _)| sz > jbgit_core::MAX_DIFF_FILE_BYTES)
+        {
+            continue;
+        }
+        let Ok(blob) = repo.find_blob(entry.id) else {
+            continue;
+        };
+        let content = blob.content();
+        if !bytes_contain_crlf_text(content) {
+            continue;
+        }
 
-            let new_oid = match hash_object_with_filters(location, &path, content) {
-                Ok(oid) => oid,
-                Err(_) => {
-                    // Fallback when external `git` CLI is unavailable: normalize CRLF -> LF directly.
-                    let mut normalized = Vec::with_capacity(content.len());
-                    let mut i = 0;
-                    while i < content.len() {
-                        if i + 1 < content.len() && content[i] == b'\r' && content[i + 1] == b'\n' {
-                            normalized.push(b'\n');
-                            i += 2;
-                        } else {
-                            normalized.push(content[i]);
-                            i += 1;
+        let new_oid = match hash_object_with_filters(location, &path, content) {
+            Ok(oid) => oid,
+            Err(EngineError::GitNotFound) => {
+                // Never approximate an external conversion with a line-ending
+                // substitution. Check staged rules too if attributes were edited.
+                for flags in [attr_flags, git2::AttrCheckFlags::INDEX_ONLY] {
+                    for name in ["filter", "working-tree-encoding"] {
+                        let value = repo.get_attr_bytes(rel, name, flags)?;
+                        if !matches!(
+                            git2::AttrValue::from_bytes(value),
+                            git2::AttrValue::Unspecified | git2::AttrValue::False
+                        ) {
+                            return Err(EngineError::Other(format!(
+                                "Git is required to renormalize '{path}' with attribute '{name}'"
+                            )));
                         }
                     }
-                    repo.blob(&normalized)?
                 }
-            };
-            if new_oid != entry.id {
-                entry.id = new_oid;
-                entry.ctime = IndexTime::new(0, 0);
-                entry.mtime = IndexTime::new(0, 0);
-                entry.file_size = 0;
-                index.add(&entry)?;
-                dirty = true;
+                let mut normalized = Vec::with_capacity(content.len());
+                let mut i = 0;
+                while i < content.len() {
+                    if i + 1 < content.len() && content[i] == b'\r' && content[i + 1] == b'\n' {
+                        normalized.push(b'\n');
+                        i += 2;
+                    } else {
+                        normalized.push(content[i]);
+                        i += 1;
+                    }
+                }
+                repo.blob(&normalized)?
             }
+            Err(e) => return Err(e),
+        };
+        if new_oid != entry.id {
+            entry.id = new_oid;
+            entry.ctime = IndexTime::new(0, 0);
+            entry.mtime = IndexTime::new(0, 0);
+            entry.file_size = 0;
+            index.add(&entry)?;
+            dirty = true;
         }
+    }
 
-        if dirty {
-            index.write()?;
-        }
-        Ok(())
-    })
+    if dirty {
+        index.write()?;
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone)]
@@ -426,6 +443,7 @@ pub struct CommitOutcome {
     pub commit_oid: Option<Oid>,
     pub short_sha: Option<String>,
     pub summary: String,
+    /// On success, a nonempty value means HEAD advanced but the index needs recovery.
     pub error_output: Option<String>,
     pub and_push: bool,
     pub preserved_message: Option<String>,
@@ -864,7 +882,7 @@ pub(crate) fn load_stage_file_diff_sync(
 
         let vcs_side = read_head_tree_path(repo, &paths.head_path);
         let (staged_side, is_conflicted) = read_index_entry(repo, &paths.staged_path);
-        let local_side = read_worktree_path(&location.workdir, &paths.local_path);
+        let local_side = read_worktree_path(&location.workdir, &paths.local_path)?;
 
         if token.is_stale() {
             return Err(EngineError::Cancelled);
@@ -1095,24 +1113,8 @@ fn hash_object_with_filters(
 ) -> Result<git2::Oid, EngineError> {
     let git = crate::cli::require_git_executable()?;
     let mut cmd = crate::cli::non_interactive_std_write_command(&git, Some(&location.workdir));
-    cmd.args(["hash-object", "-w", "--stdin", "--path", rel_path])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut child = cmd.spawn().map_err(EngineError::Io)?;
-    let stdin_pipe = child.stdin.take();
-    let out = std::thread::scope(|s| -> Result<std::process::Output, EngineError> {
-        let writer = stdin_pipe.map(|mut pipe| {
-            s.spawn(move || {
-                let _ = pipe.write_all(bytes);
-            })
-        });
-        let out = child.wait_with_output().map_err(EngineError::Io)?;
-        if let Some(h) = writer {
-            let _ = h.join();
-        }
-        Ok(out)
-    })?;
+    cmd.args(["hash-object", "-w", "--stdin", "--path", rel_path]);
+    let out = stage_process::output(cmd, Some(bytes))?;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr);
         return Err(EngineError::Other(format!(
@@ -1149,7 +1151,9 @@ pub(crate) fn apply_stage_buffer_sync(
         ));
     }
 
-    with_thread_repo(&location.git_dir, |repo| {
+    // Never attach the temporary index to a worker's cached repository.
+    let repo = &Repository::open(&location.git_dir)?;
+    {
         let mut index = repo.index()?;
         index.read(true)?;
         let existing = index.get_path(Path::new(path), 0);
@@ -1173,10 +1177,32 @@ pub(crate) fn apply_stage_buffer_sync(
             ));
         }
 
+        // External filters can take arbitrarily long. Only lock and snapshot
+        // the latest real index once the filtered blob has been computed.
+        let filtered =
+            if !remove_from_index && path_needs_git_clean_filter(repo, path, new_staged_bytes) {
+                Some(hash_object_with_filters(location, path, new_staged_bytes)?)
+            } else {
+                None
+            };
+        let private = PrivateIndex::acquire(location)?;
+        let mut index = git2::Index::open(&private.path)?;
+        repo.set_index(&mut index)?;
+        index.read(true)?;
+        let rel = Path::new(path);
+        let current = index.get_path(rel, 0);
+        let version = |entry: &IndexEntry| (entry.id, entry.mode, entry.flags_extended);
+        if existing.as_ref().map(version) != current.as_ref().map(version)
+            || (1..=3).any(|stage| index.get_path(rel, stage).is_some())
+        {
+            return Err(EngineError::Other(format!(
+                "Index entry for '{path}' changed. Refresh the diff and retry."
+            )));
+        }
         if remove_from_index {
-            let _ = index.remove_path(Path::new(path));
+            index.remove_path(rel)?;
             index.write()?;
-            return Ok(());
+            return private.publish(location);
         }
 
         let mut entry = match existing {
@@ -1217,29 +1243,220 @@ pub(crate) fn apply_stage_buffer_sync(
         entry.gid = 0;
         entry.file_size = 0;
 
-        if path_needs_git_clean_filter(repo, path, new_staged_bytes) {
-            let filtered_oid = hash_object_with_filters(location, path, new_staged_bytes)?;
+        if let Some(filtered_oid) = filtered {
             entry.id = filtered_oid;
             index.add(&entry)?;
         } else {
             index.add_frombuffer(&entry, new_staged_bytes)?;
         }
         index.write()?;
-        Ok(())
-    })
+        private.publish(location)
+    }
 }
 
-/// Atomically writes `new_local_bytes` back to the worktree file (used for partial rollback & undo).
+/// Compare against the diff (or the previous rollback) immediately before
+/// replacing the file. Absence is distinct from an empty file.
+pub(crate) fn apply_rollback_sync(
+    location: &RepoLocation,
+    path: &str,
+    expected: Option<&[u8]>,
+    replacement: Option<&[u8]>,
+    file_mode: u32,
+) -> Result<(), EngineError> {
+    if !matches!(file_mode, GIT_MODE_REGULAR | GIT_MODE_EXECUTABLE) {
+        return Err(EngineError::Other(
+            "Rollback requires a regular file".into(),
+        ));
+    }
+    crate::worktree_write::validate(Path::new(path))?;
+    #[cfg(windows)]
+    let _parents =
+        crate::worktree_write::pin_parents(&location.workdir, Path::new(path), expected.is_none())?;
+    let mut full = location.workdir.clone();
+    let mut parts = Path::new(path).components().peekable();
+    let changed = || {
+        EngineError::Other(format!(
+            "Cannot roll back '{path}': worktree changed. Refresh the diff and retry."
+        ))
+    };
+    if parts.peek().is_none() {
+        return Err(changed());
+    }
+    while let Some(part) = parts.next() {
+        let Component::Normal(name) = part else {
+            return Err(changed());
+        };
+        full.push(name);
+        if parts.peek().is_some() {
+            match fs::symlink_metadata(&full) {
+                Ok(meta) if meta.is_dir() && !is_link_or_reparse_point(&meta) => {}
+                Ok(_) => return Err(changed()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound && expected.is_none() => {
+                    fs::create_dir(&full)?
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
+    }
+    let temp = if let Some(bytes) = replacement {
+        let builder = tempfile::Builder::new();
+        #[cfg(unix)]
+        let mut builder = builder;
+        #[cfg(unix)]
+        if expected.is_none() {
+            use std::os::unix::fs::PermissionsExt;
+            // The creation mode is filtered by the user's umask.
+            builder.permissions(fs::Permissions::from_mode(
+                if file_mode == GIT_MODE_EXECUTABLE {
+                    0o777
+                } else {
+                    0o666
+                },
+            ));
+        }
+        let mut file = builder.tempfile_in(full.parent().ok_or_else(changed)?)?;
+        file.write_all(bytes)?;
+        Some(file)
+    } else {
+        None
+    };
+    match (fs::symlink_metadata(&full), expected) {
+        (Ok(meta), Some(bytes)) if meta.is_file() && !is_link_or_reparse_point(&meta) => {
+            if meta.len() != bytes.len() as u64 || fs::read(&full)? != bytes {
+                return Err(changed());
+            }
+            crate::worktree_write::check_link_count(&fs::File::open(&full)?)?;
+        }
+        (Err(e), None) if e.kind() == std::io::ErrorKind::NotFound => {}
+        (Err(e), _) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+        _ => return Err(changed()),
+    }
+    let Some(expected) = expected else {
+        if let Some(file) = temp {
+            file.persist_noclobber(&full).map_err(|e| e.error)?;
+        }
+        return Ok(());
+    };
+
+    // A reader can still be looking at the old inode after an editor saved by
+    // rename. Claim the actual directory entry and check that copy, including
+    // for Undo's deletion. Never let a TempDir destructor remove user data.
+    let dir = tempfile::Builder::new()
+        .prefix(".jbgit-rollback-")
+        .tempdir_in(full.parent().ok_or_else(changed)?)?;
+    let backup = dir.path().join("original");
+    #[cfg(windows)]
+    if let Some(file) = temp {
+        return replace_windows_file(&full, file, dir, expected);
+    }
+    fs::rename(&full, &backup)?;
+    let dir = dir.keep();
+    let result = (|| -> Result<(), EngineError> {
+        let meta = fs::symlink_metadata(&backup)?;
+        if !meta.is_file()
+            || is_link_or_reparse_point(&meta)
+            || meta.len() != expected.len() as u64
+            || fs::read(&backup)? != expected
+        {
+            return Err(changed());
+        }
+        #[cfg(unix)]
+        if let Some(file) = temp {
+            crate::worktree_write::preserve_metadata(&backup, file.as_file())?;
+            file.persist_noclobber(&full).map_err(|e| e.error)?;
+        }
+        Ok(())
+    })();
+    // A third writer may have recreated the path. Do not overwrite it even
+    // during recovery. A hard link installs the original only if absent.
+    if let Err(err) = &result
+        && let Err(restore) = fs::hard_link(&backup, &full)
+    {
+        return Err(EngineError::Other(format!(
+            "{err}. Cannot restore '{path}' ({restore}). Original retained at {}",
+            backup.display()
+        )));
+    }
+    fs::remove_file(&backup)?;
+    fs::remove_dir(dir)?;
+    result
+}
+
+/// ReplaceFile preserves the replaced file's ACL and named streams. Keep
+/// the displaced file until its contents have been checked, even if the
+/// Windows call fails partway through (e.g. ERROR_UNABLE_TO_MOVE_REPLACEMENT_2).
+#[cfg(windows)]
+fn replace_windows_file(
+    full: &Path,
+    file: tempfile::NamedTempFile,
+    dir: tempfile::TempDir,
+    expected: &[u8],
+) -> Result<(), EngineError> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::ReplaceFileW;
+
+    let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
+    let target = wide(full);
+    let source = wide(file.path());
+    let backup = dir.path().join("original");
+    let saved = wide(&backup);
+    // Close the replacement handle. ReplaceFile requests exclusive access.
+    let file = file.into_temp_path();
+    let dir = dir.keep();
+    // SAFETY: all three names are live, NUL-terminated UTF-16 buffers.
+    let ok = unsafe {
+        ReplaceFileW(
+            target.as_ptr(),
+            source.as_ptr(),
+            saved.as_ptr(),
+            0,
+            std::ptr::null(),
+            std::ptr::null(),
+        )
+    };
+    if ok == 0 {
+        let err = std::io::Error::last_os_error();
+        if fs::remove_dir(&dir).is_err() {
+            return Err(EngineError::Other(format!(
+                "Replacement failed ({err}). Check recovery files in {}",
+                dir.display()
+            )));
+        }
+        return Err(err.into());
+    }
+    // The temp name no longer belongs to us.
+    let mut file = file;
+    file.disable_cleanup(true);
+    let matches = fs::symlink_metadata(&backup).is_ok_and(|m| {
+        m.is_file() && !is_link_or_reparse_point(&m) && m.len() == expected.len() as u64
+    }) && fs::read(&backup).is_ok_and(|bytes| bytes == expected);
+    if !matches {
+        // Do not discard a second concurrent save even during recovery.
+        let displaced = dir.join("displaced");
+        let recovery = fs::rename(full, &displaced).and_then(|_| fs::hard_link(&backup, full));
+        if recovery.is_ok() {
+            let _ = fs::remove_file(&backup);
+        }
+        return Err(EngineError::Other(format!(
+            "Worktree changed during rollback. Recovery files retained in {}",
+            dir.display()
+        )));
+    }
+    fs::remove_file(backup)?;
+    fs::remove_dir(dir)?;
+    Ok(())
+}
+
 pub(crate) fn write_worktree_buffer_sync(
     location: &RepoLocation,
     path: &str,
     new_local_bytes: &[u8],
 ) -> Result<(), EngineError> {
-    let full = location.workdir.join(path);
-    if let Some(parent) = full.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    fs::write(&full, new_local_bytes)?;
+    crate::worktree_write::save_conflict(
+        &location.workdir,
+        Path::new(path),
+        Some(new_local_bytes),
+    )?;
     Ok(())
 }
 
@@ -1251,12 +1468,7 @@ pub(crate) fn remove_conflict_path_sync(
     path: &str,
     stage: bool,
 ) -> Result<(), EngineError> {
-    let full = location.workdir.join(path);
-    match fs::remove_file(&full) {
-        Ok(()) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(e.into()),
-    }
+    crate::worktree_write::save_conflict(&location.workdir, Path::new(path), None)?;
     if stage {
         with_thread_repo(&location.git_dir, |repo| {
             let mut index = repo.index()?;
@@ -1408,29 +1620,40 @@ fn git_add_literal_paths_sync(
         paths,
     );
     let mut cmd = crate::cli::non_interactive_std_write_command(&git, Some(&location.workdir));
-    cmd.args(&args)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    if stdin_payload.is_some() {
-        cmd.stdin(Stdio::piped());
-    }
-    let mut child = cmd.spawn().map_err(EngineError::Io)?;
-    let stdin_pipe = child.stdin.take();
-    let out = std::thread::scope(|s| -> Result<std::process::Output, EngineError> {
-        let writer = stdin_payload
-            .as_deref()
-            .zip(stdin_pipe)
-            .map(|(bytes, mut pipe)| {
-                s.spawn(move || {
-                    let _ = pipe.write_all(bytes);
-                })
-            });
-        let out = child.wait_with_output().map_err(EngineError::Io)?;
-        if let Some(h) = writer {
-            let _ = h.join();
-        }
-        Ok(out)
-    })?;
+    cmd.args(&args);
+    run_git_add(location, cmd, stdin_payload.as_deref(), None)
+}
+
+fn git_add_update_tracked_sync(
+    location: &RepoLocation,
+    index_path: Option<&Path>,
+) -> Result<(), EngineError> {
+    let git = crate::cli::require_git_executable()?;
+    let mut cmd = crate::cli::non_interactive_std_write_command(&git, Some(&location.workdir));
+    cmd.args(["add", "-u"]);
+    run_git_add(location, cmd, None, index_path)
+}
+
+/// Never let a cancellable child own the real index.lock. Its lock lives
+/// beside the private index and is removed with that transaction only.
+fn run_git_add(
+    location: &RepoLocation,
+    mut cmd: std::process::Command,
+    input: Option<&[u8]>,
+    index_path: Option<&Path>,
+) -> Result<(), EngineError> {
+    let private;
+    let path = if let Some(path) = index_path {
+        private = None;
+        path
+    } else {
+        private = Some(PrivateIndex::acquire(location)?);
+        &private.as_ref().expect("acquired index").path
+    };
+    cmd.env("GIT_DIR", &location.git_dir)
+        .env("GIT_WORK_TREE", &location.workdir)
+        .env("GIT_INDEX_FILE", path);
+    let out = stage_process::output(cmd, input)?;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
         return Err(EngineError::Other(if stderr.is_empty() {
@@ -1439,22 +1662,8 @@ fn git_add_literal_paths_sync(
             stderr
         }));
     }
-    Ok(())
-}
-
-fn git_add_update_tracked_sync(location: &RepoLocation) -> Result<(), EngineError> {
-    let git = crate::cli::require_git_executable()?;
-    let out = crate::cli::non_interactive_std_write_command(&git, Some(&location.workdir))
-        .args(["add", "-u"])
-        .output()
-        .map_err(EngineError::Io)?;
-    if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        return Err(EngineError::Other(if stderr.is_empty() {
-            format!("git add -u failed with status {}", out.status)
-        } else {
-            stderr
-        }));
+    if let Some(index) = private {
+        index.publish(location)?;
     }
     Ok(())
 }
@@ -1464,14 +1673,15 @@ fn stage_submodule_gitlink(
     repo: &Repository,
     trimmed: &str,
 ) -> Result<(), EngineError> {
-    if let Ok(git) = crate::cli::require_git_executable() {
-        let out = crate::cli::non_interactive_std_write_command(&git, Some(&location.workdir))
-            .args(["add", "--", trimmed])
-            .output()
-            .map_err(EngineError::Io)?;
-        if out.status.success() {
-            return Ok(());
+    match crate::cli::require_git_executable() {
+        Ok(git) => {
+            let mut cmd =
+                crate::cli::non_interactive_std_write_command(&git, Some(&location.workdir));
+            cmd.args(["--literal-pathspecs", "add", "--", trimmed]);
+            return run_git_add(location, cmd, None, None);
         }
+        Err(EngineError::GitNotFound) => {}
+        Err(e) => return Err(e),
     }
     // Reload libgit2's cached in-memory index from disk so prior external `git add`
     // writes (earlier submodules or clean-filtered files) are not clobbered.
@@ -1488,12 +1698,11 @@ fn discard_submodule_gitlink(
 ) -> Result<(), EngineError> {
     let git = crate::cli::require_git_executable()?;
     // First try `git submodule update -- <path>` which restores the index-recorded pointer commit.
-    let out = crate::cli::non_interactive_std_write_command(&git, Some(&location.workdir))
-        .args(["submodule", "update", "--", trimmed])
-        .output();
-    if let Ok(out) = out
-        && out.status.success()
-    {
+    let mut cmd = crate::cli::non_interactive_std_write_command(&git, Some(&location.workdir));
+    cmd.env("GIT_DIR", &location.git_dir)
+        .env("GIT_WORK_TREE", &location.workdir)
+        .args(["--literal-pathspecs", "submodule", "update", "--", trimmed]);
+    if stage_process::output(cmd, None)?.status.success() {
         return Ok(());
     }
     // Fallback: detach submodule HEAD directly to the recorded gitlink OID in index/HEAD.
@@ -1511,10 +1720,25 @@ fn discard_submodule_gitlink(
         });
     if let Some(oid) = target_oid {
         let sub_dir = location.workdir.join(trimmed);
-        let out = crate::cli::non_interactive_std_write_command(&git, Some(&sub_dir))
-            .args(["checkout", "--detach", &oid.to_string()])
-            .output()
-            .map_err(EngineError::Io)?;
+        // Never let cwd discovery walk up into the superproject.
+        let sub = Repository::open_ext(
+            &sub_dir,
+            git2::RepositoryOpenFlags::NO_SEARCH,
+            std::iter::empty::<&Path>(),
+        )?;
+        if !sub
+            .workdir()
+            .is_some_and(|wd| canonical_or_self(wd) == canonical_or_self(&sub_dir))
+        {
+            return Err(EngineError::Other(format!(
+                "Not an initialized submodule: {trimmed}"
+            )));
+        }
+        let mut cmd = crate::cli::non_interactive_std_write_command(&git, Some(&sub_dir));
+        cmd.env("GIT_DIR", sub.path())
+            .env("GIT_WORK_TREE", &sub_dir)
+            .args(["checkout", "--detach", &oid.to_string(), "--"]);
+        let out = stage_process::output(cmd, None)?;
         if out.status.success() {
             return Ok(());
         }
@@ -1528,6 +1752,14 @@ fn discard_submodule_gitlink(
     Ok(())
 }
 
+fn worktree_metadata(path: &Path) -> std::io::Result<Option<fs::Metadata>> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) => Ok(Some(meta)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
 pub(crate) fn stage_targets_sync(
     location: &RepoLocation,
     targets: &[StageTarget],
@@ -1539,15 +1771,15 @@ pub(crate) fn stage_targets_sync(
         let mut cli_add_paths: Vec<String> = Vec::new();
         let mut submodule_paths: Vec<String> = Vec::new();
         for t in targets {
-            let trimmed = t.path.trim_end_matches(['/', '\\']);
+            let trimmed = t.path.trim_end_matches(std::path::is_separator);
             let rel = Path::new(trimmed);
             let full = location.workdir.join(rel);
             if t.is_submodule || is_submodule_target(repo, &index, rel, &full, trimmed) {
                 submodule_paths.push(trimmed.to_string());
                 continue;
             }
-            match fs::symlink_metadata(&full) {
-                Ok(meta) if meta.file_type().is_symlink() => {
+            match worktree_metadata(&full)? {
+                Some(meta) if meta.file_type().is_symlink() => {
                     // Use libgit2 `add_path` when it preserves mode `0o120000`, otherwise
                     // stage the raw link target directly (e.g. dangling symlinks or Windows
                     // with `core.symlinks = false`).
@@ -1558,7 +1790,7 @@ pub(crate) fn stage_targets_sync(
                     }
                     index_dirty = true;
                 }
-                Ok(meta) if meta.file_type().is_dir() => {
+                Some(meta) if meta.file_type().is_dir() => {
                     if trimmed.contains(['[', ']', '*', '?'])
                         || dir_has_external_clean_filter(repo, &location.workdir, trimmed)
                     {
@@ -1568,7 +1800,7 @@ pub(crate) fn stage_targets_sync(
                         index_dirty = true;
                     }
                 }
-                Ok(_) => {
+                Some(_) => {
                     if path_has_external_clean_filter(repo, trimmed) {
                         cli_add_paths.push(trimmed.to_string());
                     } else {
@@ -1576,18 +1808,16 @@ pub(crate) fn stage_targets_sync(
                         index_dirty = true;
                     }
                 }
-                Err(_) => {
-                    let _ = index.conflict_remove(rel);
-                    let _ = index.remove_path(rel);
+                None => {
+                    index.remove_path(rel)?;
                     index_dirty = true;
                 }
             }
             if let Some(old) = &t.old_path {
-                let old_trimmed = old.trim_end_matches(['/', '\\']);
+                let old_trimmed = old.trim_end_matches(std::path::is_separator);
                 let old_full = location.workdir.join(old_trimmed);
-                if fs::symlink_metadata(&old_full).is_err() {
-                    let _ = index.conflict_remove(Path::new(old_trimmed));
-                    let _ = index.remove_path(Path::new(old_trimmed));
+                if worktree_metadata(&old_full)?.is_none() {
+                    index.remove_path(Path::new(old_trimmed))?;
                     index_dirty = true;
                 }
             }
@@ -1612,17 +1842,25 @@ pub(crate) fn stage_targets_sync(
 
 pub(crate) fn stage_all_tracked_sync(location: &RepoLocation) -> Result<(), EngineError> {
     with_thread_repo(&location.git_dir, |repo| {
-        if tracked_worktree_changes_need_git_clean_filter(repo) {
-            git_add_update_tracked_sync(location)?;
-            repo.index()?.read(true)?;
-            return Ok(());
-        }
-        let mut index = repo.index()?;
-        index.read(true)?;
-        index.update_all(["*"], None)?;
-        index.write()?;
-        Ok(())
+        update_tracked_index(location, repo, None)
     })
+}
+
+fn update_tracked_index(
+    location: &RepoLocation,
+    repo: &Repository,
+    index_path: Option<&Path>,
+) -> Result<(), EngineError> {
+    if tracked_worktree_changes_need_git_clean_filter(repo) {
+        git_add_update_tracked_sync(location, index_path)?;
+        repo.index()?.read(true)?;
+        return Ok(());
+    }
+    let mut index = repo.index()?;
+    index.read(true)?;
+    index.update_all(["*"], None)?;
+    index.write()?;
+    Ok(())
 }
 
 fn tree_entry_to_index_entry(path: &str, entry: &git2::TreeEntry<'_>) -> IndexEntry {
@@ -1642,64 +1880,23 @@ fn tree_entry_to_index_entry(path: &str, entry: &git2::TreeEntry<'_>) -> IndexEn
     }
 }
 
-fn unstage_path_in_index(
-    index: &mut git2::Index,
-    head_tree: Option<&git2::Tree<'_>>,
-    raw_path: &str,
+fn restore_subtree(
+    repo: &Repository,
+    entries: &mut Vec<IndexEntry>,
+    prefix: &str,
+    oid: git2::Oid,
 ) -> Result<(), EngineError> {
-    let trimmed = raw_path.trim_end_matches(['/', '\\']);
-    if trimmed.is_empty() {
-        return Ok(());
-    }
-    let prefix = format!("{trimmed}/");
-    let mut to_remove: Vec<std::path::PathBuf> = index
-        .iter()
-        .filter_map(|e| {
-            let p = String::from_utf8_lossy(&e.path).replace('\\', "/");
-            if p == trimmed || p.starts_with(&prefix) {
-                Some(std::path::PathBuf::from(p))
-            } else {
-                None
-            }
-        })
-        .collect();
-    to_remove.sort_unstable();
-    to_remove.dedup();
-    for p in to_remove {
-        let _ = index.conflict_remove(&p);
-        let _ = index.remove_path(&p);
-    }
-
-    if let Some(tree) = head_tree
-        && let Ok(entry) = tree.get_path(Path::new(trimmed))
-    {
-        match entry.kind() {
-            Some(ObjectType::Tree) => {
-                let mut restore_err = None;
-                let _ = tree.walk(git2::TreeWalkMode::PreOrder, |root, te| {
-                    if matches!(te.kind(), Some(ObjectType::Blob | ObjectType::Commit))
-                        && let Ok(name) = te.name()
-                    {
-                        let full_p = format!("{root}{name}");
-                        if full_p.starts_with(&prefix) {
-                            let idx_entry = tree_entry_to_index_entry(&full_p, te);
-                            if let Err(e) = index.add(&idx_entry) {
-                                restore_err = Some(e);
-                                return git2::TreeWalkResult::Abort;
-                            }
-                        }
-                    }
-                    git2::TreeWalkResult::Ok
-                });
-                if let Some(e) = restore_err {
-                    return Err(e.into());
+    let mut pending = vec![(prefix.to_owned(), oid)];
+    while let Some((parent, oid)) = pending.pop() {
+        for entry in repo.find_tree(oid)?.iter() {
+            let path = format!("{parent}/{}", entry.name()?);
+            match entry.kind() {
+                Some(ObjectType::Tree) => pending.push((path, entry.id())),
+                Some(ObjectType::Blob | ObjectType::Commit) => {
+                    entries.push(tree_entry_to_index_entry(&path, &entry))
                 }
+                _ => {}
             }
-            Some(ObjectType::Blob | ObjectType::Commit) => {
-                let idx_entry = tree_entry_to_index_entry(trimmed, &entry);
-                index.add(&idx_entry)?;
-            }
-            _ => {}
         }
     }
     Ok(())
@@ -1710,33 +1907,108 @@ pub(crate) fn unstage_targets_sync(
     targets: &[StageTarget],
 ) -> Result<(), EngineError> {
     with_thread_repo(&location.git_dir, |repo| {
-        let mut pathspecs: Vec<String> = Vec::new();
-        for t in targets {
-            pathspecs.push(t.path.clone());
-            if let Some(old) = &t.old_path {
-                pathspecs.push(old.clone());
+        let mut paths = std::collections::BTreeSet::new();
+        for target in targets {
+            // A copy's source is display metadata, not part of the change.
+            let old = target
+                .old_path
+                .as_deref()
+                .filter(|_| target.status_kind == FileStatusKind::Renamed);
+            for path in std::iter::once(target.path.as_str()).chain(old) {
+                let path = path.trim_end_matches(std::path::is_separator);
+                if !path.is_empty() {
+                    paths.insert(path);
+                }
             }
         }
-        if pathspecs.is_empty() {
+        if paths.is_empty() {
             return Ok(());
         }
+        let private = PrivateIndex::acquire(location)?;
+        // A standalone index is byte-sorted even on case-insensitive worktrees.
+        let mut index = git2::Index::open(&private.path)?;
+        let head = match repo.head() {
+            Ok(head) => Some(head.peel_to_tree()?),
+            Err(e) if e.code() == git2::ErrorCode::UnbornBranch => None,
+            Err(e) => return Err(e.into()),
+        };
+        let mut restored = Vec::new();
+        let mut bulk = paths.len() > 32;
+        for &path in &paths {
+            if path
+                .match_indices('/')
+                .any(|(i, _)| paths.contains(&path[..i]))
+            {
+                continue;
+            }
+            bulk |= index.find_prefix(format!("{path}/")).is_ok();
+            let Some(tree) = &head else { continue };
+            match tree.get_path(Path::new(path)) {
+                Ok(entry) if entry.kind() == Some(ObjectType::Tree) => {
+                    bulk = true;
+                    restore_subtree(repo, &mut restored, path, entry.id())?;
+                }
+                Ok(entry) => restored.push(tree_entry_to_index_entry(path, &entry)),
+                Err(e) if e.code() == git2::ErrorCode::NotFound => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
 
-        let head_tree = repo
-            .head()
-            .ok()
-            .and_then(|h| h.peel_to_commit().ok())
-            .and_then(|c| c.tree().ok());
-        let mut index = repo.index()?;
-        index.read(true)?;
-        for p in &pathspecs {
-            unstage_path_in_index(&mut index, head_tree.as_ref(), p)?;
+        if bulk {
+            // libgit2 stores a sorted vector. Pop from its end (not remove_dir,
+            // which repeatedly shifts the suffix), preserving resolve-undo data.
+            let selected: rustc_hash::FxHashSet<_> = paths.iter().map(|p| p.as_bytes()).collect();
+            for n in (0..index.len()).rev() {
+                let entry = index
+                    .get(n)
+                    .ok_or_else(|| EngineError::Other("Missing index entry".into()))?;
+                #[cfg(unix)]
+                let path = {
+                    use std::os::unix::ffi::OsStrExt;
+                    Path::new(std::ffi::OsStr::from_bytes(&entry.path))
+                };
+                #[cfg(windows)]
+                let path = Path::new(
+                    std::str::from_utf8(&entry.path)
+                        .map_err(|e| EngineError::Other(e.to_string()))?,
+                );
+                index.remove(path, i32::from((entry.flags >> 12) & 3))?;
+                if !selected.contains(entry.path.as_slice())
+                    && !entry
+                        .path
+                        .iter()
+                        .enumerate()
+                        .any(|(i, &b)| b == b'/' && selected.contains(&entry.path[..i]))
+                {
+                    restored.push(entry);
+                }
+            }
+            // Append in Git byte order, with conflict stages ordered within each path.
+            restored.sort_unstable_by(|a, b| {
+                a.path
+                    .cmp(&b.path)
+                    .then_with(|| (a.flags & 0x3000).cmp(&(b.flags & 0x3000)))
+            });
+        } else {
+            for path in paths {
+                index.remove_path(Path::new(path))?;
+            }
+        }
+        let expected = index.len() + restored.len();
+        for entry in restored {
+            index.add(&entry)?;
+        }
+        if index.len() != expected {
+            return Err(EngineError::Other(
+                "Unstage would overwrite an unselected index entry".into(),
+            ));
         }
         index.write()?;
-        Ok(())
+        private.publish(location)
     })
 }
 
-fn is_link_or_reparse_point(meta: &fs::Metadata) -> bool {
+pub(crate) fn is_link_or_reparse_point(meta: &fs::Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
@@ -1761,20 +2033,47 @@ fn remove_symlink_entry(path: &Path) -> std::io::Result<()> {
     }
 }
 
-fn remove_dir_no_follow(dir: &Path) -> std::io::Result<()> {
-    for entry in fs::read_dir(dir)? {
-        let entry = entry?;
-        let child = entry.path();
-        let meta = fs::symlink_metadata(&child)?;
-        if is_link_or_reparse_point(&meta) {
-            remove_symlink_entry(&child)?;
-        } else if meta.file_type().is_dir() {
-            remove_dir_no_follow(&child)?;
-        } else {
-            fs::remove_file(&child)?;
+fn discard_untracked_directory(workdir: &Path, rel: &Path) -> Result<(), EngineError> {
+    // A collapsed row is only a hint. Re-enumerate eligible leaves, never
+    // recursively delete a directory that may also contain private files.
+    let repo = Repository::open(workdir)?;
+    let mut opts = git2::StatusOptions::new();
+    opts.include_untracked(true)
+        .include_ignored(false)
+        .recurse_untracked_dirs(true)
+        .disable_pathspec_match(true)
+        .pathspec(rel);
+    let mut dirs = std::collections::BTreeSet::new();
+    for entry in repo.statuses(Some(&mut opts))?.iter() {
+        if entry.status() != git2::Status::WT_NEW {
+            continue;
+        }
+        let path = entry.path()?;
+        let leaf = Path::new(path);
+        if path.ends_with('/') || !leaf.starts_with(rel) || leaf == rel {
+            continue;
+        }
+        remove_checked_path(workdir, path, false, None)?;
+        dirs.extend(
+            leaf.ancestors()
+                .skip(1)
+                .take_while(|p| p.starts_with(rel))
+                .map(Path::to_owned),
+        );
+    }
+    // Children sort after their parents. Leave nonempty ancestors intact.
+    for dir in dirs.into_iter().rev() {
+        match fs::remove_dir(workdir.join(dir)) {
+            Ok(()) => {}
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::DirectoryNotEmpty | std::io::ErrorKind::NotFound
+                ) => {}
+            Err(e) => return Err(e.into()),
         }
     }
-    fs::remove_dir(dir)
+    Ok(())
 }
 
 /// Safely deletes an untracked file, symlink, or directory within `workdir` without
@@ -1783,7 +2082,16 @@ pub(crate) fn safe_remove_untracked_path(
     workdir: &Path,
     rel_path: &str,
 ) -> Result<(), EngineError> {
-    let trimmed = rel_path.trim_end_matches(['/', '\\']);
+    remove_checked_path(workdir, rel_path, true, None)
+}
+
+fn remove_checked_path(
+    workdir: &Path,
+    rel_path: &str,
+    allow_directory: bool,
+    untracked: Option<(&Repository, &git2::Index)>,
+) -> Result<(), EngineError> {
+    let trimmed = rel_path.trim_end_matches(std::path::is_separator);
     if trimmed.is_empty() {
         return Err(EngineError::Other(
             "Refusing to discard empty path".to_string(),
@@ -1812,7 +2120,7 @@ pub(crate) fn safe_remove_untracked_path(
     let mut cursor = canon_workdir.clone();
     for &seg in &parts[..parts.len() - 1] {
         cursor.push(seg);
-        let Ok(meta) = fs::symlink_metadata(&cursor) else {
+        let Some(meta) = worktree_metadata(&cursor)? else {
             return Ok(());
         };
         if is_link_or_reparse_point(&meta) {
@@ -1830,13 +2138,34 @@ pub(crate) fn safe_remove_untracked_path(
         )));
     }
 
-    let Ok(meta) = fs::symlink_metadata(&full) else {
+    let Some(meta) = worktree_metadata(&full)? else {
         return Ok(());
     };
+    if rel_path.ends_with(std::path::is_separator)
+        && (!meta.is_dir() || is_link_or_reparse_point(&meta))
+    {
+        return Err(EngineError::Other(format!(
+            "Refusing to discard '{rel_path}': expected a directory."
+        )));
+    }
+    if let Some((repo, index)) = untracked
+        && (repo.status_should_ignore(rel)?
+            || (0..=3).any(|stage| index.get_path(rel, stage).is_some()))
+    {
+        return Err(EngineError::Other(format!(
+            "Refusing to discard '{rel_path}': it is now ignored or tracked."
+        )));
+    }
     if is_link_or_reparse_point(&meta) {
         remove_symlink_entry(&full)?;
     } else if meta.file_type().is_dir() {
-        remove_dir_no_follow(&full)?;
+        if allow_directory {
+            discard_untracked_directory(workdir, rel)?;
+        } else {
+            return Err(EngineError::Other(format!(
+                "Expected a file at '{rel_path}'"
+            )));
+        }
     } else {
         fs::remove_file(&full)?;
     }
@@ -1848,11 +2177,12 @@ pub(crate) fn discard_targets_sync(
     targets: &[StageTarget],
 ) -> Result<(), EngineError> {
     with_thread_repo(&location.git_dir, |repo| {
-        let index = repo.index()?;
+        let mut index = repo.index()?;
+        index.read(true)?;
         let mut tracked_paths = Vec::new();
         let mut submodule_paths = Vec::new();
         for t in targets {
-            let trimmed = t.path.trim_end_matches(['/', '\\']);
+            let trimmed = t.path.trim_end_matches(std::path::is_separator);
             let rel = Path::new(trimmed);
             let full = location.workdir.join(rel);
             if t.is_submodule || is_submodule_target(repo, &index, rel, &full, trimmed) {
@@ -1860,9 +2190,9 @@ pub(crate) fn discard_targets_sync(
             } else if t.group_kind == StageNodeKind::Untracked
                 || t.status_kind == FileStatusKind::Untracked
             {
-                safe_remove_untracked_path(&location.workdir, &t.path)?;
+                remove_checked_path(&location.workdir, &t.path, true, Some((repo, &index)))?;
             } else if let Some(old) = &t.old_path {
-                let old_trimmed = old.trim_end_matches(['/', '\\']);
+                let old_trimmed = old.trim_end_matches(std::path::is_separator);
                 if !old_trimmed.is_empty() && old_trimmed != trimmed {
                     tracked_paths.push(old_trimmed.to_string());
                     if index.get_path(rel, 0).is_some() {
@@ -2170,125 +2500,258 @@ pub(crate) fn append_signoff_if_needed(message: &str, name: &str, email: &str) -
     }
 }
 
+struct CommitInputs<'repo> {
+    committer: Signature<'repo>,
+    author: Signature<'repo>,
+    msg: String,
+    amend_head: Option<Commit<'repo>>,
+}
+
+fn commit_inputs<'repo>(
+    repo: &'repo Repository,
+    req: &CommitRequest,
+) -> Result<CommitInputs<'repo>, EngineError> {
+    let committer = repo
+        .signature()
+        .map_err(|_| EngineError::Other("Git user.name / user.email not configured".to_string()))?;
+    let author = match &req.author_override {
+        Some(a) if !a.trim().is_empty() => parse_author_override(a, committer.when())?,
+        _ => committer.clone(),
+    };
+
+    let comment_char = jbgit_core::parse_comment_char(
+        repo.config()
+            .ok()
+            .and_then(|c| c.get_string("core.commentChar").ok())
+            .as_deref(),
+    );
+    let mut msg = jbgit_core::strip_commit_comments(&req.message, comment_char);
+    if msg.trim().is_empty() {
+        return Err(EngineError::Other(
+            "Aborting commit due to empty commit message.".to_string(),
+        ));
+    }
+    if req.signoff {
+        let name = committer.name().unwrap_or("Unknown");
+        let email = committer.email().unwrap_or("");
+        msg = append_signoff_if_needed(&msg, name, email);
+    }
+
+    let amend_head = if req.amend {
+        Some(repo.head()?.peel_to_commit()?)
+    } else {
+        None
+    };
+
+    Ok(CommitInputs {
+        committer,
+        author,
+        msg,
+        amend_head,
+    })
+}
+
+pub(crate) fn validate_commit_inputs(
+    location: &RepoLocation,
+    req: &CommitRequest,
+) -> Result<(), EngineError> {
+    let repo = Repository::open(&location.git_dir)?;
+    commit_inputs(&repo, req)?;
+    Ok(())
+}
+
+/// Only the sentinel is shared with other Git processes. Git and hooks can
+/// rewrite the private index (and its own .lock) without replacing our lock.
+pub(crate) struct PrivateIndex {
+    #[cfg(unix)]
+    lock: tempfile::NamedTempFile,
+    #[cfg(windows)]
+    _lock: fs::File,
+    dir: tempfile::TempDir,
+    path: std::path::PathBuf,
+}
+
+impl PrivateIndex {
+    fn acquire(location: &RepoLocation) -> Result<Self, EngineError> {
+        // Windows ReOpenFile reopens a handle even when the name has
+        // changed. Bind deletion to the original object instead of its path.
+        #[cfg(windows)]
+        let lock = {
+            use std::os::windows::fs::OpenOptionsExt;
+            use windows_sys::Win32::Storage::FileSystem::{
+                FILE_FLAG_DELETE_ON_CLOSE, FILE_SHARE_READ,
+            };
+            fs::File::options()
+                .write(true)
+                .create_new(true)
+                .share_mode(FILE_SHARE_READ)
+                .custom_flags(FILE_FLAG_DELETE_ON_CLOSE)
+                .open(location.git_dir.join("index.lock"))?
+        };
+        #[cfg(unix)]
+        let lock = tempfile::Builder::new()
+            .prefix("index.lock")
+            .rand_bytes(0)
+            .tempfile_in(&location.git_dir)?;
+        let dir = tempfile::Builder::new()
+            .prefix("jbgit-index-")
+            .tempdir_in(&location.git_dir)?;
+        let path = dir.path().join("index");
+        if path.to_str().is_none() {
+            return Err(EngineError::Other(
+                "Cannot represent GIT_INDEX_FILE as UTF-8".into(),
+            ));
+        }
+        let original = location.git_dir.join("index");
+        match fs::copy(&original, &path) {
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && !original.try_exists()? => {
+                // An unborn repository may have no index. Git treats a zero-byte
+                // file as corrupt, so initialize a valid empty index privately.
+                git2::Index::open(&path)?.write()?;
+            }
+            Err(e) => return Err(e.into()),
+        }
+        Ok(Self {
+            #[cfg(windows)]
+            _lock: lock,
+            #[cfg(unix)]
+            lock,
+            dir,
+            path,
+        })
+    }
+
+    fn publish(&self, location: &RepoLocation) -> Result<(), EngineError> {
+        #[cfg(unix)]
+        self.lock.reopen()?;
+        fs::rename(&self.path, location.git_dir.join("index"))?;
+        Ok(())
+    }
+}
+
+#[cfg(unix)]
+impl Drop for PrivateIndex {
+    fn drop(&mut self) {
+        // Do not unlink an unrelated file if the sentinel was replaced.
+        if self.lock.reopen().is_err() {
+            self.lock.disable_cleanup(true);
+        }
+    }
+}
+
+pub(crate) fn prepare_commit_index(
+    location: &RepoLocation,
+    repo: &Repository,
+    req: &CommitRequest,
+) -> Result<PrivateIndex, EngineError> {
+    let private = PrivateIndex::acquire(location)?;
+    if req.stage_all_tracked || req.fix_autocrlf {
+        let mut index = git2::Index::open(&private.path)?;
+        repo.set_index(&mut index)?;
+        if req.stage_all_tracked {
+            update_tracked_index(location, repo, Some(&private.path))?;
+        }
+        if req.fix_autocrlf {
+            renormalize_staged_crlf_entries_sync(location, repo)?;
+        }
+    }
+    Ok(private)
+}
+
+/// HEAD has already advanced. Preserve the only recoverable copy and
+/// report a warning on the successful commit, never a retryable failure.
+fn publish_commit_index(mut index: PrivateIndex, location: &RepoLocation) -> Option<String> {
+    let err = index.publish(location).err()?;
+    index.dir.disable_cleanup(true);
+    Some(format!(
+        "Commit created. Index publication failed ({err}). Recovery index: {}",
+        index.path.display()
+    ))
+}
+
 /// Fast-path commit using `git2` (used only in Clean repository state when no commit
 /// hooks or GPG signing are active).
 pub(crate) fn execute_commit_git2_sync(
     location: &RepoLocation,
     req: &CommitRequest,
 ) -> Result<CommitOutcome, EngineError> {
-    with_thread_repo(&location.git_dir, |repo| {
-        if is_commit_sequencer_active(repo, &location.git_dir) {
-            return Err(EngineError::Other(
+    let repo = &Repository::open(&location.git_dir)?;
+    if is_commit_sequencer_active(repo, &location.git_dir) {
+        return Err(EngineError::Other(
                 "Active merge/rebase/cherry-pick/revert sequencer state requires native git CLI commit."
                     .to_string(),
             ));
-        }
+    }
 
-        // Validate identity, author override, commit message, and amend target BEFORE
-        // mutating `.git/index` (when `stage_all_tracked` is enabled) so validation
-        // errors never clobber the user's partial staging.
-        let committer = repo.signature().map_err(|_| {
-            EngineError::Other("Git user.name / user.email not configured".to_string())
-        })?;
-        let author = match &req.author_override {
-            Some(a) if !a.trim().is_empty() => parse_author_override(a, committer.when())?,
-            _ => committer.clone(),
+    let CommitInputs {
+        committer,
+        author,
+        msg,
+        amend_head,
+    } = commit_inputs(repo, req)?;
+    let lock = if req.stage_all_tracked || req.fix_autocrlf {
+        Some(prepare_commit_index(location, repo, req)?)
+    } else {
+        None
+    };
+    let mut index = repo.index()?;
+    index.read(true)?;
+    let tree_oid = index.write_tree()?;
+    let tree = repo.find_tree(tree_oid)?;
+
+    let oid = if let Some(head_commit) = amend_head {
+        let amend_author = if req
+            .author_override
+            .as_ref()
+            .is_some_and(|s| !s.trim().is_empty())
+        {
+            author
+        } else {
+            head_commit.author().to_owned()
         };
-
-        let comment_char = jbgit_core::parse_comment_char(
-            repo.config()
-                .ok()
-                .and_then(|c| c.get_string("core.commentChar").ok())
-                .as_deref(),
-        );
-        let mut msg = jbgit_core::strip_commit_comments(&req.message, comment_char);
-        if msg.trim().is_empty() {
+        head_commit.amend(
+            Some("HEAD"),
+            Some(&amend_author),
+            Some(&committer),
+            None,
+            Some(&msg),
+            Some(&tree),
+        )?
+    } else {
+        let parent_commits: Vec<Commit<'_>> = match repo.head() {
+            Ok(h) => vec![h.peel_to_commit()?],
+            Err(e) if e.code() == git2::ErrorCode::UnbornBranch => Vec::new(),
+            Err(e) => return Err(e.into()),
+        };
+        if !req.allow_empty
+            && let Some(parent) = parent_commits.first()
+            && parent.tree_id() == tree_oid
+        {
             return Err(EngineError::Other(
-                "Aborting commit due to empty commit message.".to_string(),
-            ));
-        }
-        if req.signoff {
-            let name = committer.name().unwrap_or("Unknown");
-            let email = committer.email().unwrap_or("");
-            msg = append_signoff_if_needed(&msg, name, email);
-        }
-
-        let amend_head = if req.amend {
-            Some(repo.head()?.peel_to_commit()?)
-        } else {
-            None
-        };
-
-        if req.stage_all_tracked {
-            if tracked_worktree_changes_need_git_clean_filter(repo) {
-                git_add_update_tracked_sync(location)?;
-                repo.index()?.read(true)?;
-            } else {
-                let mut index = repo.index()?;
-                index.read(true)?;
-                index.update_all(["*"], None)?;
-                index.write()?;
-            }
-        }
-
-        let mut index = repo.index()?;
-        if !req.stage_all_tracked {
-            index.read(true)?;
-        }
-        let tree_oid = index.write_tree()?;
-        let tree = repo.find_tree(tree_oid)?;
-
-        let oid = if let Some(head_commit) = amend_head {
-            let amend_author = if req
-                .author_override
-                .as_ref()
-                .is_some_and(|s| !s.trim().is_empty())
-            {
-                author
-            } else {
-                head_commit.author().to_owned()
-            };
-            head_commit.amend(
-                Some("HEAD"),
-                Some(&amend_author),
-                Some(&committer),
-                None,
-                Some(&msg),
-                Some(&tree),
-            )?
-        } else {
-            let parent_commits: Vec<Commit<'_>> = match repo.head() {
-                Ok(h) => vec![h.peel_to_commit()?],
-                Err(_) => Vec::new(), // Unborn HEAD root commit
-            };
-            if !req.allow_empty
-                && let Some(parent) = parent_commits.first()
-                && parent.tree_id() == tree_oid
-            {
-                return Err(EngineError::Other(
                     "Nothing to commit (index matches HEAD). Enable --allow-empty to create an empty commit."
                         .to_string(),
                 ));
-            }
-            let parent_refs: Vec<&Commit<'_>> = parent_commits.iter().collect();
-            repo.commit(Some("HEAD"), &author, &committer, &msg, &tree, &parent_refs)?
-        };
+        }
+        let parent_refs: Vec<&Commit<'_>> = parent_commits.iter().collect();
+        repo.commit(Some("HEAD"), &author, &committer, &msg, &tree, &parent_refs)?
+    };
 
-        let core_oid = to_core_oid(oid);
-        let short = core_oid.short();
-        Ok(CommitOutcome {
-            success: true,
-            commit_oid: Some(core_oid),
-            short_sha: Some(short.clone()),
-            summary: if req.amend {
-                format!("Amended commit {short}")
-            } else {
-                format!("Committed {short}")
-            },
-            error_output: None,
-            and_push: req.and_push,
-            preserved_message: None,
-        })
+    let warning = lock.and_then(|lock| publish_commit_index(lock, location));
+    let core_oid = to_core_oid(oid);
+    let short = core_oid.short();
+    Ok(CommitOutcome {
+        success: true,
+        commit_oid: Some(core_oid),
+        short_sha: Some(short.clone()),
+        summary: if req.amend {
+            format!("Amended commit {short}")
+        } else {
+            format!("Committed {short}")
+        },
+        and_push: req.and_push && warning.is_none(),
+        error_output: warning,
+        preserved_message: None,
     })
 }
 
@@ -2332,6 +2795,7 @@ pub(crate) async fn execute_commit_cli_async<R, F>(
     loc: &RepoLocation,
     id: u64,
     request: CommitRequest,
+    (mut lock, old_head): (PrivateIndex, Option<Oid>),
     on_cli: F,
 ) -> (CommitOutcome, Option<crate::cli::IndexLockConflict>)
 where
@@ -2339,6 +2803,10 @@ where
     F: Fn(crate::cli::CliStreamEvent) + Send + Sync,
 {
     let (args, stdin_payload) = build_commit_cli_args(&request);
+    let env = [(
+        "GIT_INDEX_FILE".to_owned(),
+        lock.path.to_string_lossy().into_owned(),
+    )];
     let res = cli
         .execute_boxed(
             crate::cli::CliCommand {
@@ -2348,19 +2816,93 @@ where
                 args: &args,
                 stdin_payload: Some(&stdin_payload),
                 is_read_only: false,
-                env: &[],
+                env: &env,
             },
             &on_cli,
         )
         .await;
 
+    // A hook can hang *after* git has advanced HEAD. On an interrupted
+    // command never publish a possibly half-written index or invite retry.
+    let git_dir = loc.git_dir.clone();
+    let interrupted = res.is_err();
+    let index_path = lock.path.clone();
+    let amend = request.amend;
+    let (oid, matches_commit) = tokio::task::spawn_blocking(move || {
+        let repo = Repository::open(git_dir).ok()?;
+        let head = repo.head().ok()?.peel_to_commit().ok()?;
+        let oid = to_core_oid(head.id());
+        // Another Git process can move HEAD while a pre-commit hook waits.
+        // Never attribute such a move to this request on the OID alone.
+        let matches = || -> Option<bool> {
+            let parent_match = if amend {
+                let old = repo
+                    .find_commit(git2::Oid::from_str(&old_head?.to_string()).ok()?)
+                    .ok()?;
+                head.parent_ids().eq(old.parent_ids())
+            } else {
+                head.parent_ids().next().map(to_core_oid) == old_head
+            };
+            let index = git2::Index::open(&index_path).ok()?;
+            let tree = head.tree().ok()?;
+            let diff = repo
+                .diff_tree_to_index(Some(&tree), Some(&index), None)
+                .ok()?;
+            Some(parent_match && diff.deltas().len() == 0)
+        };
+        Some((
+            Some(oid),
+            interrupted && Some(oid) != old_head && matches() == Some(true),
+        ))
+    })
+    .await
+    .ok()
+    .flatten()
+    .unwrap_or_default();
+    if let Err(e) = &res
+        && let Some(new_oid) = oid
+        && oid != old_head
+    {
+        lock.dir.disable_cleanup(true);
+        if !matches_commit {
+            return (
+                CommitOutcome {
+                    success: false,
+                    commit_oid: None,
+                    short_sha: None,
+                    and_push: false,
+                    summary: "HEAD changed. Check the repository before retrying.".into(),
+                    error_output: Some(format!(
+                        "{e}. Could not confirm this commit. Recovery index: {}",
+                        lock.path.display()
+                    )),
+                    preserved_message: Some(request.message),
+                },
+                None,
+            );
+        }
+        return (
+            CommitOutcome {
+                success: true,
+                commit_oid: oid,
+                short_sha: Some(new_oid.short()),
+                summary: format!(
+                    "HEAD changed to {} while Git was interrupted",
+                    new_oid.short()
+                ),
+                error_output: Some(format!(
+                    "{e}. Check HEAD and the recovery index: {}",
+                    lock.path.display()
+                )),
+                and_push: false,
+                preserved_message: None,
+            },
+            None,
+        );
+    }
     match res {
         Ok(out) if out.exit_code == 0 => {
-            let oid = with_thread_repo(&loc.git_dir, |r| {
-                Ok(crate::probe::probe_repo_state(r).head_oid)
-            })
-            .ok()
-            .flatten();
+            let warning = publish_commit_index(lock, loc);
             let short = oid.map(|o| o.short());
             let label = short.clone().unwrap_or_default();
             (
@@ -2373,24 +2915,17 @@ where
                     } else {
                         format!("Committed {label}")
                     },
-                    error_output: None,
-                    and_push: request.and_push,
+                    and_push: request.and_push && warning.is_none(),
+                    error_output: warning,
                     preserved_message: None,
                 },
                 None,
             )
         }
         Ok(out) => {
-            let index_lock =
-                out.index_lock_conflict
-                    .map(|(lock_path, message)| crate::cli::IndexLockConflict {
-                        lock_path,
-                        message,
-                        retry_args: args,
-                        retry_stdin: Some(stdin_payload),
-                        retry_env: Vec::new(),
-                        retry_is_read_only: false,
-                    });
+            // The private path expires here. Never replay the raw command
+            // against the real index on a lock conflict.
+            let index_lock = None;
             let mut combined = out.stderr_lines.clone();
             if combined.is_empty() {
                 combined = out.stdout_lines;
@@ -2832,6 +3367,40 @@ mod tests {
     }
 
     #[test]
+    fn stage_targets_preserves_index_on_metadata_error_but_stages_real_deletion() {
+        let (dir, mut loc) = init_temp_repo();
+        fs::write(dir.path().join("tracked"), "keep").unwrap();
+        assert!(
+            run_git_in(dir.path(), &["add", "--", "tracked"])
+                .status
+                .success()
+        );
+        let target = StageTarget {
+            path: "tracked".into(),
+            old_path: None,
+            group_kind: StageNodeKind::Unstaged,
+            status_kind: FileStatusKind::Deleted,
+            is_submodule: false,
+        };
+        // Deterministic InvalidInput even on elevated CI runners. Keep the
+        // git directory valid so the worker can read and write the real index.
+        loc.workdir.push("invalid\0root");
+        assert!(stage_targets_sync(&loc, std::slice::from_ref(&target)).is_err());
+        assert_eq!(
+            run_git_in(dir.path(), &["show", ":tracked"]).stdout,
+            b"keep"
+        );
+        loc.workdir = dir.path().to_owned();
+        fs::remove_file(dir.path().join("tracked")).unwrap();
+        stage_targets_sync(&loc, &[target]).unwrap();
+        assert!(
+            !run_git_in(dir.path(), &["show", ":tracked"])
+                .status
+                .success()
+        );
+    }
+
+    #[test]
     fn discard_targets_restores_old_path_and_removes_new_path_on_unstaged_rename() {
         let (dir, loc) = init_temp_repo();
         fs::write(dir.path().join("old.rs"), "fn original() {}\n").unwrap();
@@ -3001,6 +3570,69 @@ mod tests {
 
     fn head_to_index_scans() -> usize {
         HEAD_TO_INDEX_SOURCE_SCANS.with(std::cell::Cell::get)
+    }
+
+    #[test]
+    fn bulk_unstage_preserves_unselected_entries_and_restores_only_selected_subtree() {
+        let (dir, loc) = init_temp_repo();
+        fs::create_dir(dir.path().join("sub")).unwrap();
+        fs::write(dir.path().join("sub/old"), "base").unwrap();
+        assert!(
+            run_git_in(dir.path(), &["add", "--", "sub"])
+                .status
+                .success()
+        );
+        assert!(
+            run_git_in(dir.path(), &["commit", "-m", "base"])
+                .status
+                .success()
+        );
+        let repo = Repository::open(&loc.git_dir).unwrap();
+        let mut index = repo.index().unwrap();
+        let mut entry = index.get_path(Path::new("sub/old"), 0).unwrap();
+        index.remove_path(Path::new("sub/old")).unwrap();
+        let target = |path: String| StageTarget {
+            path,
+            old_path: None,
+            group_kind: StageNodeKind::Staged,
+            status_kind: FileStatusKind::Added,
+            is_submodule: false,
+        };
+        const COUNT: usize = 20_000;
+        let mut targets = vec![target("sub/".into()), target("sub/new".into())];
+        for path in ["sub/new", "sub-other"] {
+            entry.path = path.as_bytes().to_vec();
+            index.add(&entry).unwrap();
+        }
+        for i in 0..COUNT {
+            let path = format!("batch/{i:05}");
+            entry.path = path.as_bytes().to_vec();
+            index.add(&entry).unwrap();
+            if i % 2 == 0 {
+                targets.push(target(path));
+            }
+        }
+        index.write().unwrap();
+        let start = std::time::Instant::now();
+        unstage_targets_sync(&loc, &targets).unwrap();
+        let elapsed = start.elapsed();
+        eprintln!("bulk unstage ({} files): {elapsed:?}", COUNT / 2);
+        // Generous debug/CI budget. A full scan per selected path would
+        // decode roughly 150 million entries for this fixture.
+        assert!(elapsed < std::time::Duration::from_secs(15), "{elapsed:?}");
+        index.read(true).unwrap();
+        assert_eq!(index.len(), COUNT / 2 + 2);
+        assert!(index.get_path(Path::new("sub/old"), 0).is_some());
+        assert!(index.get_path(Path::new("sub-other"), 0).is_some());
+        assert!(index.get_path(Path::new("sub/new"), 0).is_none());
+        for i in 0..COUNT {
+            assert_eq!(
+                index
+                    .get_path(Path::new(&format!("batch/{i:05}")), 0)
+                    .is_some(),
+                i % 2 == 1
+            );
+        }
     }
 
     #[test]

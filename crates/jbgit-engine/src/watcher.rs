@@ -1,7 +1,8 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+#[cfg(test)]
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -29,94 +30,89 @@ const IGNORE_DIR_CACHE_MAX: usize = 4096;
 /// and serializes concurrent mutations so they cannot race on `.git/index`.
 #[derive(Debug, Default)]
 pub struct MutationGuard {
-    active: AtomicUsize,
-    pending: Mutex<RefreshScope>,
+    state: Mutex<MutationState>,
     serial: Arc<tokio::sync::Mutex<()>>,
+}
+
+#[derive(Debug, Default)]
+struct MutationState {
+    active: usize,
+    pending: RefreshScope,
 }
 
 impl MutationGuard {
     pub fn new() -> Self {
-        Self {
-            active: AtomicUsize::new(0),
-            pending: Mutex::new(RefreshScope::None),
-            serial: Arc::new(tokio::sync::Mutex::new(())),
-        }
+        Self::default()
     }
 
-    fn begin(self: &Arc<Self>) -> MutationToken {
-        self.active.fetch_add(1, Ordering::AcqRel);
+    fn state(&self) -> std::sync::MutexGuard<'_, MutationState> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub(crate) fn begin(self: &Arc<Self>) -> MutationToken {
+        self.state().active += 1;
         MutationToken {
             guard: Arc::clone(self),
+            finished: false,
         }
     }
 
-    /// Marks a mutation active immediately (so the watcher defers events and
-    /// `EngineHandle::shutdown` waits for queued work) and acquires the exclusive
-    /// mutation lock.
+    #[cfg(test)]
     pub async fn acquire(self: &Arc<Self>) -> MutationPermit {
-        let token = self.begin();
-        let lock = Arc::clone(&self.serial).lock_owned().await;
-        MutationPermit {
-            _lock: lock,
-            _token: token,
-        }
+        self.begin().acquire().await
     }
 
     pub fn is_mutating(&self) -> bool {
-        self.active.load(Ordering::Acquire) > 0
+        self.state().active != 0
     }
 
-    /// Records a refresh scope. Returns `Some(scope)` if no mutation is active
-    /// and the caller should dispatch immediately, or `None` if deferred.
     pub fn record_or_defer(&self, scope: RefreshScope) -> Option<RefreshScope> {
-        if self.is_mutating() {
-            if let Ok(mut pending) = self.pending.lock() {
-                *pending = pending.merge(scope);
-            }
-            None
-        } else {
-            Some(scope)
-        }
+        let mut state = self.state();
+        state.pending = state.pending.merge(scope);
+        (state.active == 0).then(|| std::mem::take(&mut state.pending))
     }
+}
 
-    pub fn take_pending(&self) -> RefreshScope {
-        if let Ok(mut pending) = self.pending.lock() {
-            let taken = *pending;
-            *pending = RefreshScope::None;
-            taken
+pub struct MutationPermit {
+    _lock: tokio::sync::OwnedMutexGuard<()>,
+    token: MutationToken,
+}
+
+impl MutationPermit {
+    /// The watcher cannot observe an active writer and enqueue after its
+    /// final drain. Keep the serial permit until the handoff is complete.
+    pub fn finish(mut self) -> RefreshScope {
+        let mut state = self.token.guard.state();
+        self.token.finished = true;
+        state.active -= 1;
+        if state.active == 0 {
+            std::mem::take(&mut state.pending)
         } else {
             RefreshScope::None
         }
     }
 }
 
-/// RAII permit representing an active, serialized repository mutation.
-///
-/// Field drop order is significant: `_lock` is released before `_token`
-/// decrements `active`, so queued mutations stay covered by `is_mutating()`
-/// and the last mutation only clears `is_mutating()` after releasing the lock.
-pub struct MutationPermit {
-    _lock: tokio::sync::OwnedMutexGuard<()>,
-    _token: MutationToken,
-}
-
-impl MutationPermit {
-    /// Releases the serialization lock and active mutation token in order, then
-    /// drains any watcher refresh scope deferred while the mutation ran.
-    pub fn finish(self) -> RefreshScope {
-        let guard = Arc::clone(&self._token.guard);
-        drop(self);
-        guard.take_pending()
-    }
-}
-
-struct MutationToken {
+pub(crate) struct MutationToken {
     guard: Arc<MutationGuard>,
+    finished: bool,
+}
+
+impl MutationToken {
+    pub(crate) async fn acquire(self) -> MutationPermit {
+        let lock = Arc::clone(&self.guard.serial).lock_owned().await;
+        MutationPermit {
+            _lock: lock,
+            token: self,
+        }
+    }
 }
 
 impl Drop for MutationToken {
     fn drop(&mut self) {
-        self.guard.active.fetch_sub(1, Ordering::AcqRel);
+        if !self.finished {
+            self.guard.state().active -= 1;
+        }
     }
 }
 
@@ -773,7 +769,10 @@ mod tests {
         assert!(guard.record_or_defer(RefreshScope::RefsAndGraph).is_none());
         drop(token);
         assert!(!guard.is_mutating());
-        assert_eq!(guard.take_pending(), RefreshScope::All);
+        assert_eq!(
+            guard.record_or_defer(RefreshScope::None),
+            Some(RefreshScope::All)
+        );
     }
 
     #[tokio::test]
@@ -795,12 +794,18 @@ mod tests {
         tokio::task::yield_now().await;
         assert!(!second_acquired.load(Ordering::Acquire));
 
+        // A queued writer must inherit the first writer's refresh. Neither
+        // event may trigger a watcher read in the middle of the batch.
         let deferred = first.finish();
-        assert_eq!(deferred, RefreshScope::StageStatus);
-
+        assert_eq!(deferred, RefreshScope::None);
+        assert_eq!(guard.record_or_defer(RefreshScope::RefsAndGraph), None);
         let second_deferred = waiter.await.unwrap();
         assert!(second_acquired.load(Ordering::Acquire));
-        assert_eq!(second_deferred, RefreshScope::None);
+        assert_eq!(second_deferred, RefreshScope::All);
+        assert_eq!(
+            guard.record_or_defer(RefreshScope::WorktreeStatus),
+            Some(RefreshScope::WorktreeStatus)
+        );
         assert!(!guard.is_mutating());
     }
 

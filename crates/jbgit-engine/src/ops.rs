@@ -4386,6 +4386,8 @@ mod tests {
 
         let repo_dir = root.path().join("repo");
         std::fs::create_dir_all(repo_dir.join("sub")).unwrap();
+        // Directory discard consults Git to distinguish ignored and tracked files.
+        git2::Repository::init(&repo_dir).unwrap();
         let inside_file = repo_dir.join("untracked.txt");
         let inside_nested = repo_dir.join("sub").join("leaf.txt");
         std::fs::write(&inside_file, "delete me").unwrap();

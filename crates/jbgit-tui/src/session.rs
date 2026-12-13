@@ -838,6 +838,13 @@ impl RepoSession {
                 let configured = config.jbgit.git.configured_executable().map(str::to_string);
                 let mut state = AppState::new_with_config(workdir, None, config);
                 state.preload_remembered_options_from_dir(&common_dir);
+                state
+                    .log
+                    .branches
+                    .load_settings(common_dir.join("jbgit-branches-panel"));
+                state
+                    .stage_workbench
+                    .bind_draft_dir(&handle.location().git_dir);
                 populate_git_info(&mut state, configured.as_deref(), handle.git_info());
                 if let Some(err) = state.git_info_error.clone() {
                     state.status_notice = Some(err);

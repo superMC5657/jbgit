@@ -3944,6 +3944,1177 @@ async fn dangling_symlink_stages_as_120000_and_rejects_partial_stage_buffer() {
 }
 
 #[tokio::test]
+async fn first_snapshot_loads_commit_files_once_on_worker() {
+    let tmp = TempDir::new().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init", "-b", "main"]);
+    fs::write(dir.join(".git/jbgit-commit-draft"), "draft").unwrap();
+    fs::write(dir.join(".git/jbgit-commit-history"), "history").unwrap();
+    let (handle, mut rx) =
+        EngineSupervisor::start(RepoLocation::discover(dir).unwrap(), false).unwrap();
+    for initial in [true, false] {
+        let requested = handle.request_repo_snapshot_full();
+        let mut seen = false;
+        recv_matching(&mut rx, |ev| match ev {
+            EngineEvent::CommitFilesLoaded { draft, history } => {
+                assert!(!seen);
+                assert_eq!(draft.as_deref(), Some("draft"));
+                assert_eq!(history.as_deref(), Some("history"));
+                seen = true;
+                None
+            }
+            EngineEvent::RepoSnapshotLoaded { epoch, .. } if epoch == requested => Some(()),
+            _ => None,
+        })
+        .await;
+        assert_eq!(seen, initial);
+    }
+}
+
+#[tokio::test]
+async fn failed_commit_preparation_preserves_partial_staging() {
+    let tmp = TempDir::new().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init", "-b", "main"]);
+    git(dir, &["config", "user.name", "Test"]);
+    git(dir, &["config", "user.email", "test@example.org"]);
+    git(dir, &["config", "core.autocrlf", "false"]);
+    fs::write(dir.join("a"), b"base").unwrap();
+    git(dir, &["add", "--", "a"]);
+    git(dir, &["commit", "-m", "base"]);
+    fs::write(dir.join("a"), b"partial\r\n").unwrap();
+    git(dir, &["add", "--", "a"]);
+    fs::write(dir.join("a"), b"worktree").unwrap();
+    let hook = dir.join(".git/hooks/pre-commit");
+    fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    git(dir, &["config", "core.hooksPath", ".git/hooks"]);
+    fs::write(dir.join("generated"), b"not selected").unwrap();
+    let original_head = rev(dir, "HEAD");
+    let original_index = git_lines_sorted(dir, &["ls-files", "--stage"]);
+    fs::write(
+        &hook,
+        "#!/bin/sh\ngit add -- a generated || exit 2\necho rejected >&2\nexit 1\n",
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let (handle, mut rx) =
+        EngineSupervisor::start(RepoLocation::discover(dir).unwrap(), false).unwrap();
+    let invalid = exec_commit(
+        &handle,
+        &mut rx,
+        0,
+        CommitRequest {
+            message: "bad author".into(),
+            author_override: Some("invalid".into()),
+            fix_autocrlf: true,
+            stage_all_tracked: true,
+            gpg_sign: Some(false),
+            ..Default::default()
+        },
+    )
+    .await;
+    assert!(!invalid.success);
+    assert_eq!(
+        git_output(dir, &["config", "core.autocrlf"]).stdout,
+        b"false\n"
+    );
+    assert_eq!(git_output(dir, &["show", ":a"]).stdout, b"partial\r\n");
+    for (stage_all_tracked, fix_autocrlf) in
+        [(false, false), (true, false), (false, true), (true, true)]
+    {
+        let result = exec_commit(
+            &handle,
+            &mut rx,
+            1,
+            CommitRequest {
+                message: "test".into(),
+                stage_all_tracked,
+                fix_autocrlf,
+                run_hooks: true,
+                gpg_sign: Some(false),
+                ..Default::default()
+            },
+        )
+        .await;
+        assert!(!result.success);
+        assert!(
+            result
+                .error_output
+                .as_deref()
+                .unwrap_or_default()
+                .contains("rejected"),
+            "{result:?}"
+        );
+        assert_eq!(git_output(dir, &["show", ":a"]).stdout, b"partial\r\n");
+        assert_eq!(rev(dir, "HEAD"), original_head);
+        assert_eq!(
+            git_lines_sorted(dir, &["ls-files", "--stage"]),
+            original_index
+        );
+        assert_eq!(fs::read(dir.join("a")).unwrap(), b"worktree");
+        assert_eq!(fs::read(dir.join("generated")).unwrap(), b"not selected");
+        assert!(!dir.join(".git/index.lock").exists());
+    }
+    fs::remove_file(hook).unwrap();
+    let result = exec_commit(
+        &handle,
+        &mut rx,
+        2,
+        CommitRequest {
+            message: "success".into(),
+            stage_all_tracked: true,
+            gpg_sign: Some(false),
+            ..Default::default()
+        },
+    )
+    .await;
+    assert!(result.success, "{result:?}");
+    assert_eq!(git_output(dir, &["show", "HEAD:a"]).stdout, b"worktree");
+    assert_eq!(git_output(dir, &["show", ":a"]).stdout, b"worktree");
+}
+
+#[tokio::test]
+async fn unstage_copy_preserves_source_staging() {
+    let tmp = TempDir::new().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init", "-b", "main"]);
+    fs::write(dir.join("a"), b"original").unwrap();
+    git(dir, &["add", "--", "a"]);
+    git(dir, &["commit", "-m", "base"]);
+    fs::copy(dir.join("a"), dir.join("b")).unwrap();
+    fs::write(dir.join("a"), b"staged").unwrap();
+    git(dir, &["add", "--", "a", "b"]);
+    fs::write(dir.join("a"), b"additional edit").unwrap();
+    let (handle, mut rx) =
+        EngineSupervisor::start(RepoLocation::discover(dir).unwrap(), false).unwrap();
+    let status = fetch_stage_status(&handle, &mut rx, false).await;
+    let copy = status.staged.iter().find(|e| e.path == "b").unwrap();
+    assert_eq!(copy.kind, FileStatusKind::Copied);
+    let _ = handle.dispatch(TaskRequest::UnstageTargets {
+        targets: vec![StageTarget {
+            old_path: copy.old_path.clone(),
+            ..stage_target("b", StageNodeKind::Staged, copy.kind)
+        }],
+    });
+    wait_stage_mutation(&mut rx).await;
+    assert_eq!(git_output(dir, &["show", ":a"]).stdout, b"staged");
+    assert!(!git_output(dir, &["show", ":b"]).status.success());
+    assert_eq!(fs::read(dir.join("a")).unwrap(), b"additional edit");
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn rollback_never_loses_an_editor_save_during_comparison() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let tmp = TempDir::new().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init", "-b", "main"]);
+    let (handle, mut rx) =
+        EngineSupervisor::start(RepoLocation::discover(dir).unwrap(), false).unwrap();
+    let file = dir.join("a");
+    let saved = dir.join("editor");
+    let original = vec![b'a'; MAX_DIFF_FILE_BYTES - 1];
+    fs::write(&file, &original).unwrap();
+    fs::write(&saved, b"editor saved").unwrap();
+
+    // A handle denying read sharing detects an active reader without
+    // changing the file. An editor saves by renaming its prepared file.
+    let target = file.clone();
+    let editor = std::thread::spawn(move || {
+        let start = std::time::Instant::now();
+        while start.elapsed() < Duration::from_secs(2) {
+            if let Err(e) = fs::OpenOptions::new()
+                .read(true)
+                .share_mode(6)
+                .open(&target)
+                && e.raw_os_error() == Some(32)
+            {
+                return fs::rename(&saved, &target);
+            }
+            std::thread::sleep(Duration::from_micros(60));
+        }
+        // If the reader finished between probes the save happens afterwards.
+        fs::rename(&saved, &target)
+    });
+    handle.dispatch(TaskRequest::WriteWorktreeBuffer {
+        request_id: 1,
+        file_mode: GIT_MODE_REGULAR,
+        path: "a".into(),
+        expected: Some(original),
+        new_local_bytes: Some(b"rolled".to_vec()),
+    });
+    let result = recv_matching(&mut rx, |ev| match ev {
+        EngineEvent::WorktreeWriteCompleted { result, .. } => Some(result),
+        _ => None,
+    })
+    .await;
+    editor.join().unwrap().unwrap();
+    assert_eq!(fs::read(&file).unwrap(), b"editor saved", "{result:?}");
+}
+
+#[tokio::test]
+async fn rejected_plain_cli_commit_preserves_partial_index_after_hook_add() {
+    let tmp = TempDir::new().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init", "-b", "main"]);
+    git(dir, &["config", "user.name", "Test"]);
+    git(dir, &["config", "user.email", "test@example.org"]);
+    git(dir, &["config", "core.hooksPath", ".git/hooks"]);
+    fs::write(dir.join("a"), b"base").unwrap();
+    git(dir, &["add", "--", "a"]);
+    git(dir, &["commit", "-m", "base"]);
+    let head = rev(dir, "HEAD");
+    fs::write(dir.join("a"), b"partial").unwrap();
+    git(dir, &["add", "--", "a"]);
+    let index = git_lines_sorted(dir, &["ls-files", "--stage"]);
+    fs::write(dir.join("a"), b"worktree").unwrap();
+    fs::write(dir.join("b"), b"untracked").unwrap();
+    let hook = dir.join(".git/hooks/pre-commit");
+    fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    fs::write(
+        &hook,
+        "#!/bin/sh\ngit add -- a b || exit 2\necho reject-after-add >&2\nexit 1\n",
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let (handle, mut rx) =
+        EngineSupervisor::start(RepoLocation::discover(dir).unwrap(), false).unwrap();
+    let result = exec_commit(
+        &handle,
+        &mut rx,
+        1,
+        CommitRequest {
+            message: "ordinary commit".into(),
+            run_hooks: true,
+            gpg_sign: Some(false),
+            ..Default::default()
+        },
+    )
+    .await;
+    assert!(
+        !result.success
+            && result
+                .error_output
+                .as_deref()
+                .unwrap_or_default()
+                .contains("reject-after-add"),
+        "{result:?}"
+    );
+    assert_eq!(rev(dir, "HEAD"), head);
+    assert_eq!(git_lines_sorted(dir, &["ls-files", "--stage"]), index);
+    assert_eq!(fs::read(dir.join("a")).unwrap(), b"worktree");
+    assert_eq!(fs::read(dir.join("b")).unwrap(), b"untracked");
+    assert!(!dir.join(".git/index.lock").exists());
+}
+
+#[tokio::test]
+async fn rejected_cli_root_commit_does_not_create_real_index() {
+    let tmp = TempDir::new().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init", "-b", "main"]);
+    git(dir, &["config", "user.name", "Test"]);
+    git(dir, &["config", "user.email", "test@example.org"]);
+    git(dir, &["config", "core.hooksPath", ".git/hooks"]);
+    fs::write(dir.join("a"), b"untracked").unwrap();
+    let hook = dir.join(".git/hooks/pre-commit");
+    fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    fs::write(
+        &hook,
+        "#!/bin/sh\ngit add -- a || exit 2\necho reject-root >&2\nexit 1\n",
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let (handle, mut rx) =
+        EngineSupervisor::start(RepoLocation::discover(dir).unwrap(), false).unwrap();
+    let result = exec_commit(
+        &handle,
+        &mut rx,
+        1,
+        CommitRequest {
+            message: "empty root".into(),
+            run_hooks: true,
+            allow_empty: true,
+            gpg_sign: Some(false),
+            ..Default::default()
+        },
+    )
+    .await;
+    assert!(
+        !result.success
+            && result
+                .error_output
+                .as_deref()
+                .unwrap_or_default()
+                .contains("reject-root"),
+        "{result:?}"
+    );
+    assert!(!dir.join(".git/index").exists());
+    assert!(!dir.join(".git/index.lock").exists());
+    assert!(
+        !git_output(dir, &["rev-parse", "--verify", "HEAD"])
+            .status
+            .success()
+    );
+}
+
+#[tokio::test]
+async fn staging_filtered_lines_preserves_external_add_while_filter_runs() {
+    stage_during_filter("b").await;
+}
+
+#[tokio::test]
+async fn staging_filtered_lines_rejects_concurrent_update_to_same_path() {
+    stage_during_filter("a").await;
+}
+
+async fn stage_during_filter(external: &str) {
+    let tmp = TempDir::new().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init", "-b", "main"]);
+    fs::write(dir.join("a"), b"partial").unwrap();
+    git(dir, &["add", "--", "a"]);
+    fs::write(dir.join(".gitattributes"), "a filter=wait\n").unwrap();
+    git(dir, &["config", "filter.wait.required", "true"]);
+    git(
+        dir,
+        &[
+            "config",
+            "filter.wait.clean",
+            "echo ready >ready; n=0; while ! test -f go; do n=$((n+1)); test $n -lt 100 || exit 1; sleep 0.1; done; tr a-z A-Z",
+        ],
+    );
+    let (handle, mut rx) =
+        EngineSupervisor::start(RepoLocation::discover(dir).unwrap(), false).unwrap();
+    handle.dispatch(TaskRequest::ApplyStageBuffer {
+        path: "a".into(),
+        new_staged_bytes: b"selected".to_vec(),
+        file_mode: GIT_MODE_REGULAR,
+        remove_from_index: false,
+    });
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !dir.join("ready").exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("clean filter did not start");
+    fs::write(dir.join(external), b"external").unwrap();
+    // Git may rehash racy-clean 'a' while writing b's index entry.
+    git(dir, &["-c", "filter.wait.clean=cat", "add", "--", external]);
+    fs::write(dir.join("go"), b"go").unwrap();
+    if external == "a" {
+        let error = recv_matching(&mut rx, |ev| match ev {
+            EngineEvent::Error(err) => Some(err),
+            EngineEvent::ExternalFsChanged(_) => panic!("overwrote a concurrent update"),
+            _ => None,
+        })
+        .await;
+        assert!(error.contains("a"), "{error}");
+    } else {
+        wait_stage_mutation(&mut rx).await;
+        assert_eq!(git_output(dir, &["show", ":a"]).stdout, b"SELECTED");
+    }
+    assert_eq!(
+        git_output(dir, &["show", &format!(":{external}")]).stdout,
+        b"external"
+    );
+}
+
+#[tokio::test]
+async fn discard_rechecks_single_file_after_ignore_rules_or_index_change() {
+    let tmp = TempDir::new().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init", "-b", "main"]);
+    let (handle, mut rx) =
+        EngineSupervisor::start(RepoLocation::discover(dir).unwrap(), false).unwrap();
+    for path in ["private", "tracked"] {
+        fs::write(dir.join(path), b"keep").unwrap();
+        let status = fetch_stage_status(&handle, &mut rx, false).await;
+        assert!(status.untracked.iter().any(|e| e.path == path));
+        if path == "private" {
+            fs::write(dir.join(".gitignore"), "private\n").unwrap();
+        } else {
+            git(dir, &["add", "--", "tracked"]);
+            fs::write(dir.join(path), b"keep").unwrap();
+        }
+        handle.dispatch(TaskRequest::DiscardTargets {
+            targets: vec![stage_target(
+                path,
+                StageNodeKind::Untracked,
+                FileStatusKind::Untracked,
+            )],
+        });
+        recv_matching(&mut rx, |ev| match ev {
+            EngineEvent::Error(_) | EngineEvent::ExternalFsChanged(_) => Some(()),
+            _ => None,
+        })
+        .await;
+        assert_eq!(fs::read(dir.join(path)).unwrap(), b"keep");
+    }
+}
+
+#[tokio::test]
+async fn discard_directory_never_trims_a_leaf_into_another_file() {
+    let tmp = TempDir::new().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init", "-b", "main"]);
+    fs::create_dir(dir.join("tmp")).unwrap();
+    fs::write(dir.join(".gitignore"), "tmp/private\n").unwrap();
+    fs::write(dir.join("tmp/private"), "keep").unwrap();
+    #[cfg(unix)]
+    let leaf = "tmp/private\\";
+    #[cfg(windows)]
+    let leaf = "tmp/private-copy";
+    fs::write(dir.join(leaf), "discard").unwrap();
+    let (handle, mut rx) =
+        EngineSupervisor::start(RepoLocation::discover(dir).unwrap(), false).unwrap();
+    let status = fetch_stage_status(&handle, &mut rx, false).await;
+    assert!(
+        status
+            .untracked
+            .iter()
+            .any(|item| item.path == leaf || item.path == "tmp/")
+    );
+    handle.dispatch(TaskRequest::DiscardTargets {
+        targets: vec![stage_target(
+            "tmp/",
+            StageNodeKind::Untracked,
+            FileStatusKind::Untracked,
+        )],
+    });
+    wait_stage_mutation(&mut rx).await;
+    assert_eq!(fs::read(dir.join("tmp/private")).unwrap(), b"keep");
+    assert!(!dir.join(leaf).exists());
+
+    // A selected directory might now be a regular file at the same path.
+    fs::remove_file(dir.join("tmp/private")).unwrap();
+    fs::remove_dir(dir.join("tmp")).unwrap();
+    fs::write(dir.join("tmp"), "new file").unwrap();
+    handle.dispatch(TaskRequest::DiscardTargets {
+        targets: vec![stage_target(
+            "tmp/",
+            StageNodeKind::Untracked,
+            FileStatusKind::Untracked,
+        )],
+    });
+    recv_matching(&mut rx, |ev| match ev {
+        EngineEvent::Error(_) | EngineEvent::ExternalFsChanged(_) => Some(()),
+        _ => None,
+    })
+    .await;
+    assert_eq!(fs::read(dir.join("tmp")).unwrap(), b"new file");
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn rollback_preserves_ntfs_streams() {
+    let tmp = TempDir::new().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init", "-b", "main"]);
+    let target = dir.join("document.txt");
+    fs::write(&target, b"changed").unwrap();
+    let stream = dir.join("document.txt:review");
+    fs::write(&stream, b"private metadata").unwrap();
+    let (handle, mut rx) =
+        EngineSupervisor::start(RepoLocation::discover(dir).unwrap(), false).unwrap();
+    for (before, after) in [("changed", "base"), ("base", "changed")] {
+        handle.dispatch(TaskRequest::WriteWorktreeBuffer {
+            request_id: 1,
+            file_mode: GIT_MODE_REGULAR,
+            path: "document.txt".into(),
+            expected: Some(before.as_bytes().to_vec()),
+            new_local_bytes: Some(after.as_bytes().to_vec()),
+        });
+        recv_matching(&mut rx, |ev| match ev {
+            EngineEvent::WorktreeWriteCompleted { result, .. } => {
+                result.unwrap();
+                Some(())
+            }
+            _ => None,
+        })
+        .await;
+        assert_eq!(fs::read(&target).unwrap(), after.as_bytes());
+        assert_eq!(fs::read(&stream).unwrap(), b"private metadata");
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn rollback_preserves_executable_permissions_and_restores_deleted_script() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = TempDir::new().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init", "-b", "main"]);
+    let file = dir.join("script");
+    let (handle, mut rx) =
+        EngineSupervisor::start(RepoLocation::discover(dir).unwrap(), false).unwrap();
+    for exists in [false, true] {
+        if exists {
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o751)).unwrap();
+        }
+        handle.dispatch(TaskRequest::WriteWorktreeBuffer {
+            request_id: 1,
+            path: "script".into(),
+            expected: exists.then(|| b"script".to_vec()),
+            new_local_bytes: Some(if exists {
+                b"changed".to_vec()
+            } else {
+                b"script".to_vec()
+            }),
+            file_mode: GIT_MODE_EXECUTABLE,
+        });
+        recv_matching(&mut rx, |ev| match ev {
+            EngineEvent::WorktreeWriteCompleted { result, .. } => {
+                result.unwrap();
+                Some(())
+            }
+            _ => None,
+        })
+        .await;
+        let mode = fs::metadata(&file).unwrap().permissions().mode();
+        if exists {
+            assert_eq!(mode & 0o777, 0o751);
+        } else {
+            assert_ne!(mode & 0o100, 0);
+        }
+    }
+}
+
+#[tokio::test]
+async fn rollback_refuses_to_break_hard_links() {
+    let tmp = TempDir::new().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init", "-b", "main"]);
+    fs::write(dir.join("a"), b"before").unwrap();
+    fs::hard_link(dir.join("a"), dir.join("other")).unwrap();
+    let (handle, mut rx) =
+        EngineSupervisor::start(RepoLocation::discover(dir).unwrap(), false).unwrap();
+    handle.dispatch(TaskRequest::WriteWorktreeBuffer {
+        request_id: 1,
+        path: "a".into(),
+        expected: Some(b"before".to_vec()),
+        new_local_bytes: Some(b"after".to_vec()),
+        file_mode: GIT_MODE_REGULAR,
+    });
+    let result = recv_matching(&mut rx, |ev| match ev {
+        EngineEvent::WorktreeWriteCompleted { result, .. } => Some(result),
+        _ => None,
+    })
+    .await;
+    assert!(result.is_err());
+    assert_eq!(fs::read(dir.join("a")).unwrap(), b"before");
+    fs::write(dir.join("other"), b"linked").unwrap();
+    assert_eq!(fs::read(dir.join("a")).unwrap(), b"linked");
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[tokio::test]
+async fn rollback_preserves_extended_attributes() {
+    use rustix::fs::{XattrFlags, getxattr, setxattr};
+    let tmp = TempDir::new().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init", "-b", "main"]);
+    let file = dir.join("a");
+    fs::write(&file, b"before").unwrap();
+    if let Err(e) = setxattr(&file, "user.jbgit", b"private", XattrFlags::empty()) {
+        assert_eq!(e, rustix::io::Errno::NOTSUP);
+        return;
+    }
+    let (handle, mut rx) =
+        EngineSupervisor::start(RepoLocation::discover(dir).unwrap(), false).unwrap();
+    handle.dispatch(TaskRequest::WriteWorktreeBuffer {
+        request_id: 1,
+        path: "a".into(),
+        expected: Some(b"before".to_vec()),
+        new_local_bytes: Some(b"after".to_vec()),
+        file_mode: GIT_MODE_REGULAR,
+    });
+    recv_matching(&mut rx, |ev| match ev {
+        EngineEvent::WorktreeWriteCompleted { result, .. } => {
+            result.unwrap();
+            Some(())
+        }
+        _ => None,
+    })
+    .await;
+    let mut value = [0u8; 7];
+    assert_eq!(getxattr(&file, "user.jbgit", &mut value[..]).unwrap(), 7);
+    assert_eq!(&value, b"private");
+}
+
+#[tokio::test]
+async fn conflict_save_and_delete_reject_redirected_parent() {
+    let tmp = TempDir::new().unwrap();
+    let dir = tmp.path().join("repo");
+    let outside = tmp.path().join("outside");
+    fs::create_dir(&dir).unwrap();
+    fs::create_dir(&outside).unwrap();
+    git(&dir, &["init", "-b", "main"]);
+    let (handle, mut rx) =
+        EngineSupervisor::start(RepoLocation::discover(&dir).unwrap(), false).unwrap();
+    let target = outside.join("file");
+    fs::write(&target, b"external").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, dir.join("redirect")).unwrap();
+    #[cfg(windows)]
+    {
+        // Creating a junction requires no Developer Mode or symlink privilege.
+        let status = Command::new("cmd.exe")
+            .current_dir(&dir)
+            .args(["/d", "/c", "mklink", "/J", "redirect", r"..\outside"])
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+    for delete in [false, true] {
+        handle.dispatch(TaskRequest::SaveConflictResolution {
+            path: "redirect/file".into(),
+            content: b"resolution".to_vec(),
+            stage: true,
+            delete,
+        });
+        let refused = recv_matching(&mut rx, |ev| match ev {
+            EngineEvent::Error(_) => Some(true),
+            EngineEvent::ExternalFsChanged(_) => Some(false),
+            _ => None,
+        })
+        .await;
+        assert_eq!(fs::read(&target).unwrap(), b"external");
+        assert!(refused);
+        assert!(git_lines_sorted(&dir, &["ls-files", "--stage"]).is_empty());
+    }
+}
+
+#[tokio::test]
+async fn rejected_cli_commit_cannot_remove_a_replacement_index_lock() {
+    let tmp = TempDir::new().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init", "-b", "main"]);
+    git(dir, &["config", "user.name", "Test"]);
+    git(dir, &["config", "user.email", "test@example.org"]);
+    git(dir, &["config", "core.hooksPath", ".git/hooks"]);
+    fs::write(dir.join("a"), b"partial").unwrap();
+    git(dir, &["add", "--", "a"]);
+    let hook = dir.join(".git/hooks/pre-commit");
+    fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    fs::write(&hook, "#!/bin/sh\nif mv .git/index.lock .git/moved; then echo foreign >.git/index.lock; fi\necho rejected >&2\nexit 1\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let (handle, mut rx) =
+        EngineSupervisor::start(RepoLocation::discover(dir).unwrap(), false).unwrap();
+    let result = exec_commit(
+        &handle,
+        &mut rx,
+        1,
+        CommitRequest {
+            message: "ordinary commit".into(),
+            run_hooks: true,
+            gpg_sign: Some(false),
+            ..Default::default()
+        },
+    )
+    .await;
+    assert!(
+        !result.success
+            && result
+                .error_output
+                .as_deref()
+                .unwrap_or_default()
+                .contains("rejected"),
+        "{result:?}"
+    );
+    assert_eq!(git_output(dir, &["show", ":a"]).stdout, b"partial");
+    if dir.join(".git/moved").exists() {
+        assert_eq!(
+            fs::read_to_string(dir.join(".git/index.lock"))
+                .unwrap()
+                .trim(),
+            "foreign"
+        );
+    } else {
+        assert!(!dir.join(".git/index.lock").exists());
+    }
+}
+
+#[tokio::test]
+async fn commit_with_blocked_index_publish_keeps_oid_and_recovery_index() {
+    for cli in [true, false] {
+        #[cfg(not(windows))]
+        if !cli {
+            continue;
+        }
+        let tmp = TempDir::new().unwrap();
+        let dir = tmp.path();
+        git(dir, &["init", "-b", "main"]);
+        git(dir, &["config", "user.name", "Test"]);
+        git(dir, &["config", "user.email", "test@example.org"]);
+        git(dir, &["config", "core.hooksPath", ".git/hooks"]);
+        git(dir, &["config", "commit.gpgsign", "false"]);
+        fs::write(dir.join("a"), b"partial").unwrap();
+        git(dir, &["add", "--", "a"]);
+        fs::write(dir.join("a"), b"worktree").unwrap();
+        #[cfg(windows)]
+        let _held = {
+            use std::os::windows::fs::OpenOptionsExt;
+            fs::File::options()
+                .read(true)
+                .share_mode(3)
+                .open(dir.join(".git/index"))
+                .unwrap()
+        };
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let hook = dir.join(".git/hooks/post-commit");
+            fs::create_dir_all(hook.parent().unwrap()).unwrap();
+            fs::write(
+                &hook,
+                "#!/bin/sh\nmv .git/index .git/old-index && mkdir .git/index\n",
+            )
+            .unwrap();
+            fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let (handle, mut rx) =
+            EngineSupervisor::start(RepoLocation::discover(dir).unwrap(), false).unwrap();
+        let out = exec_commit(
+            &handle,
+            &mut rx,
+            1,
+            CommitRequest {
+                message: "published HEAD".into(),
+                stage_all_tracked: true,
+                and_push: true,
+                run_hooks: cli,
+                gpg_sign: cli.then_some(false),
+                ..Default::default()
+            },
+        )
+        .await;
+        assert_eq!(out.commit_oid, Some(rev(dir, "HEAD")), "{out:?}");
+        assert!(out.success && !out.and_push && out.preserved_message.is_none());
+        assert!(out.error_output.is_some());
+        let recovery = fs::read_dir(dir.join(".git"))
+            .unwrap()
+            .flatten()
+            .map(|e| e.path().join("index"))
+            .find(|p| p.is_file())
+            .unwrap();
+        assert_eq!(
+            git2::Index::open(&recovery)
+                .unwrap()
+                .get_path(Path::new("a"), 0)
+                .unwrap()
+                .id
+                .to_string(),
+            rev(dir, "HEAD:a").to_string()
+        );
+        assert!(
+            out.error_output
+                .unwrap()
+                .contains(&recovery.display().to_string())
+        );
+        recv_matching(&mut rx, |ev| {
+            matches!(ev, EngineEvent::ExternalFsChanged(RefreshScope::All)).then_some(())
+        })
+        .await;
+        assert!(!dir.join(".git/index.lock").exists());
+    }
+}
+
+#[tokio::test]
+async fn timed_out_clean_filter_releases_only_our_index_lock() {
+    let tmp = TempDir::new().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init", "-b", "main"]);
+    fs::write(dir.join("a"), b"partial").unwrap();
+    git(dir, &["add", "--", "a"]);
+    fs::write(dir.join("a"), b"worktree").unwrap();
+    fs::write(dir.join(".gitattributes"), "a filter=slow\n").unwrap();
+    git(
+        dir,
+        &[
+            "config",
+            "filter.slow.clean",
+            "echo started >ready; sleep 15; cat",
+        ],
+    );
+    git(dir, &["config", "filter.slow.required", "true"]);
+    let (handle, mut rx) =
+        EngineSupervisor::start(RepoLocation::discover(dir).unwrap(), false).unwrap();
+    handle.dispatch(TaskRequest::StageTargets {
+        targets: vec![stage_target(
+            "a",
+            StageNodeKind::Unstaged,
+            FileStatusKind::Modified,
+        )],
+    });
+    tokio::time::timeout(Duration::from_secs(6), async {
+        while !dir.join("ready").exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(dir.join(".git/index.lock").exists());
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(125)).await;
+    tokio::time::resume();
+    let error = recv_matching(&mut rx, |ev| match ev {
+        EngineEvent::Error(message) => Some(message),
+        _ => None,
+    })
+    .await;
+    assert!(error.contains("timed out"), "{error}");
+    assert!(!dir.join(".git/index.lock").exists());
+    assert_eq!(git_output(dir, &["show", ":a"]).stdout, b"partial");
+    assert!(
+        !fs::read_dir(dir.join(".git"))
+            .unwrap()
+            .flatten()
+            .any(|e| e.file_name().to_string_lossy().starts_with("jbgit-index-"))
+    );
+    git(dir, &["config", "filter.slow.clean", "cat"]);
+    git(dir, &["add", "--", "a"]);
+    assert_eq!(git_output(dir, &["show", ":a"]).stdout, b"worktree");
+}
+
+#[tokio::test]
+async fn stage_diff_unreadable_file_is_not_a_deletion() {
+    let tmp = TempDir::new().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init", "-b", "main"]);
+    fs::create_dir(dir.join("sub")).unwrap();
+    fs::write(dir.join("sub/a"), b"preserve").unwrap();
+    git(dir, &["add", "--", "sub/a"]);
+    let (handle, mut rx) =
+        EngineSupervisor::start(RepoLocation::discover(dir).unwrap(), false).unwrap();
+    #[cfg(windows)]
+    let _held = {
+        use std::os::windows::fs::OpenOptionsExt;
+        fs::File::options()
+            .read(true)
+            .share_mode(0)
+            .open(dir.join("sub/a"))
+            .unwrap()
+    };
+    #[cfg(unix)]
+    {
+        fs::rename(dir.join("sub"), dir.join("original")).unwrap();
+        std::os::unix::fs::symlink("sub", dir.join("sub")).unwrap();
+    }
+    handle.request_stage_file_diff(StageDiffKey {
+        path: "sub/a".into(),
+        old_path: None,
+        side: StageDiffSide::Unstaged,
+        context: DiffContext::Three,
+        whitespace: jbgit_core::WhitespaceMode::Default,
+    });
+    let message = recv_matching(&mut rx, |ev| match ev {
+        EngineEvent::Error(message) => Some(message),
+        EngineEvent::StageFileDiffLoaded { diff, .. } => panic!(
+            "unreadable appeared as a diff, exists={}",
+            diff.local_exists
+        ),
+        _ => None,
+    })
+    .await;
+    assert!(message.contains("sub/a"), "{message}");
+    assert_eq!(git_output(dir, &["show", ":sub/a"]).stdout, b"preserve");
+}
+
+#[tokio::test]
+async fn post_commit_timeout_preserves_advanced_head_and_recovery_index() {
+    let tmp = TempDir::new().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init", "-b", "main"]);
+    git(dir, &["config", "user.name", "Test"]);
+    git(dir, &["config", "user.email", "test@example.org"]);
+    git(dir, &["config", "core.hooksPath", ".git/hooks"]);
+    fs::write(dir.join("a"), b"partial").unwrap();
+    git(dir, &["add", "--", "a"]);
+    fs::write(dir.join("a"), b"worktree").unwrap();
+    let hook = dir.join(".git/hooks/post-commit");
+    fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    fs::write(&hook, "#!/bin/sh\necho ready > ready\nsleep 15\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let (handle, mut rx) =
+        EngineSupervisor::start(RepoLocation::discover(dir).unwrap(), false).unwrap();
+    handle.dispatch(TaskRequest::ExecuteCommit {
+        id: 1,
+        request: CommitRequest {
+            message: "committed despite timeout".into(),
+            stage_all_tracked: true,
+            run_hooks: true,
+            and_push: true,
+            gpg_sign: Some(false),
+            ..Default::default()
+        },
+    });
+    tokio::time::timeout(Duration::from_secs(6), async {
+        while !dir.join("ready").exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(3601)).await;
+    tokio::time::resume();
+    let out = recv_matching(&mut rx, |ev| match ev {
+        EngineEvent::CommitCompleted(out) => Some(out),
+        _ => None,
+    })
+    .await;
+    assert_eq!(out.commit_oid, Some(rev(dir, "HEAD")), "{out:?}");
+    assert!(out.success && !out.and_push);
+    assert_eq!(git_output(dir, &["show", "HEAD:a"]).stdout, b"worktree");
+    assert_eq!(git_output(dir, &["show", ":a"]).stdout, b"partial");
+    let recovery = fs::read_dir(dir.join(".git"))
+        .unwrap()
+        .flatten()
+        .map(|e| e.path().join("index"))
+        .find(|p| p.is_file())
+        .unwrap();
+    assert!(
+        out.error_output
+            .unwrap()
+            .contains(&recovery.display().to_string())
+    );
+    recv_matching(&mut rx, |ev| {
+        matches!(ev, EngineEvent::ExternalFsChanged(RefreshScope::All)).then_some(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn stage_gitlink_treats_brackets_as_literal_path() {
+    let tmp = TempDir::new().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init", "-b", "main"]);
+    git(dir, &["init", "-b", "main", "[id]"]);
+    git(
+        &dir.join("[id]"),
+        &["commit", "--allow-empty", "-m", "nested"],
+    );
+    fs::write(dir.join("i"), b"unselected").unwrap();
+    fs::write(dir.join("d"), b"unselected").unwrap();
+    let (handle, mut rx) =
+        EngineSupervisor::start(RepoLocation::discover(dir).unwrap(), false).unwrap();
+    handle.dispatch(TaskRequest::StageTargets {
+        targets: vec![stage_target(
+            "[id]",
+            StageNodeKind::Untracked,
+            FileStatusKind::Untracked,
+        )],
+    });
+    wait_stage_mutation(&mut rx).await;
+    assert_eq!(git_lines_sorted(dir, &["ls-files"]), vec!["[id]"]);
+    assert_eq!(rev(dir, ":[id]"), rev(&dir.join("[id]"), "HEAD"));
+}
+
+#[tokio::test]
+async fn shutdown_waits_for_accepted_writes_before_first_poll() {
+    let tmp = TempDir::new().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init", "-b", "main"]);
+    let (handle, _rx) =
+        EngineSupervisor::start(RepoLocation::discover(dir).unwrap(), false).unwrap();
+    for i in 1..=3 {
+        handle.dispatch(TaskRequest::WriteWorktreeBuffer {
+            request_id: i,
+            path: format!("file-{i}"),
+            expected: None,
+            file_mode: GIT_MODE_REGULAR,
+            new_local_bytes: Some(b"complete".to_vec()),
+        });
+    }
+    // No yield between the last dispatch and shutdown.
+    assert!(handle.shutdown(Duration::from_secs(5)).await);
+    for i in 1..=3 {
+        assert_eq!(
+            fs::read(dir.join(format!("file-{i}"))).unwrap(),
+            b"complete"
+        );
+    }
+}
+
+#[tokio::test]
+async fn unrelated_head_move_during_pre_commit_timeout_keeps_draft() {
+    let tmp = TempDir::new().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init", "-b", "main"]);
+    git(dir, &["config", "user.name", "Test"]);
+    git(dir, &["config", "user.email", "test@example.org"]);
+    git(dir, &["config", "core.hooksPath", ".git/hooks"]);
+    git(dir, &["commit", "--allow-empty", "-m", "first"]);
+    let first = rev(dir, "HEAD");
+    git(dir, &["commit", "--allow-empty", "-m", "second"]);
+    fs::write(dir.join("a"), b"selected").unwrap();
+    git(dir, &["add", "--", "a"]);
+    let hook = dir.join(".git/hooks/pre-commit");
+    fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    fs::write(&hook, "#!/bin/sh\necho ready >ready\nsleep 15\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let (handle, mut rx) =
+        EngineSupervisor::start(RepoLocation::discover(dir).unwrap(), false).unwrap();
+    handle.dispatch(TaskRequest::ExecuteCommit {
+        id: 1,
+        request: CommitRequest {
+            message: "keep this draft".into(),
+            run_hooks: true,
+            and_push: true,
+            gpg_sign: Some(false),
+            ..Default::default()
+        },
+    });
+    tokio::time::timeout(Duration::from_secs(6), async {
+        while !dir.join("ready").exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    git(dir, &["update-ref", "HEAD", &first.to_string()]);
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(3601)).await;
+    tokio::time::resume();
+    let out = recv_matching(&mut rx, |ev| match ev {
+        EngineEvent::CommitCompleted(out) => Some(out),
+        _ => None,
+    })
+    .await;
+    assert!(
+        !out.success && !out.and_push && out.commit_oid.is_none(),
+        "{out:?}"
+    );
+    assert_eq!(out.preserved_message.as_deref(), Some("keep this draft"));
+    assert_eq!(git_output(dir, &["show", ":a"]).stdout, b"selected");
+    recv_matching(&mut rx, |ev| {
+        matches!(ev, EngineEvent::ExternalFsChanged(RefreshScope::All)).then_some(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn rollback_rejects_external_edit_without_overwriting_it() {
+    let tmp = TempDir::new().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init", "-b", "main"]);
+    let (handle, mut rx) =
+        EngineSupervisor::start(RepoLocation::discover(dir).unwrap(), false).unwrap();
+    fs::write(dir.join("a"), b"external edit").unwrap();
+    let _ = handle.dispatch(TaskRequest::WriteWorktreeBuffer {
+        request_id: 1,
+        file_mode: GIT_MODE_REGULAR,
+        path: "a".into(),
+        expected: Some(b"original".to_vec()),
+        new_local_bytes: Some(b"rolled back".to_vec()),
+    });
+    recv_matching(&mut rx, |ev| match ev {
+        EngineEvent::WorktreeWriteCompleted { result, .. } => Some(result.unwrap_err()),
+        _ => None,
+    })
+    .await;
+    assert_eq!(fs::read(dir.join("a")).unwrap(), b"external edit");
+}
+
+#[tokio::test]
+async fn rollback_checks_undo_and_distinguishes_empty_from_missing() {
+    let tmp = TempDir::new().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init", "-b", "main"]);
+    let (handle, mut rx) =
+        EngineSupervisor::start(RepoLocation::discover(dir).unwrap(), false).unwrap();
+    let file = dir.join("a");
+    let write = |expected: Option<&[u8]>, new: Option<&[u8]>| {
+        let _ = handle.dispatch(TaskRequest::WriteWorktreeBuffer {
+            request_id: 1,
+            file_mode: GIT_MODE_REGULAR,
+            path: "a".into(),
+            expected: expected.map(Vec::from),
+            new_local_bytes: new.map(Vec::from),
+        });
+    };
+    let completed = |ev| match ev {
+        EngineEvent::WorktreeWriteCompleted { result, .. } => Some(result),
+        _ => None,
+    };
+    write(None, Some(b""));
+    recv_matching(&mut rx, completed).await.unwrap();
+    assert_eq!(fs::read(&file).unwrap(), b"");
+    write(None, Some(b"unexpected"));
+    recv_matching(&mut rx, completed).await.unwrap_err();
+    write(Some(b""), Some(b"rollback"));
+    recv_matching(&mut rx, completed).await.unwrap();
+    assert_eq!(fs::read(&file).unwrap(), b"rollback");
+    fs::write(&file, b"external").unwrap();
+    write(Some(b"rollback"), None);
+    recv_matching(&mut rx, completed).await.unwrap_err();
+    assert_eq!(fs::read(&file).unwrap(), b"external");
+    write(Some(b"external"), None);
+    recv_matching(&mut rx, completed).await.unwrap();
+    assert!(!file.exists());
+}
+
+#[tokio::test]
+async fn discard_targets_preserves_ignored_tracked_and_nested_repository_files() {
+    let tmp = TempDir::new().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init", "-b", "main"]);
+    fs::write(dir.join(".gitignore"), "*.local\n").unwrap();
+    fs::create_dir_all(dir.join("tmp/sub")).unwrap();
+    fs::write(dir.join("tmp/sub/x"), "discard").unwrap();
+    fs::write(dir.join("tmp/keep.local"), "private").unwrap();
+    fs::write(dir.join("tmp/staged"), "staged").unwrap();
+    git(dir, &["add", "--", "tmp/staged"]);
+    git(dir, &["init", "tmp/nested"]);
+    fs::write(dir.join("tmp/nested/file"), "nested").unwrap();
+    let (handle, mut rx) =
+        EngineSupervisor::start(RepoLocation::discover(dir).unwrap(), false).unwrap();
+    let _ = handle.dispatch(TaskRequest::DiscardTargets {
+        targets: vec![stage_target(
+            "tmp/",
+            StageNodeKind::Untracked,
+            FileStatusKind::Untracked,
+        )],
+    });
+    wait_stage_mutation(&mut rx).await;
+    assert!(!dir.join("tmp/sub").exists());
+    for (path, contents) in [
+        ("tmp/keep.local", "private"),
+        ("tmp/staged", "staged"),
+        ("tmp/nested/file", "nested"),
+    ] {
+        assert_eq!(fs::read_to_string(dir.join(path)).unwrap(), contents);
+    }
+    assert!(dir.join("tmp/nested/.git").is_dir());
+}
+
+#[tokio::test]
 async fn discard_targets_removes_collapsed_untracked_directory_and_blocks_escape() {
     let tmp = TempDir::new().unwrap();
     let dir = tmp.path().join("repo");
@@ -5656,4 +6827,186 @@ async fn clone_repository_async_does_not_double_relative_subdir_paths() {
         !out.join("cloned_repo").exists(),
         "target path must not be doubled"
     );
+}
+
+#[tokio::test]
+async fn unstage_rename_and_directory_preserves_unselected_conflict_and_index_flags() {
+    let tmp = TempDir::new().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init", "-b", "main"]);
+    for path in ["old", "conflict", "skip", "assume", "partial"] {
+        fs::write(dir.join(path), path).unwrap();
+    }
+    git(dir, &["add", "."]);
+    git(dir, &["commit", "-m", "base"]);
+    git(dir, &["checkout", "-b", "other"]);
+    fs::write(dir.join("conflict"), "other").unwrap();
+    git(dir, &["commit", "-am", "other"]);
+    git(dir, &["checkout", "main"]);
+    fs::write(dir.join("conflict"), "ours").unwrap();
+    git(dir, &["commit", "-am", "ours"]);
+    assert!(!git_output(dir, &["merge", "other"]).status.success());
+    git(dir, &["update-index", "--skip-worktree", "skip"]);
+    git(dir, &["update-index", "--assume-unchanged", "assume"]);
+    fs::create_dir(dir.join("new")).unwrap();
+    git(dir, &["mv", "old", "new/name"]);
+    fs::write(dir.join("partial"), "stage").unwrap();
+    git(dir, &["add", "--", "partial"]);
+    fs::write(dir.join("partial"), "local").unwrap();
+    let args = [
+        "ls-files", "-v", "--stage", "--", "conflict", "skip", "assume", "partial",
+    ];
+    let before = git_lines_sorted(dir, &args);
+    assert_eq!(before.len(), 6);
+    let (handle, mut rx) =
+        EngineSupervisor::start(RepoLocation::discover(dir).unwrap(), false).unwrap();
+    let _ = handle.dispatch(TaskRequest::UnstageTargets {
+        targets: vec![
+            stage_target("new/", StageNodeKind::Staged, FileStatusKind::Added),
+            StageTarget {
+                old_path: Some("old".into()),
+                ..stage_target("new/name", StageNodeKind::Staged, FileStatusKind::Renamed)
+            },
+        ],
+    });
+    wait_stage_mutation(&mut rx).await;
+    assert_eq!(git_output(dir, &["show", ":old"]).stdout, b"old");
+    assert!(git_lines_sorted(dir, &["ls-files", "--", "new"]).is_empty());
+    assert_eq!(git_lines_sorted(dir, &args), before);
+    assert_eq!(fs::read(dir.join("partial")).unwrap(), b"local");
+}
+
+#[tokio::test]
+async fn failed_filter_after_plain_file_staging_refreshes_even_without_a_watcher() {
+    let tmp = TempDir::new().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init", "-b", "main"]);
+    git(dir, &["config", "filter.reject.clean", "false"]);
+    git(dir, &["config", "filter.reject.required", "true"]);
+    fs::write(dir.join(".gitattributes"), "secret filter=reject\n").unwrap();
+    fs::write(dir.join("plain"), "keep").unwrap();
+    fs::write(dir.join("secret"), "private").unwrap();
+    let (handle, mut rx) =
+        EngineSupervisor::start(RepoLocation::discover(dir).unwrap(), false).unwrap();
+    let _ = handle.dispatch(TaskRequest::StageTargets {
+        targets: ["plain", "secret"]
+            .map(|path| stage_target(path, StageNodeKind::Untracked, FileStatusKind::Added))
+            .to_vec(),
+    });
+    let mut refreshed = false;
+    let error = recv_matching(&mut rx, |ev| match ev {
+        EngineEvent::Error(e) => Some(e),
+        EngineEvent::ExternalFsChanged(scope) => {
+            refreshed |= scope.needs_stage_refresh();
+            None
+        }
+        _ => None,
+    })
+    .await;
+    assert!(error.contains("secret"), "{error}");
+    assert_eq!(git_output(dir, &["show", ":plain"]).stdout, b"keep");
+    assert!(!git_output(dir, &["show", ":secret"]).status.success());
+    if !refreshed {
+        tokio::time::timeout(Duration::from_secs(3), wait_stage_mutation(&mut rx))
+            .await
+            .expect("partially staged index needs a refresh even without a watcher");
+    }
+}
+
+#[tokio::test]
+async fn offline_crlf_fix_refuses_external_conversions_and_preserves_staging() {
+    const CHILD: &str = "JBGIT_TEST_CRLF_OFFLINE";
+    if std::env::var_os(CHILD).is_none() {
+        // Isolate PATH and the engine's process-wide Git cache. The first
+        // candidate cannot run, even on hosts with a standard Git install.
+        let bin = TempDir::new().unwrap();
+        fs::write(
+            bin.path()
+                .join(if cfg!(windows) { "git.exe" } else { "git" }),
+            b"",
+        )
+        .unwrap();
+        let out = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "offline_crlf_fix_refuses_external_conversions_and_preserves_staging",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .env("PATH", bin.path())
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success() && String::from_utf8_lossy(&out.stdout).contains("1 passed"),
+            "{out:?}"
+        );
+        return;
+    }
+    for attr in [
+        "",
+        "filter=required",
+        "working-tree-encoding=UTF-16LE",
+        "filter=lfs",
+    ] {
+        let tmp = TempDir::new().unwrap();
+        let dir = tmp.path();
+        let repo = git2::Repository::init(dir).unwrap();
+        let mut cfg = repo.config().unwrap();
+        cfg.set_str("user.name", "Test").unwrap();
+        cfg.set_str("user.email", "test@example.com").unwrap();
+        cfg.set_bool("core.autocrlf", false).unwrap();
+        cfg.set_bool("commit.gpgsign", false).unwrap();
+        cfg.set_bool("filter.required.required", true).unwrap();
+        cfg.set_str("filter.required.clean", "false").unwrap();
+        drop(cfg);
+        fs::write(dir.join("candidate"), b"stage\r\n").unwrap();
+        let mut index = repo.index().unwrap();
+        index.add_path(Path::new("candidate")).unwrap();
+        index.write().unwrap();
+        let original = fs::read(repo.path().join("index")).unwrap();
+        fs::write(dir.join("candidate"), b"local\r\n").unwrap();
+        if !attr.is_empty() {
+            fs::create_dir_all(repo.path().join("info")).unwrap();
+            fs::write(
+                repo.path().join("info/attributes"),
+                format!("candidate {attr}\n"),
+            )
+            .unwrap();
+        }
+        let (handle, mut rx) =
+            EngineSupervisor::start(RepoLocation::discover(dir).unwrap(), false).unwrap();
+        assert!(handle.git_info().is_none());
+        let _ = handle.dispatch(TaskRequest::ExecuteCommit {
+            id: 1,
+            request: CommitRequest {
+                message: "test".into(),
+                fix_autocrlf: true,
+                ..Default::default()
+            },
+        });
+        let out = recv_matching(&mut rx, |ev| match ev {
+            EngineEvent::CommitCompleted(out) => Some(out),
+            _ => None,
+        })
+        .await;
+        if attr.is_empty() {
+            assert!(out.success, "{out:?}");
+            let tree = repo.head().unwrap().peel_to_tree().unwrap();
+            let id = tree.get_name("candidate").unwrap().id();
+            assert_eq!(repo.find_blob(id).unwrap().content(), b"stage\n");
+        } else {
+            assert!(!out.success, "{attr}: {out:?}");
+            assert!(
+                out.error_output
+                    .as_deref()
+                    .is_some_and(|msg| msg.contains("candidate")),
+                "{out:?}"
+            );
+            assert!(repo.head().is_err());
+            assert_eq!(fs::read(repo.path().join("index")).unwrap(), original);
+        }
+        assert_eq!(fs::read(dir.join("candidate")).unwrap(), b"local\r\n");
+        assert!(!repo.path().join("index.lock").exists());
+        assert!(handle.shutdown(Duration::from_secs(3)).await);
+    }
 }

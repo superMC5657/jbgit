@@ -557,7 +557,7 @@ pub fn load_commit_details_sync(
                 && !is_binary
                 && let (Some((old_bytes, old_bin)), Some((new_bytes, new_bin))) = (
                     read_blob(repo, item.old_oid, None).into_bytes_or_too_large(),
-                    read_new_bytes_checked(repo, key, &item).into_bytes_or_too_large(),
+                    read_new_bytes_checked(repo, key, &item)?.into_bytes_or_too_large(),
                 )
             {
                 is_binary |= old_bin || new_bin;
