@@ -109,16 +109,18 @@ pub fn context_menu_rect(
     Rect::new(x, y, width, height)
 }
 
+fn mnemonic_position(label: &str, mnemonic: char) -> Option<(usize, char)> {
+    label
+        .char_indices()
+        .find(|(_, c)| c.eq_ignore_ascii_case(&mnemonic))
+}
+
 /// Label spans with the mnemonic letter underlined (`C̲herry-Pick`).
 pub fn mnemonic_spans(label: &str, mnemonic: Option<char>, style: Style) -> Vec<Span<'static>> {
     let Some(m) = mnemonic else {
         return vec![Span::styled(label.to_string(), style)];
     };
-    let lower = m.to_ascii_lowercase();
-    match label
-        .char_indices()
-        .find(|(_, c)| c.to_ascii_lowercase() == lower)
-    {
+    match mnemonic_position(label, m) {
         Some((pos, c)) => {
             let end = pos + c.len_utf8();
             vec![
@@ -160,11 +162,15 @@ fn visible_shortcut(item: &ContextMenuItem, idx: usize, state: Option<&AppState>
 
 fn visible_mnemonic(item: &ContextMenuItem, idx: usize, state: Option<&AppState>) -> Option<char> {
     let (state, mnemonic) = state.zip(item.mnemonic)?;
-    let key = KeyEvent::new(
-        KeyCode::Char(mnemonic.to_ascii_lowercase()),
-        KeyModifiers::NONE,
-    );
-    (context_menu_shortcut_target(&key, state) == Some(idx)).then_some(mnemonic)
+    // A capital underline (e.g. Squash) must work both as printed and as
+    // the unshifted mnemonic. Menu bindings can override either independently.
+    let (_, printed) = mnemonic_position(&item.label, mnemonic)?;
+    let lower = mnemonic.to_ascii_lowercase();
+    let activates = |ch| {
+        let key = KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE);
+        context_menu_shortcut_target(&key, state) == Some(idx)
+    };
+    (activates(lower) && (printed == lower || activates(printed))).then_some(mnemonic)
 }
 
 #[allow(clippy::too_many_arguments)]

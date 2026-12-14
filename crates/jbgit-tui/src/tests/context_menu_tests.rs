@@ -1799,6 +1799,60 @@ prepend_keymap = [
     assert!(ts.take_git_ops().is_empty());
 }
 
+#[test]
+fn keyboard_menu_uppercase_squash_cue_respects_case_specific_overrides() {
+    let mut ts = TestSession::with_snapshot(snapshot());
+    ts.dispatch_many([Action::SelectLogRow(3), Action::ExtendLogSelectionTo(6)]);
+    ts.render(140, 40);
+    ts.send_key(KeyCode::Char('.'), KeyModifiers::NONE);
+
+    let underlined = |ts: &mut TestSession| {
+        let buf = ts.render(140, 40);
+        (0..buf.area.height)
+            .find_map(|y| {
+                let line = row_text(&buf, y);
+                let (prefix, _) = line.split_once("Squash 4 Commits")?;
+                let x = prefix.chars().count() as u16;
+                Some(buf[(x, y)].modifier.contains(Modifier::UNDERLINED))
+            })
+            .expect("visible Squash row")
+    };
+    let opens_editor = |state: &AppState, key| {
+        routed_key(state, key).iter().any(|action| {
+            matches!(action, Action::OpenDialog(dialog) if matches!(dialog.as_ref(), Dialog::Message(_)))
+        })
+    };
+    assert!(underlined(&mut ts));
+    assert!(opens_editor(ts.state(), 's'));
+    assert!(opens_editor(ts.state(), 'S'));
+
+    let overlay = toml::from_str(
+        r#"[menu]
+prepend_keymap = [{ on = "S", run = "noop" }]
+"#,
+    )
+    .unwrap();
+    ts.state_mut().config.keymap.merge_overlay(&overlay);
+    assert!(opens_editor(ts.state(), 's'));
+    assert!(routed_key(ts.state(), 'S').is_empty());
+    assert!(!underlined(&mut ts));
+
+    // The item itself remains available without the mnemonic.
+    let idx = menu_item_idx(top_menu(ts.state()).0, "Squash 4 Commits");
+    for _ in 0..idx {
+        if top_menu(ts.state()).1 == idx {
+            break;
+        }
+        ts.send_key(KeyCode::Down, KeyModifiers::NONE);
+    }
+    assert_eq!(top_menu(ts.state()).1, idx);
+    ts.send_key(KeyCode::Enter, KeyModifiers::NONE);
+    assert!(
+        matches!(ts.state().modal_stack.last(), Some(ModalLayer::Dialog(d)) if matches!(d.as_ref(), Dialog::Message(_)))
+    );
+    assert!(ts.take_git_ops().is_empty());
+}
+
 fn rendered_menu_shortcut(buf: &ratatui::buffer::Buffer, label: &str) -> String {
     (0..buf.area.height)
         .find_map(|y| {
