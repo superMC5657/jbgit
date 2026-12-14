@@ -688,10 +688,10 @@ fn collect_footer_hints(state: &AppState) -> FooterHints {
         state.active_tab == WorkspaceTab::Log && state.focused_pane == PaneId::LogChangesTree;
     let in_log_diff = state.active_tab == WorkspaceTab::Log
         && state.focused_pane == PaneId::LogDetailsDiff
-        && state.log.details.diff_preview;
+        && state.log_diff_is_visible();
     let in_log_details_only = state.active_tab == WorkspaceTab::Log
         && state.focused_pane == PaneId::LogDetailsDiff
-        && !state.log.details.diff_preview;
+        && !state.log_diff_is_visible();
     let in_commit_diff =
         state.active_tab == WorkspaceTab::Commit && state.focused_pane == PaneId::CommitDiffPreview;
     let in_stash_diff =

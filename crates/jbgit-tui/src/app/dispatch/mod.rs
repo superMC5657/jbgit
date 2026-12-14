@@ -71,7 +71,7 @@ impl AppState {
                     {
                         Some(SplitterId::LogLeftHorizontal)
                     } else if self.focused_pane == PaneId::LogDetailsDiff
-                        && self.log.details.diff_preview
+                        && self.log_diff_is_visible()
                         && self.log.details.diff_dock == DiffPreviewDock::Right
                     {
                         Some(SplitterId::LogDiffRightHorizontal)
@@ -81,7 +81,7 @@ impl AppState {
                 }
                 (WorkspaceTab::Log, SplitAxis::Vertical) => {
                     if self.focused_pane == PaneId::LogDetailsDiff
-                        && self.log.details.diff_preview
+                        && self.log_diff_is_visible()
                         && self.log.details.diff_dock == DiffPreviewDock::Bottom
                     {
                         Some(SplitterId::LogDiffBottomVertical)
@@ -200,7 +200,7 @@ impl AppState {
         let close_focused_preview = matches!(action, Action::ToggleDiffPreview)
             && self.active_tab == WorkspaceTab::Log
             && self.focused_pane == PaneId::LogDetailsDiff
-            && self.log.details.diff_preview
+            && self.log_diff_is_visible()
             && !self.log.details.diff.zoomed;
         let mut effects = Vec::new();
         self.needs_redraw = true;
@@ -238,16 +238,20 @@ impl AppState {
             }
             Action::FocusPane(mut pane) => {
                 if self.active_tab == WorkspaceTab::Log
-                    && self.terminal_area.width != 0
                     && matches!(pane, PaneId::LogChangesTree | PaneId::LogDetailsDiff)
+                    && let Some(body) = self.log_body
                 {
-                    use crate::views::{log, workspace_vertical_layout};
-                    let body = workspace_vertical_layout(self).body;
+                    use crate::views::log;
                     if !log::log_pane_is_visible(self, pane, body) {
                         pane = log::log_focus_fallback(self, pane, body);
                     }
                 }
                 self.set_focus(self.active_tab, pane);
+            }
+            Action::FocusLogDiff => {
+                if self.active_tab == WorkspaceTab::Log && self.log_diff_is_visible() {
+                    self.set_focus(WorkspaceTab::Log, PaneId::LogDetailsDiff);
+                }
             }
             Action::ToggleGlyphMode => {
                 self.glyph_mode = self.glyph_mode.toggle();
@@ -1182,12 +1186,9 @@ impl AppState {
         }
 
         if close_focused_preview {
-            let body = crate::views::workspace_vertical_layout(self).body;
-            let pane = if self.terminal_area.width == 0 {
-                PaneId::LogChangesTree
-            } else {
+            let pane = self.log_body.map_or(PaneId::LogChangesTree, |body| {
                 crate::views::log::log_focus_fallback(self, PaneId::LogDetailsDiff, body)
-            };
+            });
             self.set_focus(WorkspaceTab::Log, pane);
         }
         self.reconcile_all_requests(&mut effects);

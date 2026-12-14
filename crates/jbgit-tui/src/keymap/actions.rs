@@ -33,7 +33,7 @@ pub fn is_diff_focused(state: &AppState) -> bool {
     match state.active_tab {
         WorkspaceTab::Log => {
             state.log.details.diff.zoomed
-                || (state.focused_pane == PaneId::LogDetailsDiff && state.log.details.diff_preview)
+                || (state.focused_pane == PaneId::LogDetailsDiff && state.log_diff_is_visible())
         }
         WorkspaceTab::Commit => state.focused_pane == PaneId::CommitDiffPreview,
         WorkspaceTab::Stash => state.focused_pane == PaneId::StashDiffPreview,

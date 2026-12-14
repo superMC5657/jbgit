@@ -1151,19 +1151,47 @@ fn short_log_layout_skips_unrendered_details_and_diff_docks() {
         assert_ne!(ts.state().focused_pane, PaneId::LogDetailsDiff);
     }
 
-    // Bottom can be too short for the preview even while there is room for
-    // commit metadata. Focus must still skip the unavailable diff.
-    let _ = ts.render(142, 14);
-    assert!(
-        ts.hit_center_of(|hit| *hit == HitTarget::DetailsArea)
-            .is_some()
-    );
-    assert!(
-        !ts.state()
-            .effective_focus_ring()
-            .contains(&PaneId::LogDetailsDiff)
-    );
+    // When the diff dock collapses but Commit Details is still rendered,
+    // Enter must stay in Changes; the metadata can be reached by Tab or mouse.
+    for (dock, width, height) in [
+        (DiffPreviewDock::Bottom, 142, 14),
+        (DiffPreviewDock::Right, 62, 28),
+    ] {
+        ts.state_mut().log.details.diff_dock = dock;
+        let _ = ts.render(width, height);
+        assert!(!ts.state().log_diff_is_visible());
+        assert!(
+            ts.state()
+                .effective_focus_ring()
+                .contains(&PaneId::LogDetailsDiff)
+        );
+        ts.dispatch(Action::FocusPane(PaneId::LogChangesTree));
+        ts.send_key(KeyCode::Enter, KeyModifiers::NONE);
+        assert_eq!(ts.state().focused_pane, PaneId::LogChangesTree);
+        ts.send_key(KeyCode::Tab, KeyModifiers::NONE);
+        assert_eq!(ts.state().focused_pane, PaneId::LogDetailsDiff);
+        ts.dispatch(Action::FocusPane(PaneId::LogChangesTree));
 
+        let (col, row) = ts
+            .hit_center_of(|hit| *hit == HitTarget::DetailsArea)
+            .expect("collapsed preview dock must leave Commit Details usable");
+        use crossterm::event::{MouseButton, MouseEventKind};
+        ts.send_mouse(MouseEventKind::Down(MouseButton::Left), col, row);
+        assert_eq!(ts.state().focused_pane, PaneId::LogDetailsDiff);
+        assert!(matches!(
+            crate::input::route_key(
+                crossterm::event::KeyEvent::new(KeyCode::Down, KeyModifiers::NONE),
+                ts.state()
+            )
+            .as_slice(),
+            [Action::ScrollDetails(1)]
+        ));
+        ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
+        assert!(ts.state().log.details.diff_preview);
+        assert_eq!(ts.state().focused_pane, PaneId::LogCommitTable);
+    }
+
+    ts.state_mut().log.details.diff_dock = DiffPreviewDock::Bottom;
     let _ = ts.render(142, 28);
     ts.dispatch(Action::FocusPane(PaneId::LogDetailsDiff));
     let _ = ts.render(46, 10);

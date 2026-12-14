@@ -51,7 +51,7 @@ fn route_paste(text: &str, state: &AppState) -> Vec<Action> {
     if state.active_tab == WorkspaceTab::Log
         && state.log.details.diff.search.editing
         && (state.log.details.diff.zoomed
-            || (state.focused_pane == PaneId::LogDetailsDiff && state.log.details.diff_preview))
+            || (state.focused_pane == PaneId::LogDetailsDiff && state.log_diff_is_visible()))
     {
         return text
             .chars()

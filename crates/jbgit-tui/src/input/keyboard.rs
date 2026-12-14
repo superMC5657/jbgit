@@ -621,7 +621,7 @@ fn route_log_priority_key(key: &KeyEvent, state: &AppState) -> Option<Vec<Action
 
     if state.log.details.diff.search.editing
         && (state.log.details.diff.zoomed
-            || (state.focused_pane == PaneId::LogDetailsDiff && state.log.details.diff_preview))
+            || (state.focused_pane == PaneId::LogDetailsDiff && state.log_diff_is_visible()))
     {
         return Some(route_diff_search_editing_key(key, DiffScope::Log, km));
     }

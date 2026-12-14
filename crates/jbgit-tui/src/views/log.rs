@@ -85,6 +85,16 @@ impl LogLayout {
             details_split,
         }
     }
+
+    fn diff_is_visible(&self, state: &AppState) -> bool {
+        state.log.details.diff_preview
+            && match state.log.details.diff_dock {
+                DiffPreviewDock::Right => self.columns.dock_split,
+                DiffPreviewDock::Bottom => self.bottom_split,
+                DiffPreviewDock::Details => self.details_split,
+            }
+            .is_some_and(|s| !s.collapsed)
+    }
 }
 
 pub(crate) fn log_pane_is_visible(state: &AppState, pane: PaneId, body: Rect) -> bool {
@@ -96,19 +106,14 @@ pub(crate) fn log_pane_is_visible(state: &AppState, pane: PaneId, body: Rect) ->
         PaneId::LogBranchesTree => layout.columns.left_split.is_some_and(|s| !s.collapsed),
         PaneId::LogChangesTree => layout.details_split.is_some(),
         PaneId::LogDetailsDiff => {
-            let split = if state.log.details.diff_preview {
-                match state.log.details.diff_dock {
-                    DiffPreviewDock::Right => layout.columns.dock_split,
-                    DiffPreviewDock::Bottom => layout.bottom_split,
-                    DiffPreviewDock::Details => layout.details_split,
-                }
-            } else {
-                layout.details_split
-            };
-            split.is_some_and(|s| !s.collapsed)
+            layout.diff_is_visible(state) || layout.details_split.is_some_and(|s| !s.collapsed)
         }
         _ => true,
     }
+}
+
+pub(crate) fn log_diff_is_visible(state: &AppState, body: Rect) -> bool {
+    state.log.details.diff.zoomed || LogLayout::new(state, body).diff_is_visible(state)
 }
 
 /// If a focused diff disappears, go back to its changes, otherwise to the graph.

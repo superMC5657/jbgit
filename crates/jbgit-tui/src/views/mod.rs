@@ -35,14 +35,14 @@ use crate::widgets::{DividerProps, OneCellSplitter};
 pub(crate) const MIN_TERMINAL_WIDTH: u16 = 40;
 pub(crate) const MIN_TERMINAL_HEIGHT: u16 = 10;
 
-pub(crate) struct WorkspaceVerticalLayout {
-    pub body: Rect,
+struct WorkspaceVerticalLayout {
+    body: Rect,
     banner_h: u16,
     footer_plan: footer::FooterRenderPlan,
 }
 
-/// Use the same banner/footer sizing for rendering and for Log focus navigation.
-pub(crate) fn workspace_vertical_layout(state: &AppState) -> WorkspaceVerticalLayout {
+/// Compute workspace geometry before rendering and record the resulting pane space.
+fn workspace_vertical_layout(state: &AppState) -> WorkspaceVerticalLayout {
     let area = state.terminal_area;
     let header_h = 1u16.min(area.height);
     let tabs_h = 1u16.min(area.height.saturating_sub(header_h));
@@ -83,6 +83,7 @@ pub(crate) fn workspace_vertical_layout(state: &AppState) -> WorkspaceVerticalLa
 pub fn render_app(frame: &mut Frame<'_>, state: &mut AppState) {
     let area = frame.area();
     state.terminal_area = area;
+    state.log_body = None;
     state.hit_registry.clear();
     state.splitter_containers.clear();
     state.ensure_graph_cache();
@@ -141,13 +142,23 @@ pub fn render_app(frame: &mut Frame<'_>, state: &mut AppState) {
         layout = workspace_vertical_layout(state);
     }
 
+    let old_diff_visible = state.log_diff_is_visible();
+    if state.active_tab == WorkspaceTab::Log {
+        state.log_body = Some(layout.body);
+    }
     let WorkspaceVerticalLayout {
         body: body_rect,
         banner_h,
-        footer_plan,
+        mut footer_plan,
     } = layout;
     let body_h = body_rect.height;
     let footer_h = footer_plan.height;
+    if old_diff_visible != state.log_diff_is_visible() {
+        // Reserve the original footer height so a mode-dependent footer cannot
+        // repeatedly collapse and reopen a diff dock at its minimum height.
+        footer_plan =
+            footer::plan_footer_bar(state, area.width, footer_h, state.hover_target.as_ref());
+    }
     let header_h = 1;
     let tabs_h = 1;
     let banner_rect = Rect::new(

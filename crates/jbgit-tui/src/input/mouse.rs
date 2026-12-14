@@ -147,7 +147,7 @@ fn route_mouse_scroll(col: u16, row: u16, delta: isize, state: &AppState) -> Vec
             | HitTarget::DetailsParent { .. }
             | HitTarget::DetailsCommitHash { .. }
             | HitTarget::Pane(PaneId::LogDetailsDiff) => {
-                return vec![if state.log.details.diff_visible() {
+                return vec![if state.log_diff_is_visible() {
                     Action::DiffScroll(DiffScope::Log, delta)
                 } else {
                     Action::ScrollDetails(delta)

@@ -433,7 +433,7 @@ pub fn footer_pill_label(state: &AppState, run: &KeyAction, fallback_desc: Optio
             if state.active_tab == WorkspaceTab::Log
                 && (state.focused_pane == PaneId::LogChangesTree
                     || (state.focused_pane == PaneId::LogDetailsDiff
-                        && !state.log.details.diff_preview)) =>
+                        && !state.log_diff_is_visible())) =>
         {
             Some("view.footer.pill.diff_toggle")
         }
@@ -537,7 +537,7 @@ pub fn is_action_applicable(run: &KeyAction, state: &AppState) -> bool {
         KeyAction::ForceQuit => true,
         KeyAction::ContextMenu => match state.focused_pane {
             PaneId::CommitMessageEditor | PaneId::ConsoleOutputDetail => false,
-            PaneId::LogDetailsDiff => state.log.details.diff_preview,
+            PaneId::LogDetailsDiff => state.log_diff_is_visible(),
             _ => true,
         },
         KeyAction::Confirm => matches!(
@@ -752,7 +752,7 @@ pub fn is_action_applicable(run: &KeyAction, state: &AppState) -> bool {
             state.active_tab == WorkspaceTab::Log
                 && (state.focused_pane == PaneId::LogCommitTable
                     || (state.focused_pane == PaneId::LogDetailsDiff
-                        && !state.log.details.diff_preview))
+                        && !state.log_diff_is_visible()))
         }
         KeyAction::ToggleLogRowSelection
         | KeyAction::CopyCommitMessage
@@ -825,13 +825,13 @@ pub fn is_action_applicable(run: &KeyAction, state: &AppState) -> bool {
                     state.focused_pane,
                     PaneId::LogCommitTable | PaneId::LogBranchesTree
                 ) || (state.focused_pane == PaneId::LogDetailsDiff
-                    && !state.log.details.diff_preview))
+                    && !state.log_diff_is_visible()))
         }
         KeyAction::MaximizeCommitMessage => {
             state.active_tab == WorkspaceTab::Log
                 && (state.focused_pane == PaneId::LogCommitTable
                     || (state.focused_pane == PaneId::LogDetailsDiff
-                        && !state.log.details.diff_preview))
+                        && !state.log_diff_is_visible()))
         }
         KeyAction::FileHistory => {
             (state.active_tab == WorkspaceTab::Log && state.focused_pane == PaneId::LogChangesTree)
@@ -944,7 +944,7 @@ fn pane_page_actions(state: &AppState, down: bool) -> Vec<Action> {
         PaneId::LogBranchesTree => vec![Action::ScrollBranches(10 * dir)],
         PaneId::LogCommitTable => vec![Action::LogPage { half: false, down }],
         PaneId::LogChangesTree => vec![Action::ChangesMove(ChangesHost::Log, 10 * dir)],
-        PaneId::LogDetailsDiff if state.log.details.diff_preview => {
+        PaneId::LogDetailsDiff if state.log_diff_is_visible() => {
             vec![Action::DiffScroll(
                 DiffScope::Log,
                 diff_scroll_half_page(state) * dir,
@@ -1009,7 +1009,7 @@ fn confirm_pane_actions(state: &AppState) -> Vec<Action> {
                     if !state.log.details.diff_preview {
                         acts.push(Action::ToggleDiffPreview);
                     }
-                    acts.push(Action::FocusPane(PaneId::LogDetailsDiff));
+                    acts.push(Action::FocusLogDiff);
                     acts
                 }
                 None => Vec::new(),
@@ -1050,7 +1050,7 @@ fn cancel_pane_actions(state: &AppState) -> Vec<Action> {
             }
         }
         PaneId::LogChangesTree => vec![Action::FocusPane(PaneId::LogCommitTable)],
-        PaneId::LogDetailsDiff if state.log.details.diff_preview => {
+        PaneId::LogDetailsDiff if state.log_diff_is_visible() => {
             if state.log.details.diff.search.active {
                 vec![Action::DiffSearchClose(DiffScope::Log)]
             } else {
@@ -1337,7 +1337,7 @@ pub fn execute_action(run: &KeyAction, state: &AppState) -> Option<Vec<Action>> 
             PaneId::LogBranchesTree => Some(vec![Action::ScrollBranches(1)]),
             PaneId::LogCommitTable => Some(vec![Action::ScrollLog(1)]),
             PaneId::LogChangesTree => Some(vec![Action::ChangesMove(ChangesHost::Log, 1)]),
-            PaneId::LogDetailsDiff if state.log.details.diff_visible() => {
+            PaneId::LogDetailsDiff if state.log_diff_is_visible() => {
                 Some(vec![Action::DiffScroll(DiffScope::Log, 1)])
             }
             PaneId::LogDetailsDiff => Some(vec![Action::ScrollDetails(1)]),
@@ -1356,7 +1356,7 @@ pub fn execute_action(run: &KeyAction, state: &AppState) -> Option<Vec<Action>> 
             PaneId::LogBranchesTree => Some(vec![Action::ScrollBranches(-1)]),
             PaneId::LogCommitTable => Some(vec![Action::ScrollLog(-1)]),
             PaneId::LogChangesTree => Some(vec![Action::ChangesMove(ChangesHost::Log, -1)]),
-            PaneId::LogDetailsDiff if state.log.details.diff_visible() => {
+            PaneId::LogDetailsDiff if state.log_diff_is_visible() => {
                 Some(vec![Action::DiffScroll(DiffScope::Log, -1)])
             }
             PaneId::LogDetailsDiff => Some(vec![Action::ScrollDetails(-1)]),
@@ -1374,7 +1374,7 @@ pub fn execute_action(run: &KeyAction, state: &AppState) -> Option<Vec<Action>> 
         KeyAction::GotoTop => match state.focused_pane {
             PaneId::LogBranchesTree => Some(vec![Action::SelectBranchRow(0)]),
             PaneId::LogChangesTree => Some(vec![Action::ChangesSelect(ChangesHost::Log, 0)]),
-            PaneId::LogDetailsDiff if state.log.details.diff_visible() => {
+            PaneId::LogDetailsDiff if state.log_diff_is_visible() => {
                 Some(vec![Action::DiffScroll(DiffScope::Log, SCROLL_GOTO_TOP)])
             }
             PaneId::LogDetailsDiff => Some(vec![Action::ScrollDetails(SCROLL_GOTO_TOP)]),
@@ -1394,7 +1394,7 @@ pub fn execute_action(run: &KeyAction, state: &AppState) -> Option<Vec<Action>> 
             PaneId::LogChangesTree => {
                 Some(vec![Action::ChangesSelect(ChangesHost::Log, usize::MAX)])
             }
-            PaneId::LogDetailsDiff if state.log.details.diff_visible() => {
+            PaneId::LogDetailsDiff if state.log_diff_is_visible() => {
                 Some(vec![Action::DiffScroll(DiffScope::Log, SCROLL_GOTO_BOTTOM)])
             }
             PaneId::LogDetailsDiff => Some(vec![Action::ScrollDetails(SCROLL_GOTO_BOTTOM)]),

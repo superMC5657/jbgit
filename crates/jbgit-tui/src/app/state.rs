@@ -32,6 +32,7 @@ pub struct AppState {
     pub focused_pane: PaneId,
     pub splitters: SplitterState,
     pub terminal_area: Rect,
+    pub(crate) log_body: Option<Rect>,
     pub modal_stack: ModalStack,
     pub hit_registry: HitTestRegistry,
     pub diff_caches: DiffCacheStore,
@@ -221,6 +222,7 @@ impl AppState {
             splitters: SplitterState::with_default_ratios(config.jbgit.layout.splitter_defaults()),
             splitter_containers: FxHashMap::default(),
             terminal_area: Rect::ZERO,
+            log_body: None,
             modal_stack: ModalStack::new(),
             hit_registry: HitTestRegistry::new(),
             drag_state: None,
@@ -790,9 +792,18 @@ impl AppState {
         self.stage_workbench.entry_at(idx)
     }
 
+    /// The preview may be enabled but not rendered when its dock collapses.
+    pub(crate) fn log_diff_is_visible(&self) -> bool {
+        self.log_body.map_or_else(
+            || self.log.details.diff_visible(),
+            |body| crate::views::log::log_diff_is_visible(self, body),
+        )
+    }
+
     pub(crate) fn effective_focus_ring(&self) -> Vec<PaneId> {
-        let log_body = (self.active_tab == WorkspaceTab::Log && self.terminal_area.width != 0)
-            .then(|| crate::views::workspace_vertical_layout(self).body);
+        let log_body = self
+            .log_body
+            .filter(|_| self.active_tab == WorkspaceTab::Log);
         self.active_tab
             .focus_ring()
             .iter()

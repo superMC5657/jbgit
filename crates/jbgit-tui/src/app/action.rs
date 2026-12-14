@@ -40,6 +40,7 @@ pub enum Action {
         reverse: bool,
     },
     FocusPane(PaneId),
+    FocusLogDiff,
     ToggleGlyphMode,
     ToggleCompactRefs,
     ToggleTagNames,
