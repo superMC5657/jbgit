@@ -791,13 +791,14 @@ impl AppState {
     }
 
     pub(crate) fn effective_focus_ring(&self) -> Vec<PaneId> {
+        let log_body = (self.active_tab == WorkspaceTab::Log && self.terminal_area.width != 0)
+            .then(|| crate::views::workspace_vertical_layout(self).body);
         self.active_tab
             .focus_ring()
             .iter()
             .copied()
             .filter(|p| {
-                self.active_tab != WorkspaceTab::Log
-                    || crate::views::log::log_column_is_visible(self, *p)
+                log_body.is_none_or(|body| crate::views::log::log_pane_is_visible(self, *p, body))
             })
             .collect()
     }

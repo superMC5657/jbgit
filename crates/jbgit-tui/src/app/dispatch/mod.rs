@@ -197,6 +197,11 @@ impl AppState {
         ) {
             self.hover_target = None;
         }
+        let close_focused_preview = matches!(action, Action::ToggleDiffPreview)
+            && self.active_tab == WorkspaceTab::Log
+            && self.focused_pane == PaneId::LogDetailsDiff
+            && self.log.details.diff_preview
+            && !self.log.details.diff.zoomed;
         let mut effects = Vec::new();
         self.needs_redraw = true;
         self.ensure_graph_cache();
@@ -231,7 +236,17 @@ impl AppState {
                 };
                 self.set_focus(self.active_tab, next_pane);
             }
-            Action::FocusPane(pane) => {
+            Action::FocusPane(mut pane) => {
+                if self.active_tab == WorkspaceTab::Log
+                    && self.terminal_area.width != 0
+                    && matches!(pane, PaneId::LogChangesTree | PaneId::LogDetailsDiff)
+                {
+                    use crate::views::{log, workspace_vertical_layout};
+                    let body = workspace_vertical_layout(self).body;
+                    if !log::log_pane_is_visible(self, pane, body) {
+                        pane = log::log_focus_fallback(self, pane, body);
+                    }
+                }
                 self.set_focus(self.active_tab, pane);
             }
             Action::ToggleGlyphMode => {
@@ -1166,6 +1181,15 @@ impl AppState {
             }
         }
 
+        if close_focused_preview {
+            let body = crate::views::workspace_vertical_layout(self).body;
+            let pane = if self.terminal_area.width == 0 {
+                PaneId::LogChangesTree
+            } else {
+                crate::views::log::log_focus_fallback(self, PaneId::LogDetailsDiff, body)
+            };
+            self.set_focus(WorkspaceTab::Log, pane);
+        }
         self.reconcile_all_requests(&mut effects);
         effects
     }

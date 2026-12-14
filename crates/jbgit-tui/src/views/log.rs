@@ -64,22 +64,59 @@ impl LogColumns {
     }
 }
 
-/// Horizontal collapse depends on width, not on the eventual footer height.
-pub(crate) fn log_column_is_visible(state: &AppState, pane: PaneId) -> bool {
+struct LogLayout {
+    bottom_split: Option<SplitterLayout>,
+    columns: LogColumns,
+    details_split: Option<SplitterLayout>,
+}
+
+impl LogLayout {
+    fn new(state: &AppState, area: Rect) -> Self {
+        let vertical = |area, id| state.splitters.split(area, id, SplitAxis::Vertical);
+        let bottom_split = (state.log.details.diff_preview
+            && state.log.details.diff_dock == DiffPreviewDock::Bottom)
+            .then(|| vertical(area, SplitterId::LogDiffBottomVertical));
+        let columns = LogColumns::new(state, bottom_split.map_or(area, |split| split.first));
+        let details_split = (!columns.right_split.collapsed)
+            .then(|| vertical(columns.right_split.second, SplitterId::LogDetailsVertical));
+        Self {
+            bottom_split,
+            columns,
+            details_split,
+        }
+    }
+}
+
+pub(crate) fn log_pane_is_visible(state: &AppState, pane: PaneId, body: Rect) -> bool {
     if state.log.details.diff.zoomed {
         return pane == PaneId::LogDetailsDiff;
     }
-    let columns = LogColumns::new(state, Rect::new(0, 0, state.terminal_area.width, 1));
+    let layout = LogLayout::new(state, body);
     match pane {
-        PaneId::LogBranchesTree => columns.left_split.is_some_and(|s| !s.collapsed),
-        PaneId::LogChangesTree => !columns.right_split.collapsed,
+        PaneId::LogBranchesTree => layout.columns.left_split.is_some_and(|s| !s.collapsed),
+        PaneId::LogChangesTree => layout.details_split.is_some(),
         PaneId::LogDetailsDiff => {
-            !columns.right_split.collapsed
-                || columns.dock_split.is_some_and(|s| !s.collapsed)
-                || (state.log.details.diff_preview
-                    && state.log.details.diff_dock == DiffPreviewDock::Bottom)
+            let split = if state.log.details.diff_preview {
+                match state.log.details.diff_dock {
+                    DiffPreviewDock::Right => layout.columns.dock_split,
+                    DiffPreviewDock::Bottom => layout.bottom_split,
+                    DiffPreviewDock::Details => layout.details_split,
+                }
+            } else {
+                layout.details_split
+            };
+            split.is_some_and(|s| !s.collapsed)
         }
         _ => true,
+    }
+}
+
+/// If a focused diff disappears, go back to its changes, otherwise to the graph.
+pub(crate) fn log_focus_fallback(state: &AppState, pane: PaneId, body: Rect) -> PaneId {
+    if pane == PaneId::LogDetailsDiff && log_pane_is_visible(state, PaneId::LogChangesTree, body) {
+        PaneId::LogChangesTree
+    } else {
+        PaneId::LogCommitTable
     }
 }
 
@@ -98,19 +135,18 @@ pub fn render_log_tab(
         return;
     }
 
-    let mut main_area = area;
-    let mut bottom_diff_area: Option<Rect> = None;
-    if state.log.details.diff_preview && state.log.details.diff_dock == DiffPreviewDock::Bottom {
-        let bottom_split =
-            state
-                .splitters
-                .split(area, SplitterId::LogDiffBottomVertical, SplitAxis::Vertical);
+    let LogLayout {
+        bottom_split,
+        columns,
+        details_split,
+    } = LogLayout::new(state, area);
+    let mut bottom_diff_area = None;
+    if let Some(bottom_split) = bottom_split {
         ctx.record_splitter_container(
             SplitterId::LogDiffBottomVertical,
             SplitAxis::Vertical,
             bottom_split.container,
         );
-        main_area = bottom_split.first;
         if !bottom_split.collapsed {
             render_splitter_divider(
                 frame,
@@ -123,7 +159,6 @@ pub fn render_log_tab(
         }
     }
 
-    let columns = LogColumns::new(state, main_area);
     if let Some(stripe) = columns.branches_stripe {
         render_branches_stripe(frame, stripe, ctx);
     }
@@ -238,7 +273,7 @@ pub fn render_log_tab(
         render_commits_table(frame, table, state, ctx);
     }
 
-    if !right_split.collapsed {
+    if let Some(details_split) = details_split {
         render_splitter_divider(
             frame,
             right_split.divider,
@@ -247,11 +282,6 @@ pub fn render_log_tab(
             ctx,
         );
 
-        let details_split = state.splitters.split(
-            right_split.second,
-            SplitterId::LogDetailsVertical,
-            SplitAxis::Vertical,
-        );
         ctx.record_splitter_container(
             SplitterId::LogDetailsVertical,
             SplitAxis::Vertical,

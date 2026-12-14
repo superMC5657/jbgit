@@ -35,6 +35,51 @@ use crate::widgets::{DividerProps, OneCellSplitter};
 pub(crate) const MIN_TERMINAL_WIDTH: u16 = 40;
 pub(crate) const MIN_TERMINAL_HEIGHT: u16 = 10;
 
+pub(crate) struct WorkspaceVerticalLayout {
+    pub body: Rect,
+    banner_h: u16,
+    footer_plan: footer::FooterRenderPlan,
+}
+
+/// Use the same banner/footer sizing for rendering and for Log focus navigation.
+pub(crate) fn workspace_vertical_layout(state: &AppState) -> WorkspaceVerticalLayout {
+    let area = state.terminal_area;
+    let header_h = 1u16.min(area.height);
+    let tabs_h = 1u16.min(area.height.saturating_sub(header_h));
+    let banner_raw = u16::from(banner::banner_visible(state));
+    let avail_after_top = area.height.saturating_sub(header_h).saturating_sub(tabs_h);
+    let max_footer_cap = area
+        .height
+        .saturating_sub(header_h + tabs_h + banner_raw + 4)
+        .max(1)
+        .min(avail_after_top);
+    let footer_plan = footer::plan_footer_bar(
+        state,
+        area.width,
+        max_footer_cap,
+        state.hover_target.as_ref(),
+    );
+    let footer_h = footer_plan.height;
+    let banner_h = banner_raw.min(area.height.saturating_sub(header_h + tabs_h + footer_h + 4));
+    let body_h = area
+        .height
+        .saturating_sub(header_h)
+        .saturating_sub(tabs_h)
+        .saturating_sub(banner_h)
+        .saturating_sub(footer_h);
+    let body = Rect::new(
+        area.x,
+        area.y.saturating_add(header_h + tabs_h + banner_h),
+        area.width,
+        body_h,
+    );
+    WorkspaceVerticalLayout {
+        body,
+        banner_h,
+        footer_plan,
+    }
+}
+
 pub fn render_app(frame: &mut Frame<'_>, state: &mut AppState) {
     let area = frame.area();
     state.terminal_area = area;
@@ -83,40 +128,28 @@ pub fn render_app(frame: &mut Frame<'_>, state: &mut AppState) {
         return;
     }
 
-    // Keep the footer and key routing on a visible column after auto-collapse.
+    // Keep the footer and key routing on a pane that can actually render.
     // Never change the underlying focus while a modal is taking input.
+    let mut layout = workspace_vertical_layout(state);
     if state.active_tab == WorkspaceTab::Log
         && !state.log.details.diff.zoomed
         && state.modal_stack.is_empty()
-        && !log::log_column_is_visible(state, state.focused_pane)
+        && !log::log_pane_is_visible(state, state.focused_pane, layout.body)
     {
-        state.set_focus(WorkspaceTab::Log, PaneId::LogCommitTable);
+        let pane = log::log_focus_fallback(state, state.focused_pane, layout.body);
+        state.set_focus(WorkspaceTab::Log, pane);
+        layout = workspace_vertical_layout(state);
     }
 
-    // Saturating layout: Row 0 = Global Header, Row 1 = Tool Tabs, Middle = Body, Last = Footer
-    let header_h = 1u16.min(area.height);
-    let tabs_h = 1u16.min(area.height.saturating_sub(header_h));
-    let banner_raw = u16::from(banner::banner_visible(state));
-    let avail_after_top = area.height.saturating_sub(header_h).saturating_sub(tabs_h);
-    let max_footer_cap = area
-        .height
-        .saturating_sub(header_h + tabs_h + banner_raw + 4)
-        .max(1)
-        .min(avail_after_top);
-    let footer_plan = footer::plan_footer_bar(
-        state,
-        area.width,
-        max_footer_cap,
-        state.hover_target.as_ref(),
-    );
+    let WorkspaceVerticalLayout {
+        body: body_rect,
+        banner_h,
+        footer_plan,
+    } = layout;
+    let body_h = body_rect.height;
     let footer_h = footer_plan.height;
-    let banner_h = banner_raw.min(area.height.saturating_sub(header_h + tabs_h + footer_h + 4));
-    let body_h = area
-        .height
-        .saturating_sub(header_h)
-        .saturating_sub(tabs_h)
-        .saturating_sub(banner_h)
-        .saturating_sub(footer_h);
+    let header_h = 1;
+    let tabs_h = 1;
     let banner_rect = Rect::new(
         area.x,
         area.y.saturating_add(header_h).saturating_add(tabs_h),
@@ -126,15 +159,6 @@ pub fn render_app(frame: &mut Frame<'_>, state: &mut AppState) {
 
     let header_rect = Rect::new(area.x, area.y, area.width, header_h);
     let tabs_rect = Rect::new(area.x, area.y.saturating_add(header_h), area.width, tabs_h);
-    let body_rect = Rect::new(
-        area.x,
-        area.y
-            .saturating_add(header_h)
-            .saturating_add(tabs_h)
-            .saturating_add(banner_h),
-        area.width,
-        body_h,
-    );
     let footer_rect = Rect::new(
         area.x,
         area.y

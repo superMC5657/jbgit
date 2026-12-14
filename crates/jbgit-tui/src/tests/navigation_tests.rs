@@ -1071,3 +1071,101 @@ fn changes_expand_all_tracks_visible_file_or_collapsed_parent_in_log_and_stash()
         }
     }
 }
+
+#[test]
+fn mouse_close_log_diff_returns_to_changes_only_when_diff_had_focus() {
+    use crate::hit_test::{DiffToolbarButton, HitTarget};
+    use crossterm::event::{MouseButton, MouseEventKind};
+
+    let mut ts = TestSession::with_snapshot(snapshot());
+    for pane in [
+        PaneId::LogDetailsDiff,
+        PaneId::LogChangesTree,
+        PaneId::LogCommitTable,
+    ] {
+        ts.dispatch(Action::ToggleDiffPreview);
+        let _ = ts.render(300, 28);
+        ts.dispatch(Action::FocusPane(pane));
+        let _ = ts.render(300, 28);
+        let (col, row) = ts
+            .hit_center_of(|hit| *hit == HitTarget::DiffToolbar(DiffToolbarButton::Close))
+            .expect("wide Details preview should render its close button");
+        ts.send_mouse(MouseEventKind::Down(MouseButton::Left), col, row);
+        assert!(!ts.state().log.details.diff_preview);
+        assert_eq!(
+            ts.state().focused_pane,
+            if pane == PaneId::LogDetailsDiff {
+                PaneId::LogChangesTree
+            } else {
+                pane
+            }
+        );
+    }
+}
+
+#[test]
+fn short_log_layout_skips_unrendered_details_and_diff_docks() {
+    use crate::hit_test::HitTarget;
+    use crate::log_view::DiffPreviewDock;
+
+    let mut ts = TestSession::with_snapshot(snapshot());
+    let head = oid(12);
+    let slot = RequestSlotId::LogCommitDetails;
+    ts.deliver_engine_event(EngineEvent::CommitDetailsLoaded {
+        slot,
+        bundle: Arc::new(CommitChangesBundle {
+            key: DetailsKey::single(head),
+            details: vec![make_details(head, vec![], "commit")],
+            changes: vec![mk_change("README.md")],
+        }),
+        epoch: ts.state().request_slots.latest(slot).max(1),
+    });
+
+    for dock in [DiffPreviewDock::Details, DiffPreviewDock::Bottom] {
+        ts.state_mut().log.details.diff_dock = dock;
+        ts.state_mut().log.details.diff_preview = true;
+        let _ = ts.render(142, 28);
+        assert!(
+            ts.state()
+                .effective_focus_ring()
+                .contains(&PaneId::LogDetailsDiff)
+        );
+        ts.dispatch(Action::FocusPane(PaneId::LogDetailsDiff));
+        assert_eq!(ts.state().focused_pane, PaneId::LogDetailsDiff);
+
+        // A pure height reduction collapses the preview without hiding Changes.
+        let _ = ts.render(142, 10);
+        assert!(
+            ts.hit_center_of(|hit| *hit == HitTarget::Pane(PaneId::LogDetailsDiff))
+                .is_none()
+        );
+        assert!(
+            !ts.state()
+                .effective_focus_ring()
+                .contains(&PaneId::LogDetailsDiff)
+        );
+        assert_eq!(ts.state().focused_pane, PaneId::LogChangesTree);
+        ts.send_key(KeyCode::Enter, KeyModifiers::NONE);
+        assert_eq!(ts.state().focused_pane, PaneId::LogChangesTree);
+        ts.send_key(KeyCode::Tab, KeyModifiers::NONE);
+        assert_ne!(ts.state().focused_pane, PaneId::LogDetailsDiff);
+    }
+
+    // Bottom can be too short for the preview even while there is room for
+    // commit metadata. Focus must still skip the unavailable diff.
+    let _ = ts.render(142, 14);
+    assert!(
+        ts.hit_center_of(|hit| *hit == HitTarget::DetailsArea)
+            .is_some()
+    );
+    assert!(
+        !ts.state()
+            .effective_focus_ring()
+            .contains(&PaneId::LogDetailsDiff)
+    );
+
+    let _ = ts.render(142, 28);
+    ts.dispatch(Action::FocusPane(PaneId::LogDetailsDiff));
+    let _ = ts.render(46, 10);
+    assert_eq!(ts.state().focused_pane, PaneId::LogCommitTable);
+}
