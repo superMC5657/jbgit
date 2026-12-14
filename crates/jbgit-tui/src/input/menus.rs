@@ -1299,8 +1299,24 @@ pub fn keyboard_menu_target(state: &AppState) -> Option<(HitTarget, (u16, u16))>
             .or_else(|| pick(&|t| matches!(t, HitTarget::Pane(PaneId::LogCommitTable))))
         }
         PaneId::LogBranchesTree => {
-            let sel = state.log.branches.selected;
-            pick(&|t| matches!(t, HitTarget::BranchTreeNode { row, .. } if *row == sel))
+            state.repo_snapshot.as_ref()?;
+            let rect = crate::views::log::log_branches_menu_area(state)?;
+            let branches = &state.log.branches;
+            let sel = branches.selected;
+            let row = branches.rows.get(sel)?;
+            branches.model.nodes.get(row.node)?;
+            let target = HitTarget::BranchTreeNode {
+                pane: PaneId::LogBranchesTree,
+                node_id: jbgit_core::BranchTreeNodeId(u32::try_from(row.node).ok()?),
+                row: sel,
+            };
+            // Keep the normal row anchor when present. A batched End / tab
+            // switch can select a valid row before the hit registry is redrawn.
+            Some(
+                pick(&|t| *t == target)
+                    .filter(|(_, hit)| hit.intersection(rect) == *hit)
+                    .unwrap_or((target, Rect::new(rect.x, rect.y + 1, rect.width, 1))),
+            )
         }
         PaneId::CommitChangesTree => {
             let sel = state.stage_workbench.selected_idx() as u32;

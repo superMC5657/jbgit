@@ -112,6 +112,21 @@ pub(crate) fn log_pane_is_visible(state: &AppState, pane: PaneId, body: Rect) ->
     }
 }
 
+/// Current Branches pane geometry, even before the first render of the Log tab.
+pub(crate) fn log_branches_menu_area(state: &AppState) -> Option<Rect> {
+    if state.active_tab != jbgit_core::WorkspaceTab::Log
+        || state.log.details.diff.zoomed
+        || state.terminal_area.width < super::MIN_TERMINAL_WIDTH
+        || state.terminal_area.height < super::MIN_TERMINAL_HEIGHT
+    {
+        return None;
+    }
+    let body = super::workspace_vertical_layout(state).body;
+    let split = LogLayout::new(state, body).columns.left_split?;
+    // No rows can render without a header and at least one content row.
+    (!split.collapsed && split.first.width > 0 && split.first.height > 1).then_some(split.first)
+}
+
 pub(crate) fn log_diff_is_visible(state: &AppState, body: Rect) -> bool {
     state.log.details.diff.zoomed || LogLayout::new(state, body).diff_is_visible(state)
 }

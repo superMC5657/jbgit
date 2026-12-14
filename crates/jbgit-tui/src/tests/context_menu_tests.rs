@@ -1316,6 +1316,64 @@ fn p1_p2_ux_regressions_menus_mouse_paste_popups_and_ignore_filter() {
 }
 
 #[test]
+fn batched_branch_menu_opens_for_new_selected_row_before_redraw() {
+    use crossterm::event::{Event, KeyEvent};
+
+    let mut snap = snapshot();
+    snap.refs
+        .extend((0..24).map(|n| local(&format!("extra-{n:02}"), 12)));
+    let mut tag = local("v1", 12);
+    tag.full_name = "refs/tags/v1".into();
+    tag.kind = jbgit_core::RefKind::Tag;
+    snap.refs.push(tag);
+
+    for from_commit_tab in [false, true] {
+        let mut ts = TestSession::with_snapshot(snap.clone());
+        ts.dispatch(Action::FocusPane(PaneId::LogBranchesTree));
+        ts.send_key(KeyCode::Down, KeyModifiers::NONE);
+        for _ in 0..14 {
+            ts.send_key(KeyCode::Down, KeyModifiers::NONE);
+        }
+        if from_commit_tab {
+            ts.dispatch(Action::SwitchTab(WorkspaceTab::Commit));
+        }
+        ts.render(110, 12);
+        let tags_idx = ts.state().log.branches.rows.len() - 1;
+        let tags_row = ts.state().log.branches.rows[tags_idx];
+        assert_eq!(tags_row.expanded, Some(false));
+        let tags_key = ts.state().log.branches.model.nodes[tags_row.node]
+            .key
+            .clone();
+        assert!(
+            ts.state()
+                .hit_registry
+                .find(|t| matches!(t, HitTarget::BranchTreeNode { row, .. } if *row == tags_idx))
+                .is_none()
+        );
+        let branch_filter = ts.state().log.filter.spec.branch.clone();
+        let commit = ts.state().log.graph.selected_idx;
+        let mut keys = vec![KeyCode::End, KeyCode::Char('.'), KeyCode::Enter];
+        if from_commit_tab {
+            keys.splice(0..0, [KeyCode::Char('2'), KeyCode::Left]);
+        }
+        ts.send_events(
+            keys.into_iter()
+                .map(|code| Event::Key(KeyEvent::new(code, KeyModifiers::NONE))),
+        );
+
+        let pane = &ts.state().log.branches;
+        assert_eq!(ts.state().focused_pane, PaneId::LogBranchesTree);
+        assert!(ts.state().modal_stack.is_empty());
+        let selected = pane.rows[pane.selected];
+        assert_eq!(pane.model.nodes[selected.node].key, tags_key);
+        assert_eq!(selected.expanded, Some(true));
+        assert_eq!(ts.state().log.filter.spec.branch, branch_filter);
+        assert_eq!(ts.state().log.graph.selected_idx, commit);
+        assert!(ts.take_git_ops().is_empty());
+    }
+}
+
+#[test]
 fn context_menu_navigation_clamps_without_wrapping() {
     let mut ts = TestSession::with_snapshot(snapshot());
     let _ = ts.render(140, 40);
