@@ -590,6 +590,156 @@ prepend_keymap = [
 }
 
 #[test]
+fn hidden_log_neighbor_consumes_rebound_keys_without_falling_through() {
+    let mut ts = fixture_session();
+    let overlay: crate::config::keymap_config::KeymapConfigOverlay = toml::from_str(
+        r#"
+[global]
+prepend_keymap = [{ on = "<Right>", run = "page_down", show_hint = true }]
+
+[log]
+prepend_keymap = [
+    { on = "<PgDn>", run = "nav_right", show_hint = true },
+    { on = "<Right>", run = "nav_right", show_hint = true },
+]
+"#,
+    )
+    .unwrap();
+    ts.state_mut().config.keymap.merge_overlay(&overlay);
+    ts.render(44, 24);
+    ts.send_key(KeyCode::Down, KeyModifiers::SHIFT);
+    let (commit, range, anchor) = {
+        let graph = &ts.state().log.graph;
+        (selected_oid(&ts), graph.selected_rows.clone(), graph.anchor)
+    };
+    for key in [KeyCode::PageDown, KeyCode::Right] {
+        ts.send_key(key, KeyModifiers::NONE);
+        assert_eq!(ts.state().focused_pane, PaneId::LogCommitTable);
+        assert_eq!(selected_oid(&ts), commit);
+        assert_eq!(ts.state().log.graph.selected_rows, range);
+        assert_eq!(ts.state().log.graph.anchor, anchor);
+    }
+    let footer = super::row_text(&ts.render(44, 24), 23);
+    assert!(
+        !footer.contains("→") && !footer.contains("PgDn"),
+        "{footer}"
+    );
+    ts.render(142, 30);
+    ts.send_key(KeyCode::PageDown, KeyModifiers::NONE);
+    assert_eq!(ts.state().focused_pane, PaneId::LogChangesTree);
+    assert_eq!(selected_oid(&ts), commit);
+}
+
+#[test]
+fn log_focus_hints_skip_reserved_keys_and_prefer_explicit_aliases() {
+    use crossterm::event::KeyEvent;
+
+    let mut ts = fixture_session();
+    let overlay: crate::config::keymap_config::KeymapConfigOverlay = toml::from_str(
+        r#"
+[log]
+prepend_keymap = [
+    { on = "<C-c>", run = "nav_right", show_hint = true },
+    { on = ["<F7>", "<Esc>"], run = "nav_left", show_hint = true },
+    { on = "n", run = "nav_right", show_hint = true },
+]
+"#,
+    )
+    .unwrap();
+    ts.state_mut().config.keymap.merge_overlay(&overlay);
+    let footer = super::row_text(&ts.render(142, 30), 29);
+    assert!(
+        !footer.contains("Ctrl+C") && !footer.contains("F7"),
+        "{footer}"
+    );
+    assert!(footer.contains("n/Enter  Changes"), "{footer}");
+    assert!(matches!(
+        crate::input::route_key(
+            KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
+            ts.state()
+        )
+        .as_slice(),
+        [Action::Quit]
+    ));
+
+    ts.send_key(KeyCode::F(7), KeyModifiers::NONE);
+    assert!(!ts.state().pending_keys.is_empty());
+    ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
+    assert!(ts.state().pending_keys.is_empty());
+    assert_eq!(ts.state().focused_pane, PaneId::LogCommitTable);
+
+    for c in "sflow".chars() {
+        ts.send_key(KeyCode::Char(c), KeyModifiers::NONE);
+    }
+    ts.send_key(KeyCode::Enter, KeyModifiers::NONE);
+    assert!(ts.state().log.speed_search.active && !ts.state().log.speed_search.editing);
+    let footer = super::row_text(&ts.render(142, 30), 29);
+    assert!(footer.contains("→/Enter  Changes"), "{footer}");
+    assert!(!footer.contains("n/Enter"), "{footer}");
+    assert!(matches!(
+        crate::input::route_key(
+            KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE),
+            ts.state()
+        )
+        .as_slice(),
+        [Action::LogSpeedSearchStep {
+            forward: true,
+            wrap: true
+        }]
+    ));
+
+    let alias: crate::config::keymap_config::KeymapConfigOverlay = toml::from_str(
+        r#"
+[global]
+append_keymap = [{ on = "<F6>", run = "nav_right", show_hint = true }]
+"#,
+    )
+    .unwrap();
+    ts.state_mut().config.keymap.merge_overlay(&alias);
+    let footer = super::row_text(&ts.render(142, 30), 29);
+    assert!(footer.contains("F6/Enter  Changes"), "{footer}");
+    ts.send_key(KeyCode::F(6), KeyModifiers::NONE);
+    assert_eq!(ts.state().focused_pane, PaneId::LogChangesTree);
+}
+
+#[test]
+fn shared_navigation_help_does_not_claim_to_focus_log_panes() {
+    use crate::keymap::{HelpRow, KeyAction, build_help_rows};
+
+    let mut ts = fixture_session();
+    ts.dispatch(Action::SwitchTab(WorkspaceTab::Commit));
+    for (locale, left, right) in [
+        ("en-US", "Navigate left", "Navigate right"),
+        ("zh-CN", "向左导航", "向右导航"),
+    ] {
+        ts.state_mut().i18n = Arc::new(crate::i18n::I18n::load(locale, None));
+        let rows = build_help_rows(ts.state(), "");
+        for (run, dir, conflict_key) in [
+            (KeyAction::NavLeft, left, "h"),
+            (KeyAction::NavRight, right, "l"),
+        ] {
+            let rows: Vec<_> = rows
+                .iter()
+                .filter_map(|row| match row {
+                    HelpRow::Entry {
+                        keys,
+                        desc,
+                        run: Some(action),
+                        ..
+                    } if *action == run => Some((keys, desc)),
+                    _ => None,
+                })
+                .collect();
+            assert!(rows.iter().any(|(keys, _)| keys.as_str() == conflict_key));
+            assert!(
+                rows.iter().all(|(_, desc)| desc.as_str() == dir),
+                "{rows:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn parent_child_navigation_history_and_goto() {
     let mut ts = fixture_session();
     let _ = ts.render(140, 30);

@@ -5,7 +5,7 @@ use crossterm::event::KeyCode;
 use crate::app::AppState;
 use crate::config::{KeyBindingConfig, KeymapScope};
 
-use super::actions::{is_action_applicable, is_branch_speed_search_char};
+use super::actions::{captures_binding, is_branch_speed_search_char};
 use super::{KeyAction, KeySequence};
 
 pub(crate) struct KeyResolveCtx<'a> {
@@ -37,7 +37,7 @@ fn has_earlier_conflict(
 ) -> bool {
     earlier.iter().any(|prev| {
         prev.run != *target_run
-            && is_action_applicable(&prev.run, ctx.state)
+            && captures_binding(&prev.run, ctx.state)
             && prev.parsed_seq().is_some_and(|prev_seq| {
                 (!ctx.editor_only || prev_seq.starts_with_editor_chord())
                     && !is_speed_search_captured(prev_seq, ctx.filter_speed_search)
@@ -242,7 +242,7 @@ pub(crate) fn collect_claimed_keys(
     mut non_global_claimed: Option<&mut Vec<KeySequence>>,
 ) {
     for b in bindings {
-        if is_action_applicable(&b.run, state)
+        if captures_binding(&b.run, state)
             && let Some(seq) = b.parsed_seq()
             && !is_speed_search_captured(seq, filter_speed_search)
         {

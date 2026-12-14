@@ -103,13 +103,13 @@ pub(crate) fn route_diff_search_editing_key(
     }
 }
 
-pub(crate) fn route_key(key: KeyEvent, state: &AppState) -> Vec<Action> {
+fn route_global_priority_key(key: &KeyEvent, state: &AppState) -> Option<Action> {
     let km = &state.config.keymap;
-    if km.matches_action_in_scopes(&[KeymapScope::Global], &key, &KeyAction::ForceQuit) {
-        return vec![Action::Quit];
+    if km.matches_action_in_scopes(&[KeymapScope::Global], key, &KeyAction::ForceQuit) {
+        return Some(Action::Quit);
     }
     if state.modal_stack.is_empty() && state.notification.is_some() {
-        let matched = km.match_key_in_scopes(&[KeymapScope::Notification], &key, |a| {
+        let matched = km.match_key_in_scopes(&[KeymapScope::Notification], key, |a| {
             matches!(
                 a,
                 KeyAction::NotificationActivate | KeyAction::NotificationDismiss
@@ -122,13 +122,28 @@ pub(crate) fn route_key(key: KeyEvent, state: &AppState) -> Vec<Action> {
                     .as_ref()
                     .is_some_and(|n| n.action.is_some()) =>
             {
-                return vec![Action::NotificationActivate];
+                return Some(Action::NotificationActivate);
             }
             Some(KeyAction::NotificationDismiss) => {
-                return vec![Action::NotificationDismiss];
+                return Some(Action::NotificationDismiss);
             }
             _ => {}
         }
+    }
+
+    None
+}
+
+/// Used by the Log table's shortcut hints to check whether priority input
+/// routing consumes a key before the normal keymap lookup gets to see it.
+pub(crate) fn log_table_key_reaches_keymap(key: &KeyEvent, state: &AppState) -> bool {
+    route_global_priority_key(key, state).is_none() && route_log_priority_key(key, state).is_none()
+}
+
+pub(crate) fn route_key(key: KeyEvent, state: &AppState) -> Vec<Action> {
+    let km = &state.config.keymap;
+    if let Some(action) = route_global_priority_key(&key, state) {
+        return vec![action];
     }
 
     if !state.modal_stack.is_empty() {

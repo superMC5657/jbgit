@@ -66,6 +66,12 @@ pub fn scopes_for_context(state: &AppState) -> Vec<KeymapScope> {
     scopes
 }
 
+/// Whether matching this action should consume its binding even if executing it
+/// does nothing. Keep no-op directions out of executable hints and palette.
+pub(super) fn captures_binding(run: &KeyAction, state: &AppState) -> bool {
+    is_action_applicable(run, state) || super::catalog::captures_log_table_direction(state, run)
+}
+
 pub fn check_scopes_filtered<'a, F>(
     events: &[KeyEvent],
     state: &'a AppState,
@@ -79,7 +85,7 @@ where
 
     for scope in scopes {
         match match_bindings_filtered(keymap.bindings_for(scope), events, |b| {
-            is_action_applicable(&b.run, state) && extra_allow(b)
+            captures_binding(&b.run, state) && extra_allow(b)
         }) {
             MatchResult::None => {}
             other => return other,

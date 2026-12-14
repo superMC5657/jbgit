@@ -238,13 +238,20 @@ pub fn commit_editor_structural_hints(state: &AppState, editing_author: bool) ->
     }
 }
 
+/// The table owns its directional bindings even if a neighboring pane is
+/// hidden. Otherwise an overlapping binding in a lower scope could run.
+pub(super) fn captures_log_table_direction(state: &AppState, run: &KeyAction) -> bool {
+    state.active_tab == WorkspaceTab::Log
+        && state.focused_pane == PaneId::LogCommitTable
+        && matches!(run, KeyAction::NavLeft | KeyAction::NavRight)
+        && context_mode(state) == ContextMode::Normal
+        && !state.log.speed_search.editing
+}
+
 /// Unlike Tab, horizontal navigation never wraps or skips over a hidden column.
 fn log_table_neighbor(state: &AppState, run: &KeyAction) -> Option<PaneId> {
-    if state.active_tab != WorkspaceTab::Log
-        || state.focused_pane != PaneId::LogCommitTable
+    if !captures_log_table_direction(state, run)
         || state.terminal_area.height < crate::views::MIN_TERMINAL_HEIGHT
-        || context_mode(state) != ContextMode::Normal
-        || state.log.speed_search.editing
     {
         return None;
     }
@@ -256,37 +263,38 @@ fn log_table_neighbor(state: &AppState, run: &KeyAction) -> Option<PaneId> {
     crate::views::log::log_column_is_visible(state, pane).then_some(pane)
 }
 
-/// Use the real scope matcher for structural hints: a Log override (including
-/// `noop` or a chord prefix) can shadow a global arrow without replacing it.
+/// Advertise reachable single-stroke shortcuts. A chord could be interrupted
+/// by priority keys between strokes (e.g. Esc cancels its pending prefix).
 pub(crate) fn log_table_shortcut(state: &AppState, action: &KeyAction) -> Option<String> {
-    [KeymapScope::Log, KeymapScope::Global]
-        .into_iter()
-        .flat_map(|scope| state.config.keymap.bindings_for(scope))
-        .filter(|b| b.run == *action && b.show_hint != Some(false))
-        .find_map(|b| {
-            let events: Vec<_> = b
-                .parsed_seq()?
-                .strokes
-                .iter()
-                .map(super::KeyStroke::as_event)
-                .collect();
-            for n in 1..events.len() {
-                if !matches!(
-                    super::check_scopes(&events[..n], state),
-                    super::MatchResult::Prefix
-                ) {
+    if !is_action_applicable(action, state) {
+        return None;
+    }
+
+    // Explicit footer opt-ins outrank implicit defaults, including aliases
+    // appended after a built-in key.
+    [Some(true), None].into_iter().find_map(|visibility| {
+        [KeymapScope::Log, KeymapScope::Global]
+            .into_iter()
+            .flat_map(|scope| state.config.keymap.bindings_for(scope))
+            .filter(|b| b.run == *action && b.show_hint == visibility)
+            .find_map(|b| {
+                let [stroke] = b.parsed_seq()?.strokes.as_slice() else {
+                    return None;
+                };
+                let key = stroke.as_event();
+                if !crate::input::keyboard::log_table_key_reaches_keymap(&key, state) {
                     return None;
                 }
-            }
-            match super::check_scopes(&events, state) {
-                super::MatchResult::Exact(active)
-                    if active.run == *action && active.show_hint != Some(false) =>
-                {
-                    active.display_key().map(str::to_owned)
+                match super::check_scopes(&[key], state) {
+                    super::MatchResult::Exact(active)
+                        if active.run == *action && active.show_hint == visibility =>
+                    {
+                        active.display_key().map(str::to_owned)
+                    }
+                    _ => None,
                 }
-                _ => None,
-            }
-        })
+            })
+    })
 }
 
 pub(crate) fn log_table_hints(state: &AppState) -> Vec<StructuralHint> {
