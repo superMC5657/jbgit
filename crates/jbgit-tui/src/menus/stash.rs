@@ -248,6 +248,27 @@ pub fn stash_file_menu_items(state: &AppState) -> Vec<ContextMenuItem> {
         items.extend(super::diff_view_items(state, DiffScope::Stash));
         items.push(ContextMenuItem::separator());
     }
-    items.extend(stash_menu_items(state));
+    // The preview uses Diff bindings, not the Stash list's bindings. Keep
+    // only accelerators that route_context_menu_key actually runs over menus;
+    // e.g. "o" cycles context here and must not be advertised for Pop.
+    let mut stash_actions = stash_menu_items(state);
+    for item in &mut stash_actions {
+        if let Some(keys) = item.shortcut.take() {
+            let accelerators = keys
+                .split(" / ")
+                .filter(|key| {
+                    *key == "Del"
+                        || matches!(
+                            key.strip_prefix('F').and_then(|s| s.parse::<u8>().ok()),
+                            Some(1..=12)
+                        )
+                })
+                .collect::<Vec<_>>();
+            if !accelerators.is_empty() {
+                item.shortcut = Some(accelerators.join(" / "));
+            }
+        }
+    }
+    items.extend(stash_actions);
     items
 }

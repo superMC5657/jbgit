@@ -577,6 +577,15 @@ fn non_contiguous_squash_rejected_compare_views_stash_reuse_and_conflict_modal()
             false
         )]
     ));
+    assert!(find_item(items, "Pop Stash").shortcut.is_none());
+    assert_eq!(
+        find_item(items, "Drop Stash").shortcut.as_deref(),
+        Some("Del")
+    );
+    assert_eq!(
+        find_item(items, "Cycle Context Lines").shortcut.as_deref(),
+        Some("o")
+    );
     let idx = menu_item_idx(items, "Cycle Context Lines");
     let before = ts.state().stash.diff().context;
     ts.dispatch(Action::ContextMenuSetSelected { depth: 0, idx });
@@ -1648,4 +1657,50 @@ fn keyboard_menu_sizes_clamp_before_narrowing_large_ref_counts() {
     let rect = context_menu_rect(Rect::new(0, 0, 80, 24), (70, 15), None, &items);
     assert_eq!(rect.height, 23);
     assert!(rect.right() < 80 && rect.bottom() < 24);
+}
+
+#[test]
+fn keyboard_menu_stash_preview_keeps_custom_function_key_and_cancel_guard() {
+    let mut snap = snapshot();
+    snap.stashes.push(StashEntry {
+        index: 0,
+        oid: oid(90),
+        message: "On main: wip".into(),
+        timestamp: 0,
+    });
+    let mut ts = TestSession::with_snapshot(snap);
+    let ov: crate::config::keymap_config::KeymapConfigOverlay = toml::from_str(
+        r#"
+[stash]
+prepend_keymap = [{ on = "<F8>", run = "stash_drop" }]
+"#,
+    )
+    .unwrap();
+    ts.state_mut().config.keymap.merge_overlay(&ov);
+    ts.dispatch(Action::SwitchTab(WorkspaceTab::Stash));
+    ts.render(140, 40);
+    ts.send_key(KeyCode::Char('.'), KeyModifiers::NONE);
+    assert_eq!(
+        find_item(top_menu(ts.state()).0, "Pop Stash")
+            .shortcut
+            .as_deref(),
+        Some("o")
+    );
+    ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
+    ts.dispatch(Action::FocusPane(PaneId::StashDiffPreview));
+    ts.send_key(KeyCode::Char('.'), KeyModifiers::NONE);
+    let (items, _, _) = top_menu(ts.state());
+    assert_eq!(
+        find_item(items, "Drop Stash").shortcut.as_deref(),
+        Some("F8 / Del")
+    );
+    assert!(find_item(items, "Pop Stash").shortcut.is_none());
+    ts.send_key(KeyCode::F(8), KeyModifiers::NONE);
+    assert!(
+        matches!(ts.state().modal_stack.last(),Some(ModalLayer::Dialog(d)) if matches!(d.as_ref(),Dialog::Choice(_)))
+    );
+    ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
+    assert!(ts.state().modal_stack.is_empty());
+    assert_eq!(ts.state().focused_pane, PaneId::StashDiffPreview);
+    assert!(ts.take_git_ops().is_empty());
 }
