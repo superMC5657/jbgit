@@ -156,7 +156,20 @@ fn render_modal_layer(
             depth,
             parent,
         } => context_menu::render_context_menu(
-            frame, screen, ctx, *anchor, *parent, items, *selected, *depth, z,
+            frame,
+            screen,
+            ctx,
+            state
+                .modal_stack
+                .last()
+                .filter(|top| std::ptr::eq(*top, layer))
+                .map(|_| state),
+            *anchor,
+            *parent,
+            items,
+            *selected,
+            *depth,
+            z,
         ),
         ModalLayer::Dialog(d) => {
             crate::views::dialogs::render_dialog(frame, screen, state, ctx, d, z);

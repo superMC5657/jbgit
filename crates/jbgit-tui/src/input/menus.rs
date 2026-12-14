@@ -131,23 +131,33 @@ pub fn activate_top_menu_item(state: &AppState, idx: usize) -> Vec<Action> {
     }
 }
 
-fn activate_menu_shortcut(
-    state: &AppState,
-    items: &[ContextMenuItem],
-    depth: u8,
-    target: &str,
-) -> Vec<Action> {
-    if let Some(idx) = items.iter().position(|i| {
+fn shortcut_label_idx(items: &[ContextMenuItem], target: &str) -> Option<usize> {
+    items.iter().position(|i| {
         !i.is_separator()
             && i.shortcut
                 .as_deref()
-                .is_some_and(|s| s == target || s.split(" / ").any(|p| p == target))
-    }) {
-        let mut out = vec![Action::ContextMenuSetSelected { depth, idx }];
-        out.extend(activate_top_menu_item(state, idx));
-        out
-    } else {
-        Vec::new()
+                .is_some_and(|s| s.split(" / ").any(|p| p == target))
+    })
+}
+
+fn literal_menu_shortcut(key: &KeyEvent, items: &[ContextMenuItem]) -> Option<usize> {
+    if key
+        .modifiers
+        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+    {
+        return None;
+    }
+    match key.code {
+        KeyCode::F(n @ 1..=12) if !key.modifiers.contains(KeyModifiers::SHIFT) => {
+            shortcut_label_idx(items, &format!("F{n}"))
+        }
+        KeyCode::Char(ch) => {
+            let target = ch.to_ascii_lowercase();
+            items.iter().position(|i| {
+                !i.is_separator() && i.mnemonic.is_some_and(|m| m.to_ascii_lowercase() == target)
+            })
+        }
+        _ => None,
     }
 }
 
@@ -159,7 +169,7 @@ enum MenuKeyCommand {
     Last,
     Choose,
     Ignore,
-    DeleteShortcut,
+    ActivateShortcut(usize),
 }
 
 fn context_menu_command(
@@ -187,7 +197,10 @@ fn context_menu_command(
             _ => false,
         },
     );
-    Some(match matched? {
+    let Some(matched) = matched else {
+        return literal_menu_shortcut(key, items).map(MenuKeyCommand::ActivateShortcut);
+    };
+    Some(match matched {
         KeyAction::Cancel | KeyAction::NavLeft => MenuKeyCommand::Close,
         KeyAction::CursorUp => MenuKeyCommand::Step(-1),
         KeyAction::CursorDown => MenuKeyCommand::Step(1),
@@ -197,7 +210,9 @@ fn context_menu_command(
             MenuKeyCommand::Ignore
         }
         KeyAction::NavRight | KeyAction::Confirm | KeyAction::ModalToggle => MenuKeyCommand::Choose,
-        KeyAction::MenuDeleteShortcut => MenuKeyCommand::DeleteShortcut,
+        KeyAction::MenuDeleteShortcut => {
+            MenuKeyCommand::ActivateShortcut(shortcut_label_idx(items, "Del")?)
+        }
         _ => return None,
     })
 }
@@ -230,31 +245,52 @@ pub(crate) fn context_menu_key_hint(
         MenuKeyCommand::Step(_) | MenuKeyCommand::First | MenuKeyCommand::Last => {
             Some(ContextMenuKeyHint::Move)
         }
-        MenuKeyCommand::Choose => {
-            let item = items.get(*selected).filter(|i| i.is_enabled())?;
-            let available = match &item.kind {
-                ContextMenuEntryKind::Submenu(children) => !children.is_empty(),
-                ContextMenuEntryKind::RefSubmenu {
-                    name,
-                    kind,
-                    target,
-                    ref_index,
-                } => {
-                    // A refresh can reorder refs. Real activation looks up a
-                    // moved ref again; rendering must not scan on every frame.
-                    state
-                        .repo_snapshot
-                        .as_ref()
-                        .and_then(|snap| snap.refs.get(*ref_index))
-                        .is_some_and(|r| ref_identity_matches(r, name, *kind, *target))
-                }
-                ContextMenuEntryKind::Action(_) => true,
-                ContextMenuEntryKind::Separator => false,
-            };
-            available.then_some(ContextMenuKeyHint::Choose)
-        }
-        MenuKeyCommand::Ignore | MenuKeyCommand::DeleteShortcut => None,
+        MenuKeyCommand::Choose => menu_item_can_activate(state, items.get(*selected)?)
+            .then_some(ContextMenuKeyHint::Choose),
+        MenuKeyCommand::Ignore | MenuKeyCommand::ActivateShortcut(_) => None,
     }
+}
+
+fn menu_item_can_activate(state: &AppState, item: &ContextMenuItem) -> bool {
+    item.is_enabled()
+        && match &item.kind {
+            ContextMenuEntryKind::Submenu(children) => !children.is_empty(),
+            ContextMenuEntryKind::RefSubmenu {
+                name,
+                kind,
+                target,
+                ref_index,
+            } => {
+                // Real activation retries a moved ref; rendering must not scan on every frame.
+                state
+                    .repo_snapshot
+                    .as_ref()
+                    .and_then(|snap| snap.refs.get(*ref_index))
+                    .is_some_and(|r| ref_identity_matches(r, name, *kind, *target))
+            }
+            ContextMenuEntryKind::Action(_) => true,
+            ContextMenuEntryKind::Separator => false,
+        }
+}
+
+/// The menu item a key activates directly, independent of the highlighted row.
+/// Pane shortcuts and selection-dependent keys like Enter do not advertise
+/// individual menu items. Never invoke actions just to check a rendered cue.
+pub(crate) fn context_menu_shortcut_target(key: &KeyEvent, state: &AppState) -> Option<usize> {
+    let Some(ModalLayer::ContextMenu {
+        items, selected, ..
+    }) = state.modal_stack.last()
+    else {
+        return None;
+    };
+    if super::keyboard::route_global_priority_key(key, state).is_some() {
+        return None;
+    }
+    let MenuKeyCommand::ActivateShortcut(idx) = context_menu_command(key, state, items, *selected)?
+    else {
+        return None;
+    };
+    menu_item_can_activate(state, items.get(idx)?).then_some(idx)
 }
 
 pub fn route_context_menu_key(key: KeyEvent, state: &AppState) -> Vec<Action> {
@@ -291,36 +327,12 @@ pub fn route_context_menu_key(key: KeyEvent, state: &AppState) -> Vec<Action> {
             vec![Action::ContextMenuSetSelected { depth, idx }]
         }
         Some(MenuKeyCommand::Choose) => activate_top_menu_item(state, selected),
-        Some(MenuKeyCommand::DeleteShortcut) => activate_menu_shortcut(state, items, depth, "Del"),
-        Some(MenuKeyCommand::Ignore) => Vec::new(),
-        _ => match key.code {
-            KeyCode::F(n)
-                if (1..=12).contains(&n)
-                    && !key.modifiers.contains(KeyModifiers::CONTROL)
-                    && !key.modifiers.contains(KeyModifiers::ALT)
-                    && !key.modifiers.contains(KeyModifiers::SHIFT) =>
-            {
-                let target = format!("F{n}");
-                activate_menu_shortcut(state, items, depth, &target)
-            }
-            KeyCode::Char(ch)
-                if !key.modifiers.contains(KeyModifiers::CONTROL)
-                    && !key.modifiers.contains(KeyModifiers::ALT) =>
-            {
-                let target = ch.to_ascii_lowercase();
-                if let Some(idx) = items.iter().position(|i| {
-                    !i.is_separator()
-                        && i.mnemonic.is_some_and(|m| m.to_ascii_lowercase() == target)
-                }) {
-                    let mut out = vec![Action::ContextMenuSetSelected { depth, idx }];
-                    out.extend(activate_top_menu_item(state, idx));
-                    out
-                } else {
-                    Vec::new()
-                }
-            }
-            _ => Vec::new(),
-        },
+        Some(MenuKeyCommand::ActivateShortcut(idx)) => {
+            let mut out = vec![Action::ContextMenuSetSelected { depth, idx }];
+            out.extend(activate_top_menu_item(state, idx));
+            out
+        }
+        Some(MenuKeyCommand::Ignore) | None => Vec::new(),
     }
 }
 

@@ -1695,6 +1695,10 @@ prepend_keymap = [{ on = "<F8>", run = "stash_drop" }]
         Some("F8 / Del")
     );
     assert!(find_item(items, "Pop Stash").shortcut.is_none());
+    assert_eq!(
+        rendered_menu_shortcut(&ts.render(140, 40), "Drop Stash"),
+        "F8 / Del"
+    );
     ts.send_key(KeyCode::F(8), KeyModifiers::NONE);
     assert!(
         matches!(ts.state().modal_stack.last(),Some(ModalLayer::Dialog(d)) if matches!(d.as_ref(),Dialog::Choice(_)))
@@ -1702,6 +1706,205 @@ prepend_keymap = [{ on = "<F8>", run = "stash_drop" }]
     ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
     assert!(ts.state().modal_stack.is_empty());
     assert_eq!(ts.state().focused_pane, PaneId::StashDiffPreview);
+    assert!(ts.take_git_ops().is_empty());
+}
+
+fn rendered_menu_shortcut(buf: &ratatui::buffer::Buffer, label: &str) -> String {
+    (0..buf.area.height)
+        .find_map(|y| {
+            let line = row_text(buf, y);
+            let (_, suffix) = line.split_once(label)?;
+            Some(suffix.split('│').next()?.trim().to_owned())
+        })
+        .unwrap_or_else(|| panic!("missing menu row {label:?}: {}", screen_text(buf)))
+}
+
+fn grouped_menu_changes(oid: Oid) -> Arc<CommitChangesBundle> {
+    Arc::new(CommitChangesBundle {
+        key: DetailsKey::single(oid),
+        details: vec![],
+        changes: vec![FileChange {
+            path: "dir/file.rs".into(),
+            old_path: None,
+            kind: FileStatusKind::Modified,
+            additions: 1,
+            deletions: 0,
+            is_binary: false,
+            exists_in_workdir: true,
+            old_oid: None,
+            new_oid: None,
+        }],
+    })
+}
+
+fn routed_key(state: &AppState, ch: char) -> Vec<Action> {
+    crate::input::route_terminal_event(
+        &crossterm::event::Event::Key(crossterm::event::KeyEvent::new(
+            KeyCode::Char(ch),
+            KeyModifiers::NONE,
+        )),
+        state,
+    )
+}
+
+#[test]
+fn keyboard_menu_stash_cues_never_promise_context_or_collapse_on_stash_mnemonics() {
+    use crate::app::ChangesHost;
+    for (key, pop) in [('a', false), ('p', true)] {
+        let mut snap = snapshot();
+        snap.stashes.push(StashEntry {
+            index: 0,
+            oid: oid(90),
+            message: "On main: wip".into(),
+            timestamp: 0,
+        });
+        let mut ts = TestSession::with_snapshot(snap);
+        let overlay = toml::from_str(&format!(
+            r#"[diff]
+prepend_keymap = [{{ on = "{key}", run = "cycle_diff_context" }}]
+"#,
+        ))
+        .unwrap();
+        ts.state_mut().config.keymap.merge_overlay(&overlay);
+        ts.send_key(KeyCode::Char('3'), KeyModifiers::NONE);
+        ts.deliver_engine_event(EngineEvent::CommitDetailsLoaded {
+            slot: jbgit_core::RequestSlotId::StashCommitDetails,
+            bundle: grouped_menu_changes(oid(90)),
+            epoch: 1,
+        });
+        ts.dispatch(Action::ChangesExpandAll(ChangesHost::Stash, true));
+        ts.send_key(KeyCode::Enter, KeyModifiers::NONE);
+        ts.render(140, 40);
+        ts.send_key(KeyCode::Char('.'), KeyModifiers::NONE);
+
+        // The stored pane label genuinely disagrees with the menu's own route.
+        let (items, _, _) = top_menu(ts.state());
+        assert_eq!(
+            find_item(items, "Cycle Context Lines").shortcut.as_deref(),
+            Some(key.to_string().as_str())
+        );
+        assert_eq!(
+            find_item(items, "Collapse All").shortcut.as_deref(),
+            Some("c")
+        );
+        let buf = ts.render(140, 40);
+        assert_eq!(rendered_menu_shortcut(&buf, "Cycle Context Lines"), "");
+        assert_eq!(rendered_menu_shortcut(&buf, "Collapse All"), "");
+
+        // Exercise the exact raw key route without dispatching a stash mutation.
+        assert!(routed_key(ts.state(), key).iter().any(|act| matches!(
+            act,
+            Action::RunGitOp(GitOp::StashApply { index: 0, pop: actual, .. }) if *actual == pop
+        )));
+        ts.send_key(KeyCode::Char('c'), KeyModifiers::NONE);
+        assert!(matches!(
+            ts.state().modal_stack.last(),
+            Some(ModalLayer::Dialog(_))
+        ));
+        ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
+        assert_eq!(ts.state().focused_pane, PaneId::StashDiffPreview);
+        assert!(ts.take_git_ops().is_empty());
+
+        ts.send_key(KeyCode::Char('.'), KeyModifiers::NONE);
+        let context = menu_item_idx(top_menu(ts.state()).0, "Cycle Context Lines");
+        let before = ts.state().stash.diff().context;
+        ts.dispatch(Action::ContextMenuSetSelected {
+            depth: 0,
+            idx: context,
+        });
+        ts.send_key(KeyCode::Enter, KeyModifiers::NONE);
+        assert_ne!(ts.state().stash.diff().context, before);
+        assert!(ts.take_git_ops().is_empty());
+    }
+}
+
+#[test]
+fn keyboard_menu_log_expand_cue_never_steals_an_editor_mnemonic() {
+    use crate::app::ChangesHost;
+    let mut ts = TestSession::with_snapshot(snapshot());
+    // The file selection exposes the editor mnemonic; a collapsed sibling
+    // directory contributes the Expand All entry in the same menu.
+    let mut bundle = grouped_menu_changes(oid(12));
+    let mut other_file = bundle.changes[0].clone();
+    other_file.path = "other/file.rs".into();
+    Arc::make_mut(&mut bundle).changes.push(other_file);
+    ts.deliver_engine_event(EngineEvent::CommitDetailsLoaded {
+        slot: jbgit_core::RequestSlotId::LogCommitDetails,
+        bundle,
+        epoch: 1,
+    });
+    ts.dispatch(Action::FocusPane(PaneId::LogChangesTree));
+    ts.dispatch(Action::ChangesExpandAll(ChangesHost::Log, true));
+    ts.dispatch(Action::ChangesSelect(ChangesHost::Log, 2));
+    ts.dispatch(Action::ChangesExpand(ChangesHost::Log, false));
+    ts.dispatch(Action::ChangesSelect(ChangesHost::Log, 1));
+    ts.render(140, 40);
+    ts.send_key(KeyCode::Char('.'), KeyModifiers::NONE);
+    let (items, _, _) = top_menu(ts.state());
+    assert_eq!(
+        find_item(items, "Expand All").shortcut.as_deref(),
+        Some("e")
+    );
+    assert!(routed_key(ts.state(), 'e').iter().any(|act| matches!(
+        act, Action::OpenExternalEditorFile(Some(path)) if path == "dir/file.rs"
+    )));
+    assert_eq!(
+        rendered_menu_shortcut(&ts.render(140, 40), "Expand All"),
+        ""
+    );
+    ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
+    assert!(ts.take_git_ops().is_empty());
+}
+
+#[test]
+fn keyboard_menu_stage_split_never_advertises_stage_selection_key_or_shadowed_hide() {
+    let mut ts = TestSession::with_snapshot(snapshot());
+    let overlay = toml::from_str(
+        r#"[diff]
+prepend_keymap = [{ on = "f", run = "noop" }]
+"#,
+    )
+    .unwrap();
+    ts.state_mut().config.keymap.merge_overlay(&overlay);
+    ts.dispatch(Action::SwitchTab(WorkspaceTab::Commit));
+    ts.deliver_engine_event(EngineEvent::StageStatusLoaded {
+        status: Arc::new(StageStatusSnapshot {
+            unstaged: vec![StageEntry {
+                path: "lib.rs".into(),
+                old_path: None,
+                kind: FileStatusKind::Modified,
+            }],
+            ..Default::default()
+        }),
+        epoch: 1,
+    });
+    ts.dispatch(Action::SelectCommitStageContextRow(1));
+    ts.dispatch(Action::FocusPane(PaneId::CommitDiffPreview));
+    ts.render(140, 40);
+    ts.send_key(KeyCode::Char('.'), KeyModifiers::NONE);
+    let (items, _, _) = top_menu(ts.state());
+    let split = find_item(items, "Toggle Unified / Side-by-Side");
+    assert_eq!(split.shortcut.as_deref(), Some("s"));
+    let buf = ts.render(140, 40);
+    assert_eq!(
+        rendered_menu_shortcut(&buf, "Toggle Unified / Side-by-Side"),
+        ""
+    );
+    assert_eq!(rendered_menu_shortcut(&buf, "Hide Diff Preview"), "");
+    let stage = routed_key(ts.state(), 's');
+    assert!(
+        stage
+            .iter()
+            .any(|act| matches!(act, Action::StageDiffStageSelection)),
+        "{stage:?}"
+    );
+    ts.send_key(KeyCode::Char('f'), KeyModifiers::NONE);
+    assert!(!ts.state().modal_stack.is_empty());
+    assert!(!ts.state().stage_workbench.diff_collapsed());
+    let before = ts.state().stage_workbench.diff_side_by_side();
+    ts.send_key(KeyCode::Char('t'), KeyModifiers::NONE);
+    assert!(ts.state().modal_stack.is_empty());
+    assert_ne!(ts.state().stage_workbench.diff_side_by_side(), before);
     assert!(ts.take_git_ops().is_empty());
 }
 
@@ -1739,6 +1942,41 @@ fn keyboard_menu_never_rewrites_head_when_only_an_older_commit_is_marked() {
         assert_eq!(top_menu(ts.state()).2, 0);
     }
     ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
+
+    assert_eq!(ts.state().log.graph.selected_rows_vec(), vec![1],);
+    ts.send_key(KeyCode::Char('.'), KeyModifiers::NONE);
+    let checkout = routed_key(ts.state(), 'c');
+    assert!(checkout.iter().any(|act| matches!(
+        act, Action::RunGitOp(GitOp::Checkout { target, detach: true }) if target == &oid(11).to_string()
+    )));
+    ts.send_key(KeyCode::Char('n'), KeyModifiers::NONE);
+    assert!(matches!(
+        ts.state().modal_stack.last(),
+        Some(ModalLayer::Dialog(dialog)) if matches!(dialog.as_ref(),
+            Dialog::NewBranch(branch) if branch.start == oid(11).to_string()
+        )
+    ));
+    ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
+
+    // After closing the menu, direct table keys must not act on the unrelated
+    // cursor or quietly fall back to HEAD. A branch-pane command remains usable.
+    for (key, action) in [
+        ('c', crate::keymap::KeyAction::Checkout),
+        ('n', crate::keymap::KeyAction::NewBranch),
+    ] {
+        assert!(!crate::keymap::is_action_applicable(&action, ts.state()));
+        ts.send_key(KeyCode::Char(key), KeyModifiers::NONE);
+        assert!(ts.state().modal_stack.is_empty());
+    }
+    ts.dispatch(Action::FocusPane(PaneId::LogBranchesTree));
+    assert!(crate::keymap::is_action_applicable(
+        &crate::keymap::KeyAction::Checkout,
+        ts.state()
+    ));
+    assert!(crate::keymap::is_action_applicable(
+        &crate::keymap::KeyAction::NewBranch,
+        ts.state()
+    ));
     assert_eq!(ts.state().log.graph.selected_idx, 0);
     assert_eq!(ts.state().log.graph.selected_rows_vec(), vec![1]);
     assert_eq!(

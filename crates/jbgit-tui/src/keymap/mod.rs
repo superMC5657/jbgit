@@ -620,7 +620,7 @@ impl KeyStroke {
         })
     }
 
-    fn as_event(&self) -> KeyEvent {
+    pub(crate) fn as_event(&self) -> KeyEvent {
         let mut modifiers = KeyModifiers::NONE;
         modifiers.set(KeyModifiers::CONTROL, self.ctrl);
         modifiers.set(KeyModifiers::ALT, self.alt);

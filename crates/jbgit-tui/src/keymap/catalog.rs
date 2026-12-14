@@ -845,10 +845,9 @@ pub fn is_action_applicable(run: &KeyAction, state: &AppState) -> bool {
         }
         KeyAction::Checkout => {
             state.active_tab == WorkspaceTab::Log
-                && matches!(
-                    state.focused_pane,
-                    PaneId::LogBranchesTree | PaneId::LogCommitTable
-                )
+                && (state.focused_pane == PaneId::LogBranchesTree
+                    || (state.focused_pane == PaneId::LogCommitTable
+                        && cursor_matches_single_mark(state)))
         }
         KeyAction::CopyHash => {
             state.active_tab == WorkspaceTab::Log
@@ -901,7 +900,11 @@ pub fn is_action_applicable(run: &KeyAction, state: &AppState) -> bool {
                     PaneId::LogCommitTable | PaneId::LogChangesTree | PaneId::LogDetailsDiff
                 )
         }
-        KeyAction::NewBranch => true,
+        KeyAction::NewBranch => {
+            state.active_tab != WorkspaceTab::Log
+                || state.focused_pane != PaneId::LogCommitTable
+                || cursor_matches_single_mark(state)
+        }
         KeyAction::CompareOrDiff
         | KeyAction::CompareVersions
         | KeyAction::GotoRevision
@@ -1668,16 +1671,25 @@ pub fn execute_action(run: &KeyAction, state: &AppState) -> Option<Vec<Action>> 
                     crate::dialogs::new_branch_dialog(name, name, existing, default, &state.i18n),
                 ))]);
             }
-            if state.active_tab == WorkspaceTab::Log
-                && state.focused_pane == PaneId::LogCommitTable
-                && let Some(commit) = state.log_commit_at(state.log.graph.selected_idx)
+            if state.active_tab == WorkspaceTab::Log && state.focused_pane == PaneId::LogCommitTable
             {
-                let oid_str = commit.oid.to_string();
-                let short = commit.oid.short();
-                let existing = local_names(state);
-                return Some(vec![Action::OpenDialog(Box::new(
-                    crate::dialogs::new_branch_dialog(&oid_str, &short, existing, "", &state.i18n),
-                ))]);
+                if let Err(reason) = require_marked_cursor(state) {
+                    return Some(vec![Action::Notice(reason)]);
+                }
+                if let Some(commit) = state.log_commit_at(state.log.graph.selected_idx) {
+                    let oid_str = commit.oid.to_string();
+                    let short = commit.oid.short();
+                    let existing = local_names(state);
+                    return Some(vec![Action::OpenDialog(Box::new(
+                        crate::dialogs::new_branch_dialog(
+                            &oid_str,
+                            &short,
+                            existing,
+                            "",
+                            &state.i18n,
+                        ),
+                    ))]);
+                }
             }
             Some(vec![Action::OpenDialog(Box::new(
                 crate::dialogs::new_branch_from_head_dialog(
@@ -2215,6 +2227,7 @@ pub fn graph_expand_all(state: &AppState) -> CommandResult {
 
 /// Resolves `Checkout` for the selected commit row in `[2 Log]`.
 pub fn commit_checkout(state: &AppState) -> CommandResult {
+    require_marked_cursor(state)?;
     let i18n = &state.i18n;
     let Some(snap) = state.repo_snapshot.as_deref() else {
         return Err(i18n.t("menu.log.no_current_branch").to_string());
@@ -2248,14 +2261,18 @@ pub fn commit_checkout(state: &AppState) -> CommandResult {
     })
 }
 
-/// A single mark can survive cursor-only movement onto HEAD. Never use
-/// that unrelated cursor as the subject of a history rewrite.
-fn require_marked_cursor(state: &AppState) -> Result<(), String> {
+/// A single mark can survive cursor-only movement onto another commit.
+fn cursor_matches_single_mark(state: &AppState) -> bool {
     let graph = &state.log.graph;
-    if graph.selection_count() == 1 && !graph.is_row_selected(graph.selected_idx) {
-        return Err(state.i18n.t("menu.log.cursor_outside_selection").to_owned());
+    graph.selection_count() != 1 || graph.is_row_selected(graph.selected_idx)
+}
+
+fn require_marked_cursor(state: &AppState) -> Result<(), String> {
+    if cursor_matches_single_mark(state) {
+        Ok(())
+    } else {
+        Err(state.i18n.t("menu.log.cursor_outside_selection").to_owned())
     }
-    Ok(())
 }
 
 /// Resolves `Uncommit` (`HEAD` -> `HEAD~1` soft reset) for the selected commit row.

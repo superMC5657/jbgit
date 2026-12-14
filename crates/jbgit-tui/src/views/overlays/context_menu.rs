@@ -1,3 +1,4 @@
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -5,8 +6,10 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 use unicode_width::UnicodeWidthStr;
 
-use crate::app::{ContextMenuEntryKind, ContextMenuItem, MenuParent, RenderContext};
+use crate::app::{AppState, ContextMenuEntryKind, ContextMenuItem, MenuParent, RenderContext};
 use crate::hit_test::HitTarget;
+use crate::input::menus::context_menu_shortcut_target;
+use crate::keymap::KeyStroke;
 use crate::views::truncate_to_width;
 
 use super::draw_shadow;
@@ -131,11 +134,45 @@ pub fn mnemonic_spans(label: &str, mnemonic: Option<char>, style: Style) -> Vec<
     }
 }
 
+/// Filter stored pane shortcuts against the top menu's own input routing.
+/// Preserve menu geometry (used by mouse hit-testing and submenu anchoring)
+/// independently of which keyboard cues the active layer can offer.
+fn visible_shortcut(item: &ContextMenuItem, idx: usize, state: Option<&AppState>) -> String {
+    let Some((state, label)) = state.zip(item.shortcut.as_deref()) else {
+        return String::new();
+    };
+    label
+        .split(" / ")
+        .filter(|candidate| {
+            // Display glyphs for arrow keys are not typed Unicode characters.
+            let normalized = candidate
+                .replace('↑', "Up")
+                .replace('↓', "Down")
+                .replace('←', "Left")
+                .replace('→', "Right");
+            KeyStroke::parse(&normalized).is_some_and(|stroke| {
+                context_menu_shortcut_target(&stroke.as_event(), state) == Some(idx)
+            })
+        })
+        .collect::<Vec<_>>()
+        .join(" / ")
+}
+
+fn visible_mnemonic(item: &ContextMenuItem, idx: usize, state: Option<&AppState>) -> Option<char> {
+    let (state, mnemonic) = state.zip(item.mnemonic)?;
+    let key = KeyEvent::new(
+        KeyCode::Char(mnemonic.to_ascii_lowercase()),
+        KeyModifiers::NONE,
+    );
+    (context_menu_shortcut_target(&key, state) == Some(idx)).then_some(mnemonic)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn render_context_menu(
     frame: &mut Frame<'_>,
     screen: Rect,
     ctx: &mut RenderContext<'_>,
+    shortcut_state: Option<&AppState>,
     anchor: (u16, u16),
     parent: Option<MenuParent>,
     items: &[ContextMenuItem],
@@ -204,10 +241,12 @@ pub(super) fn render_context_menu(
             ctx.theme.fg_primary
         };
 
+        let shortcut;
         let right_label = if item.is_submenu() {
             "▸"
         } else {
-            item.shortcut.as_deref().unwrap_or("")
+            shortcut = visible_shortcut(item, idx, shortcut_state);
+            &shortcut
         };
         let icon_w = if has_icons { 2 } else { 0 };
         let avail = (inner.width as usize).saturating_sub(right_label.width() + 3 + icon_w);
@@ -234,7 +273,7 @@ pub(super) fn render_context_menu(
         }
         spans.extend(mnemonic_spans(
             &label,
-            if enabled { item.mnemonic } else { None },
+            visible_mnemonic(item, idx, shortcut_state),
             Style::default().fg(fg),
         ));
         spans.push(Span::raw(" ".repeat(pad)));
