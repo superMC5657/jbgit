@@ -140,6 +140,23 @@ pub(crate) fn log_table_key_reaches_keymap(key: &KeyEvent, state: &AppState) -> 
     route_global_priority_key(key, state).is_none() && route_log_priority_key(key, state).is_none()
 }
 
+/// Does the normal workspace key matcher get this key? Keep footer candidates
+/// from competing with editor/filter/search routing or global priority keys.
+pub(crate) fn workspace_key_reaches_keymap(key: &KeyEvent, state: &AppState) -> bool {
+    if !state.modal_stack.is_empty() || route_global_priority_key(key, state).is_some() {
+        return false;
+    }
+    use jbgit_core::WorkspaceTab;
+    match state.active_tab {
+        WorkspaceTab::Log => route_log_priority_key(key, state).is_none(),
+        WorkspaceTab::Commit => route_commit_priority_key(key, state).is_none(),
+        WorkspaceTab::Stash => {
+            !(state.focused_pane == PaneId::StashDiffPreview && state.stash.diff().search.editing)
+        }
+        WorkspaceTab::Console => true,
+    }
+}
+
 pub(crate) fn route_key(key: KeyEvent, state: &AppState) -> Vec<Action> {
     let km = &state.config.keymap;
     if let Some(action) = route_global_priority_key(&key, state) {

@@ -1,12 +1,37 @@
 //! Keymap conflict, shadowing, and display-key resolution for footer hints.
 
-use crossterm::event::KeyCode;
+use crossterm::event::{KeyCode, KeyEvent};
 
 use crate::app::AppState;
-use crate::config::{KeyBindingConfig, KeymapScope};
+use crate::config::{KeyBindingConfig, KeymapConfig, KeymapScope};
 
 use super::actions::{captures_binding, is_branch_speed_search_char};
 use super::{KeyAction, KeySequence};
+
+/// Choose a single-stroke binding the caller has verified against its input
+/// router. Modal/text scopes can consume the key before the workspace keymap.
+pub(crate) fn routed_hint_key(
+    keymap: &KeymapConfig,
+    scopes: &[KeymapScope],
+    actions: &[KeyAction],
+    mut routes_as_expected: impl FnMut(KeyEvent) -> bool,
+) -> Option<String> {
+    [Some(true), None].into_iter().find_map(|visibility| {
+        scopes
+            .iter()
+            .flat_map(|&scope| keymap.bindings_for(scope))
+            .filter(|b| b.show_hint == visibility && actions.contains(&b.run))
+            .find_map(|b| {
+                let [stroke] = b.parsed_seq()?.strokes.as_slice() else {
+                    return None;
+                };
+                routes_as_expected(stroke.as_event())
+                    .then(|| b.display_key())
+                    .flatten()
+                    .map(str::to_owned)
+            })
+    })
+}
 
 pub(crate) struct KeyResolveCtx<'a> {
     pub state: &'a AppState,

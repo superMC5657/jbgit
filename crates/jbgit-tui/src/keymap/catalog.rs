@@ -131,67 +131,124 @@ pub fn context_mode(state: &AppState) -> ContextMode {
     ContextMode::Normal
 }
 
+/// Verify chips/text shortcuts against the same priority route as actual input.
+fn filter_hint_key(
+    state: &AppState,
+    scopes: &[KeymapScope],
+    actions: &[KeyAction],
+    check: impl Fn(&Action) -> bool,
+) -> Option<String> {
+    super::resolve::routed_hint_key(
+        &state.config.keymap,
+        scopes,
+        actions,
+        |key| matches!(crate::input::route_key(key, state).as_slice(), [action] if check(action)),
+    )
+}
+
 pub fn filter_editing_hints(state: &AppState) -> Vec<StructuralHint> {
-    let t = |k: &str| state.i18n.t(k).to_string();
-    let km = &state.config.keymap;
-    vec![
-        StructuralHint {
-            key: km.hint_key(&[KeymapScope::TextInput], &KeyAction::TextConfirm),
-            label: t("view.footer.pill.apply"),
-            action: None,
-        },
-        StructuralHint {
-            key: km.hint_key(&[KeymapScope::TextInput], &KeyAction::TextCancel),
-            label: t("view.footer.pill.cancel"),
-            action: None,
-        },
-        StructuralHint {
-            key: km.hint_key(&[KeymapScope::FilterBar], &KeyAction::FilterToggleRegex),
-            label: t("view.footer.pill.regex"),
-            action: None,
-        },
-        StructuralHint {
-            key: km.hint_key(&[KeymapScope::FilterBar], &KeyAction::FilterToggleCase),
-            label: t("view.footer.pill.case"),
-            action: None,
-        },
-        StructuralHint {
-            key: km.hint_key(&[KeymapScope::FilterBar], &KeyAction::FocusNext),
-            label: t("view.footer.pill.filter_chips"),
-            action: None,
-        },
+    let scopes = &[KeymapScope::FilterBar, KeymapScope::TextInput];
+    use KeyAction::*;
+    [
+        (
+            filter_hint_key(
+                state,
+                scopes,
+                &[TextConfirm, TextCancel, TextMoveDown],
+                |a| matches!(a, Action::FilterTextDone),
+            ),
+            "view.footer.pill.back_to_commits",
+        ),
+        (
+            filter_hint_key(state, scopes, &[TextComplete, TextToggleMask], |a| {
+                matches!(a, Action::FilterBarStep(_))
+            }),
+            "view.footer.pill.filter_options",
+        ),
+        (
+            filter_hint_key(state, scopes, &[FilterToggleRegex], |a| {
+                matches!(a, Action::ToggleFilterRegex)
+            }),
+            "view.footer.pill.regex",
+        ),
+        (
+            filter_hint_key(state, scopes, &[FilterToggleCase], |a| {
+                matches!(a, Action::ToggleFilterCase)
+            }),
+            "view.footer.pill.case",
+        ),
     ]
+    .into_iter()
+    .filter_map(|(key, label)| {
+        Some(StructuralHint {
+            key: key?,
+            label: state.i18n.t(label).to_string(),
+            action: None,
+        })
+    })
+    .collect()
 }
 
 pub fn filter_bar_nav_hints(state: &AppState) -> Vec<StructuralHint> {
-    let t = |k: &str| state.i18n.t(k).to_string();
-    let km = &state.config.keymap;
-    vec![
-        StructuralHint {
-            key: km.hint_keys_joined(
-                &[KeymapScope::FilterBar],
-                &[KeyAction::FocusPrev, KeyAction::FocusNext],
-                "/",
-            ),
-            label: t("view.footer.pill.focus_next"),
-            action: None,
-        },
-        StructuralHint {
-            key: km.hint_key(&[KeymapScope::FilterBar], &KeyAction::Confirm),
-            label: t("view.footer.pill.apply"),
-            action: None,
-        },
-        StructuralHint {
-            key: km.hint_key(&[KeymapScope::FilterBar], &KeyAction::FilterBarClear),
-            label: t("view.footer.pill.clear_item"),
-            action: None,
-        },
-        StructuralHint {
-            key: km.hint_key(&[KeymapScope::FilterBar], &KeyAction::FilterBarBlur),
-            label: t("view.footer.pill.back"),
-            action: None,
-        },
+    use crate::log_view::FilterBarItem;
+    use KeyAction::*;
+    let scopes = &[KeymapScope::FilterBar];
+    let previous = filter_hint_key(state, scopes, &[FocusPrev], |a| {
+        matches!(a, Action::FilterBarStep(-1))
+    });
+    let next = filter_hint_key(state, scopes, &[FocusNext], |a| {
+        matches!(a, Action::FilterBarStep(1))
+    });
+    let step = match (previous, next) {
+        (Some(prev), Some(next)) => Some(format!("{prev}/{next}")),
+        (prev, next) => prev.or(next),
+    };
+    let activate_label = match state.log.filter.bar_focus {
+        Some(FilterBarItem::Regex | FilterBarItem::Case | FilterBarItem::NoMerges) => {
+            "view.footer.pill.toggle_option"
+        }
+        Some(FilterBarItem::Chip(_)) => "view.footer.pill.edit",
+        Some(FilterBarItem::RangeClear | FilterBarItem::ClearAll) => {
+            "view.footer.pill.clear_filters"
+        }
+        Some(FilterBarItem::Presentation) => "view.footer.pill.menu",
+        _ => return Vec::new(),
+    };
+    let can_clear = matches!(state.log.filter.bar_focus, Some(FilterBarItem::Chip(field)) if field.is_active(&state.log.filter.spec));
+    [
+        (
+            filter_hint_key(state, scopes, &[FilterBarBlur], |a| {
+                matches!(a, Action::FilterBarBlur)
+            }),
+            "view.footer.pill.back_to_commits",
+        ),
+        (
+            filter_hint_key(state, scopes, &[Confirm], |a| {
+                matches!(a, Action::FilterBarActivate)
+            }),
+            activate_label,
+        ),
+        (step, "view.footer.pill.filter_options"),
+        (
+            can_clear
+                .then(|| {
+                    filter_hint_key(state, scopes, &[FilterBarClear], |a| {
+                        matches!(a, Action::FilterBarClearFocused)
+                    })
+                })
+                .flatten(),
+            "view.footer.pill.clear_item",
+        ),
     ]
+    .into_iter()
+    .filter_map(|(key, label)| {
+        Some(StructuralHint {
+            key: key?,
+            label: state.i18n.t(label).to_string(),
+            action: None,
+        })
+    })
+    .collect()
 }
 
 pub fn branch_speed_search_hints(state: &AppState) -> Vec<StructuralHint> {
@@ -374,92 +431,90 @@ pub(crate) fn log_table_hints(state: &AppState) -> Vec<StructuralHint> {
     hints
 }
 
+/// A single enabled key in the real normal workspace scope stack. Unlike
+/// executing a menu binding this doesn't require rendered mouse hit regions.
+pub(crate) fn workspace_hint_key(state: &AppState, action: KeyAction) -> Option<String> {
+    if !is_action_applicable(&action, state) {
+        return None;
+    }
+    super::resolve::routed_hint_key(
+        &state.config.keymap,
+        &super::actions::scopes_for_context(state),
+        std::slice::from_ref(&action),
+        |key| {
+            crate::input::keyboard::workspace_key_reaches_keymap(&key, state)
+                && matches!(super::check_scopes(&[key], state), super::MatchResult::Exact(active) if active.run == action && active.show_hint != Some(false))
+        },
+    )
+}
+
 pub fn normal_structural_hints(state: &AppState) -> NormalStructuralHints {
-    let t = |k: &str| state.i18n.t(k).to_string();
-    let km = &state.config.keymap;
-    let confirm_key = km.hint_key(&[KeymapScope::Global], &KeyAction::Confirm);
-    let cancel_key = km.hint_key(&[KeymapScope::Global], &KeyAction::Cancel);
+    let hint = |action, label| {
+        Some(StructuralHint {
+            key: workspace_hint_key(state, action)?,
+            label: state.i18n.t(label).to_string(),
+            action: None,
+        })
+    };
+    let confirm = |label| {
+        hint(KeyAction::Confirm, label).map(|mut h| {
+            h.action = Some(KeyAction::Confirm);
+            h
+        })
+    };
     let in_branch_tree =
         state.active_tab == WorkspaceTab::Log && state.focused_pane == PaneId::LogBranchesTree;
-    let filter_speed_search = in_branch_tree && km.tree_speed_search;
+    let filter_speed_search = in_branch_tree && state.config.keymap.tree_speed_search;
 
     let leading = if filter_speed_search {
         Some(StructuralHint {
-            key: t("view.footer.pill.type_key"),
-            label: t("view.footer.pill.search"),
-            action: None,
-        })
-    } else if in_branch_tree {
-        Some(StructuralHint {
-            key: confirm_key.clone(),
-            label: t("view.footer.pill.filter"),
-            action: None,
-        })
-    } else if state.active_tab == WorkspaceTab::Log && state.focused_pane == PaneId::LogChangesTree
-    {
-        Some(StructuralHint {
-            key: confirm_key.clone(),
-            label: t("view.footer.pill.diff"),
-            action: None,
-        })
-    } else if state.active_tab == WorkspaceTab::Stash && state.focused_pane == PaneId::StashList {
-        Some(StructuralHint {
-            key: confirm_key.clone(),
-            label: t("view.footer.pill.inspect"),
-            action: None,
-        })
-    } else if state.active_tab == WorkspaceTab::Console
-        && state.focused_pane == PaneId::ConsoleCommandList
-    {
-        Some(StructuralHint {
-            key: confirm_key.clone(),
-            label: t("view.footer.pill.detail"),
+            key: state.i18n.t("view.footer.pill.type_key").to_string(),
+            label: state.i18n.t("view.footer.pill.search").to_string(),
             action: None,
         })
     } else {
-        None
+        match confirm_pane_actions(state).as_slice() {
+            [Action::BranchesApplyFilter] => confirm("view.footer.pill.filter"),
+            [Action::ChangesExpand(_, true)] => confirm("view.footer.pill.expand"),
+            [Action::ChangesExpand(_, false)] => confirm("view.footer.pill.collapse"),
+            [Action::ConfirmLoadManyChanges] => confirm("view.footer.pill.load"),
+            [.., Action::FocusLogDiff] => confirm("view.footer.pill.diff"),
+            [Action::FocusPane(PaneId::StashDiffPreview)] => confirm("view.footer.pill.inspect"),
+            [Action::FocusPane(PaneId::ConsoleOutputDetail)] => confirm("view.footer.pill.detail"),
+            _ => None,
+        }
     };
 
-    let after_primary = if matches!(
-        state.focused_pane,
-        PaneId::LogChangesTree
-            | PaneId::LogDetailsDiff
-            | PaneId::CommitDiffPreview
-            | PaneId::StashDiffPreview
-            | PaneId::ConsoleOutputDetail
-    ) {
-        Some(StructuralHint {
-            key: cancel_key.clone(),
-            label: t("view.footer.pill.back"),
-            action: None,
+    let after_primary = match cancel_pane_actions(state).as_slice() {
+        [.., Action::FocusPane(_)] => Some("view.footer.pill.back"),
+        [Action::DiffSearchClose(_)] => Some("view.footer.pill.cancel_search"),
+        [Action::StageDiffToggleVisual] => Some("view.footer.pill.exit_selection"),
+        _ => None,
+    }
+    .and_then(|label| {
+        hint(KeyAction::Cancel, label).map(|mut h| {
+            h.action = Some(KeyAction::Cancel);
+            h
         })
-    } else if state.focused_pane == PaneId::CommitChangesTree
-        && !state.stage_workbench.diff_collapsed()
-        && state
-            .stage_workbench
-            .selected_row()
-            .is_some_and(|r| !r.is_container())
-    {
-        Some(StructuralHint {
-            key: confirm_key,
-            label: t("view.footer.pill.diff"),
-            action: None,
-        })
-    } else {
-        None
-    };
+    })
+    .or_else(|| {
+        if state.focused_pane == PaneId::CommitChangesTree
+            && !state.stage_workbench.diff_collapsed()
+            && matches!(
+                confirm_pane_actions(state).as_slice(),
+                [Action::FocusPane(PaneId::CommitDiffPreview)]
+            )
+        {
+            confirm("view.footer.pill.diff")
+        } else {
+            None
+        }
+    });
 
-    let help_trailing = if state.active_tab == WorkspaceTab::Console
-        && state.focused_pane == PaneId::ConsoleOutputDetail
-    {
-        Some(StructuralHint {
-            key: cancel_key,
-            label: t("help.action.back_to_commands"),
-            action: None,
-        })
-    } else {
-        None
-    };
+    let help_trailing = (state.active_tab == WorkspaceTab::Console
+        && state.focused_pane == PaneId::ConsoleOutputDetail)
+        .then(|| hint(KeyAction::Cancel, "help.action.back_to_commands"))
+        .flatten();
 
     NormalStructuralHints {
         leading,

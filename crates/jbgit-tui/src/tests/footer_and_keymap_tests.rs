@@ -1889,6 +1889,28 @@ fn streamlined_footer_bar_covers_all_13_panes_without_leaks_or_ghost_menus() {
 
     // 3. LogChangesTree: Enter Diff, {/} Commit, h History, b Annotate, y Copy path, Esc Back, . Menu
     ts.dispatch(Action::FocusPane(PaneId::LogChangesTree));
+    let empty_footer = row_text(&ts.render(180, 40), 39);
+    assert!(!empty_footer.contains("Enter  Diff"), "{empty_footer}");
+    let oid0 = ts.state().log_commit_at(0).unwrap().oid;
+    ts.deliver_engine_event(jbgit_engine::EngineEvent::CommitDetailsLoaded {
+        slot: jbgit_core::RequestSlotId::LogCommitDetails,
+        bundle: Arc::new(jbgit_core::CommitChangesBundle {
+            key: jbgit_core::DetailsKey::single(oid0),
+            details: vec![super::make_details(oid0, vec![], "top")],
+            changes: vec![jbgit_core::FileChange {
+                path: "a.rs".into(),
+                old_path: None,
+                kind: jbgit_core::FileStatusKind::Modified,
+                additions: 1,
+                deletions: 0,
+                is_binary: false,
+                exists_in_workdir: true,
+                old_oid: None,
+                new_oid: None,
+            }],
+        }),
+        epoch: 1,
+    });
     let changes_footer = row_text(&ts.render(180, 40), 39);
     for expected in [
         "Enter  Diff",
@@ -3395,12 +3417,12 @@ prepend_keymap = [
     ts.dispatch(Action::NotificationDismiss);
 
     // 3. `[filter_bar]` + dynamic filter editing hints.
+    ts.state_mut().log.filter.editing_text = true;
     let regex_hint = crate::keymap::catalog::filter_editing_hints(ts.state())
         .into_iter()
         .find(|h| h.label == ts.state().i18n.t("view.footer.pill.regex"))
         .expect("regex hint");
     assert_eq!(regex_hint.key, "Alt+G");
-    ts.state_mut().log.filter.editing_text = true;
     ts.send_key(KeyCode::Char('r'), KeyModifiers::ALT);
     assert!(!ts.state().log.filter.spec.text.regex);
     ts.send_key(KeyCode::Char('g'), KeyModifiers::ALT);
@@ -3820,4 +3842,156 @@ prepend_keymap = [
     ts.send_key(KeyCode::F(7), KeyModifiers::NONE);
     ts.send_key(KeyCode::F(10), KeyModifiers::NONE);
     assert_eq!(ts.state().active_tab, WorkspaceTab::Log);
+}
+
+#[test]
+fn contextual_footer_menu_dialog_and_filter_follow_topmost_input_scope() {
+    let mut ts = TestSession::with_snapshot(snapshot());
+    ts.render(142, 34);
+    ts.send_key(KeyCode::Char('/'), KeyModifiers::NONE);
+    ts.send_key(KeyCode::Tab, KeyModifiers::NONE);
+    let footer = row_text(&ts.render(142, 34), 33);
+    assert!(
+        footer.contains("Filter options") && !footer.contains("Next pane"),
+        "{footer}"
+    );
+    assert!(
+        footer.contains("Enter  Toggle") && !footer.contains("Clear item"),
+        "{footer}"
+    );
+    ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
+
+    let overlay: KeymapConfigOverlay = toml::from_str(
+        r#"
+[menu]
+prepend_keymap = [{ on = "<Esc>", run = "noop" }, { on = "<F6>", run = "cancel" }]
+
+[text_input]
+prepend_keymap = [{ on = "<Esc>", run = "noop" }, { on = "<F7>", run = "text_cancel" }]
+"#,
+    )
+    .unwrap();
+    ts.state_mut().config.keymap.merge_overlay(&overlay);
+    ts.dispatch(Action::FocusPane(PaneId::LogBranchesTree));
+    ts.render(142, 34);
+    ts.send_key(KeyCode::Char('.'), KeyModifiers::NONE);
+    assert!(matches!(
+        ts.state().modal_stack.last(),
+        Some(ModalLayer::ContextMenu { .. })
+    ));
+    let footer = row_text(&ts.render(142, 34), 33);
+    assert!(
+        footer.contains("F6  Close") && footer.contains("Enter  Choose"),
+        "{footer}"
+    );
+    assert!(
+        !footer.contains("Esc") && !footer.contains("Filter") && !footer.contains("Delete"),
+        "{footer}"
+    );
+    ts.send_key(KeyCode::F(6), KeyModifiers::NONE);
+    assert!(ts.state().modal_stack.is_empty());
+
+    ts.state_mut().i18n = Arc::new(crate::i18n::I18n::load("zh-CN", None));
+    ts.dispatch(Action::SwitchTab(WorkspaceTab::Commit));
+    ts.dispatch(Action::OpenDialog(Box::new(Dialog::Choice(
+        crate::dialogs::ChoiceDialog::confirm(
+            "danger",
+            vec!["confirm".into()],
+            "discard",
+            "cancel",
+            vec![Action::Quit],
+        ),
+    ))));
+    let footer = row_text(&ts.render(80, 24), 23);
+    let text: String = footer.chars().filter(|c| !c.is_whitespace()).collect();
+    assert!(
+        text.contains("F7取消") && text.contains("Enter确认所选项"),
+        "{footer}"
+    );
+    assert!(
+        !text.contains("Esc") && !text.contains("放弃") && !text.contains("提交"),
+        "{footer}"
+    );
+    ts.send_key(KeyCode::F(7), KeyModifiers::NONE);
+    assert!(ts.state().modal_stack.is_empty());
+    assert!(!ts.state().should_quit);
+}
+
+#[test]
+fn compact_footer_retains_confirm_back_and_real_menu_bindings() {
+    let mut ts = TestSession::with_snapshot(snapshot());
+    ts.dispatch(Action::SwitchTab(WorkspaceTab::Commit));
+    ts.deliver_engine_event(jbgit_engine::EngineEvent::StageStatusLoaded {
+        status: Arc::new(jbgit_core::StageStatusSnapshot {
+            unstaged: vec![jbgit_core::StageEntry {
+                path: "src/lib.rs".into(),
+                old_path: None,
+                kind: jbgit_core::FileStatusKind::Modified,
+            }],
+            ..Default::default()
+        }),
+        epoch: 1,
+    });
+    let file = ts
+        .state()
+        .stage_workbench
+        .rows()
+        .iter()
+        .position(|r| !r.is_container())
+        .unwrap();
+    ts.dispatch(Action::SelectCommitStageRow(file));
+    let footer = row_text(&ts.render(80, 24), 23);
+    assert!(
+        footer.contains("Enter  Diff")
+            && footer.contains(".  Menu")
+            && footer.trim_end().ends_with("?  Help"),
+        "{footer}"
+    );
+    if let Some(pos) = footer.find("Discard") {
+        assert!(footer.find("Menu").unwrap() < pos, "{footer}");
+    }
+
+    let ov: KeymapConfigOverlay = toml::from_str(
+        r#"
+[commit]
+prepend_keymap = [
+    { on = "<Enter>", run = "noop" },
+    { on = "<F6>", run = "confirm" },
+    { on = ".", run = "noop" },
+]
+[diff]
+prepend_keymap = [
+    { on = "<Esc>", run = "noop" },
+    { on = "<F7>", run = "cancel" },
+    { on = ".", run = "noop" },
+]
+"#,
+    )
+    .unwrap();
+    ts.state_mut().config.keymap.merge_overlay(&ov);
+    let footer = row_text(&ts.render(80, 24), 23);
+    assert!(
+        footer.contains("F6  Diff") && footer.contains("Shift+F10  Menu"),
+        "{footer}"
+    );
+    assert!(
+        !footer.contains("Enter  Diff") && !footer.contains(".  Menu"),
+        "{footer}"
+    );
+    ts.send_key(KeyCode::F(6), KeyModifiers::NONE);
+    assert_eq!(ts.state().focused_pane, PaneId::CommitDiffPreview);
+    let footer = row_text(&ts.render(80, 24), 23);
+    assert!(
+        footer.contains("F7  Back") && footer.contains("Shift+F10  Menu"),
+        "{footer}"
+    );
+    assert!(!footer.contains("Esc  Back"), "{footer}");
+    ts.send_key(KeyCode::F(10), KeyModifiers::SHIFT);
+    assert!(matches!(
+        ts.state().modal_stack.last(),
+        Some(ModalLayer::ContextMenu { .. })
+    ));
+    ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
+    ts.send_key(KeyCode::F(7), KeyModifiers::NONE);
+    assert_eq!(ts.state().focused_pane, PaneId::CommitChangesTree);
 }

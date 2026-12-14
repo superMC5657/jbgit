@@ -8,12 +8,14 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use unicode_width::UnicodeWidthStr;
 
-use crate::app::{AppState, ModalLayer, Notification, RenderContext};
+use crate::app::{Action, AppState, ModalLayer, Notification, RenderContext};
 use crate::config::KeymapScope;
 use crate::hit_test::{GraphHitKind, HitTarget};
 use crate::keymap::actions::{is_action_applicable, is_amend_diff};
 use crate::keymap::catalog::{self, ContextMode};
-use crate::keymap::resolve::{KeyResolveCtx, collect_claimed_keys, resolve_key_in_scopes};
+use crate::keymap::resolve::{
+    KeyResolveCtx, collect_claimed_keys, resolve_key_in_scopes, routed_hint_key,
+};
 use crate::keymap::{KeyAction, KeySequence, scopes_for_context};
 use crate::views::truncate_to_width;
 
@@ -45,9 +47,10 @@ fn active_footer_override<'a>(
             reason,
         });
     }
-    if state.modal_stack.is_empty()
-        && let Some(n) = state.notification.as_ref()
-    {
+    if !state.modal_stack.is_empty() {
+        return None;
+    }
+    if let Some(n) = state.notification.as_ref() {
         return Some(FooterOverride::Notification(n));
     }
     if let Some(HitTarget::GraphPrintElement {
@@ -111,7 +114,7 @@ pub fn plan_footer_bar(
         };
     }
     let cap = configured.min(max_height) as usize;
-    let hints = collect_footer_hints(state);
+    let hints = collect_footer_hints(state, cap == 1 && width < 110);
     let (rows, hidden) =
         layout_footer_pills(&hints.pills, hints.help.as_ref(), width as usize, cap);
     let height = (rows.len() as u16).max(1).min(max_height);
@@ -138,11 +141,22 @@ pub fn render_footer_bar_with_plan(
 
     match active_footer_override(state, ctx.hover_target) {
         Some(FooterOverride::MenuDisabled { label, reason }) => {
+            let close = menu_close_key(state).map(|key| {
+                format!(
+                    "  {key}  {} ",
+                    state.i18n.t("view.footer.pill.close_overlay")
+                )
+            });
+            let width = area.width as usize;
+            let close = close
+                .filter(|suffix| suffix.width() + 3 <= width)
+                .unwrap_or_default();
+            let text = truncate_to_width(&format!(" ⊘ {label}: {reason}"), width - close.width());
             frame.render_widget(
-                Paragraph::new(Span::styled(
-                    truncate_to_width(&format!(" ⊘ {label}: {reason}"), area.width as usize),
-                    Style::default().fg(ctx.theme.status_untracked),
-                ))
+                Paragraph::new(Line::from(vec![
+                    Span::styled(text, Style::default().fg(ctx.theme.status_untracked)),
+                    Span::styled(close, Style::default().fg(ctx.theme.fg_bright)),
+                ]))
                 .style(Style::default().bg(ctx.theme.bg_panel)),
                 area,
             );
@@ -496,7 +510,12 @@ fn resolve_raw_pill(
     binding_idx: usize,
     binding: &crate::config::KeyBindingConfig,
 ) -> Option<RawPill> {
-    resolve_key_in_scopes(ctx, scopes, scope_idx, binding_idx, binding).map(|key_disp| RawPill {
+    let key_disp = if binding.run == KeyAction::ContextMenu {
+        catalog::workspace_hint_key(ctx.state, KeyAction::ContextMenu)
+    } else {
+        resolve_key_in_scopes(ctx, scopes, scope_idx, binding_idx, binding)
+    };
+    key_disp.map(|key_disp| RawPill {
         action: Some(binding.run.clone()),
         key: key_disp,
         label: catalog::footer_pill_label(ctx.state, &binding.run, binding.desc.as_deref()),
@@ -571,7 +590,131 @@ fn add_compare_hint(state: &AppState, seen: &mut Vec<KeyAction>, pills: &mut Vec
     }
 }
 
-fn collect_footer_hints(state: &AppState) -> FooterHints {
+fn menu_hint_key(
+    state: &AppState,
+    actions: &[KeyAction],
+    validate: impl Fn(&[Action]) -> bool,
+) -> Option<String> {
+    routed_hint_key(
+        &state.config.keymap,
+        &[KeymapScope::Menu, KeymapScope::Modal],
+        actions,
+        |key| validate(&crate::input::route_key(key, state)),
+    )
+}
+
+fn menu_close_key(state: &AppState) -> Option<String> {
+    menu_hint_key(state, &[KeyAction::Cancel, KeyAction::NavLeft], |actions| {
+        matches!(actions, [Action::PopModal])
+    })
+}
+
+fn foreground_footer_hints(state: &AppState) -> Option<FooterHints> {
+    use KeyAction::*;
+    let layer = state.modal_stack.last()?;
+    let mut pills = Vec::new();
+    let mut add = |key, label| {
+        if let Some(key) = key {
+            pills.push(FooterPill::new(key, state.i18n.t(label)));
+        }
+    };
+    match layer {
+        ModalLayer::ContextMenu { .. } => {
+            add(menu_close_key(state), "view.footer.pill.close_overlay");
+            add(
+                menu_hint_key(state, &[Confirm, ModalToggle, NavRight], |actions| {
+                    matches!(
+                        actions,
+                        [Action::OpenSubmenu { .. }] | [Action::PopContextMenus, ..]
+                    )
+                }),
+                "view.footer.pill.choose_option",
+            );
+            let moving = |run| {
+                menu_hint_key(state, &[run], |actions| {
+                    matches!(actions, [Action::ContextMenuSetSelected { .. }])
+                })
+            };
+            add(
+                hint_pair(moving(CursorUp), moving(CursorDown)),
+                "view.footer.pill.move_option",
+            );
+        }
+        ModalLayer::Dialog(dialog) => {
+            use crate::dialogs::{Dialog, DialogKey};
+            let km = &state.config.keymap;
+            let is_routed = |key| {
+                matches!(
+                    crate::input::route_key(key, state).as_slice(),
+                    [Action::DialogKey(_)]
+                )
+            };
+            let cancel = routed_hint_key(
+                km,
+                &[KeymapScope::TextInput, KeymapScope::Modal],
+                &[TextCancel, Cancel],
+                |key| is_routed(key) && crate::dialogs::is_dialog_cancel_key(km, &key),
+            );
+            let back = matches!(dialog.as_ref(), Dialog::RebaseTodo(todo) if todo.show_diff);
+            add(
+                cancel,
+                if back {
+                    "view.footer.pill.back"
+                } else {
+                    "view.footer.pill.cancel"
+                },
+            );
+            if let Dialog::Choice(choice) = dialog.as_ref() {
+                let shortcut = |runs: &[KeyAction], confirm| {
+                    routed_hint_key(
+                        km,
+                        &[KeymapScope::Dialog, KeymapScope::Modal],
+                        runs,
+                        |key| {
+                            if !is_routed(key) {
+                                return false;
+                            }
+                            let mut probe = Dialog::Choice(choice.clone());
+                            match crate::dialogs::route_dialog_key(
+                                &mut probe,
+                                &key,
+                                &state.i18n,
+                                km,
+                            ) {
+                                DialogKey::Confirm => confirm && !choice.options.is_empty(),
+                                DialogKey::Redraw => !confirm && choice.options.len() > 1,
+                                _ => false,
+                            }
+                        },
+                    )
+                };
+                add(
+                    shortcut(&[Confirm], true),
+                    "view.footer.pill.confirm_selection",
+                );
+                let prev = shortcut(&[CursorUp, NavLeft, FocusPrev], false);
+                let next = shortcut(&[CursorDown, NavRight, FocusNext], false);
+                add(hint_pair(prev, next), "view.footer.pill.move_option");
+            }
+        }
+        // Tool overlays render their own controls. Never echo shortcuts for the
+        // workspace pane underneath an overlay that's consuming those keys.
+        _ => {}
+    }
+    Some(FooterHints { pills, help: None })
+}
+
+fn hint_pair(first: Option<String>, second: Option<String>) -> Option<String> {
+    match (first, second) {
+        (Some(first), Some(second)) => Some(format!("{first}/{second}")),
+        (first, second) => first.or(second),
+    }
+}
+
+fn collect_footer_hints(state: &AppState, compact: bool) -> FooterHints {
+    if let Some(hints) = foreground_footer_hints(state) {
+        return hints;
+    }
     let km = &state.config.keymap;
     let t = |k: &str| state.i18n.t(k).to_string();
 
@@ -719,7 +862,12 @@ fn collect_footer_hints(state: &AppState) -> FooterHints {
 
     let mut claimed_keys: Vec<KeySequence> = Vec::new();
     let mut non_global_claimed_keys: Vec<KeySequence> = Vec::new();
-    let mut seen_actions: Vec<KeyAction> = Vec::new();
+    let mut seen_actions: Vec<KeyAction> = structural
+        .leading
+        .iter()
+        .chain(after_primary_lit.iter())
+        .filter_map(|hint| hint.action.clone())
+        .collect();
     let mut raw_pills: Vec<RawPill> = Vec::new();
 
     // The table's priority-aware hints own both directions. If neither an
@@ -824,6 +972,27 @@ fn collect_footer_hints(state: &AppState) -> FooterHints {
         collect_claimed_keys(bindings, state, filter_speed_search, &mut claimed_keys, ng);
     }
 
+    if compact {
+        // Protect the way in, the way back and the operations menu before
+        // optional or dangerous commands. Leave roomy/multiline order alone.
+        raw_pills.sort_by_key(|pill| match pill.action {
+            Some(
+                KeyAction::Confirm | KeyAction::Cancel | KeyAction::NavLeft | KeyAction::NavRight,
+            )
+            | None => 0,
+            Some(KeyAction::ContextMenu) => 1,
+            Some(
+                KeyAction::DiscardChanges
+                | KeyAction::RollbackSelection
+                | KeyAction::ToggleAmend
+                | KeyAction::DeleteBranch
+                | KeyAction::StashDrop
+                | KeyAction::StashApply
+                | KeyAction::StashPop,
+            ) => 3,
+            _ => 2,
+        });
+    }
     FooterHints {
         pills: merge_paired_pills(raw_pills, state),
         help: resolve_help_pill(state, filter_speed_search, &non_global_claimed_keys),

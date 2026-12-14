@@ -2477,6 +2477,14 @@ fn edit_single_line_key(
     }
 }
 
+pub(crate) fn is_dialog_cancel_key(keymap: &KeymapConfig, key: &KeyEvent) -> bool {
+    keymap
+        .match_key_in_scopes(&[KeymapScope::TextInput, KeymapScope::Modal], key, |a| {
+            matches!(a, KeyAction::TextCancel | KeyAction::Cancel)
+        })
+        .is_some()
+}
+
 pub fn route_dialog_key(
     dialog: &mut Dialog,
     key: &KeyEvent,
@@ -2488,12 +2496,7 @@ pub fn route_dialog_key(
     let plain = !ctrl && !alt;
     let is_plain_char = plain && matches!(key.code, KeyCode::Char(_));
 
-    if keymap
-        .match_key_in_scopes(&[KeymapScope::TextInput, KeymapScope::Modal], key, |a| {
-            matches!(a, KeyAction::TextCancel | KeyAction::Cancel)
-        })
-        .is_some()
-    {
+    if is_dialog_cancel_key(keymap, key) {
         if let Dialog::RebaseTodo(d) = dialog
             && d.show_diff
         {
