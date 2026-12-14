@@ -568,22 +568,21 @@ fn route_shortcuts_help_key(key: &KeyEvent, state: &AppState) -> Vec<Action> {
         Some(KeyAction::Confirm | KeyAction::TextConfirm) => {
             let rows = crate::keymap::build_help_rows(state, &query);
             let resolved = crate::keymap::resolve_help_selection(&rows, selected);
-            let run_opt = match rows.get(resolved) {
-                Some(crate::keymap::HelpRow::Entry { run, .. }) => run.clone(),
-                _ => None,
+            // A miss or an informational hint isn't a command. Preserve the search.
+            let Some(crate::keymap::HelpRow::Entry { run: Some(r), .. }) = rows.get(resolved)
+            else {
+                return Vec::new();
             };
             let mut out = vec![Action::PopModal];
-            if let Some(r) = run_opt
-                && r != KeyAction::Help
-            {
-                if !crate::keymap::is_action_applicable(&r, state) {
-                    let desc = crate::keymap::localized_action_desc(state, &r, None);
+            if *r != KeyAction::Help {
+                if !crate::keymap::is_action_applicable(r, state) {
+                    let desc = crate::keymap::localized_action_desc(state, r, None);
                     let pane = state.i18n.pane_title(state.focused_pane);
                     out.push(Action::Notice(state.i18n.t_fmt(
                         "help.action_not_applicable",
                         &[("action", &desc), ("pane", pane)],
                     )));
-                } else if let Some(actions) = crate::keymap::execute_action(&r, state) {
+                } else if let Some(actions) = crate::keymap::execute_action(r, state) {
                     out.extend(actions);
                 }
             }

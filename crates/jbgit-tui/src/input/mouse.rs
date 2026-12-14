@@ -241,7 +241,7 @@ fn route_mouse_scroll(col: u16, row: u16, delta: isize, state: &AppState) -> Vec
             HitTarget::RemotesRow(_) => {
                 return vec![Action::RemotesMove(delta / 3)];
             }
-            HitTarget::DialogBody => match state.modal_stack.last() {
+            HitTarget::DialogBody | HitTarget::HelpRow(_) => match state.modal_stack.last() {
                 Some(crate::app::ModalLayer::CommitMessage { .. }) => {
                     return vec![Action::ScrollCommitMessageModal(delta)];
                 }
@@ -420,6 +420,16 @@ fn route_mouse_left_down(
             BranchesToolbarButton::GroupByDir => vec![Action::BranchesToggleGroupByDir],
         },
         HitTarget::BranchesExpandStripe => vec![Action::ToggleBranchesPane],
+        HitTarget::HelpRow(idx) => {
+            if matches!(
+                state.modal_stack.last(),
+                Some(crate::app::ModalLayer::ShortcutsHelp { .. })
+            ) {
+                vec![Action::PopupSelectCandidate(idx)]
+            } else {
+                Vec::new()
+            }
+        }
         HitTarget::FilterTextInput => vec![Action::FocusFilterText],
         HitTarget::FilterRegexToggle => vec![Action::ToggleFilterRegex],
         HitTarget::FilterCaseToggle => vec![Action::ToggleFilterCase],
@@ -864,6 +874,7 @@ fn route_mouse_right_down(col: u16, row: u16, state: &AppState) -> Vec<Action> {
             | HitTarget::ModalButton(_)
             | HitTarget::BranchPopupStar(_)
             | HitTarget::FilterEditorRow(_)
+            | HitTarget::HelpRow(_)
             | HitTarget::RemotesRow(_)
             | HitTarget::RepoSwitcherRow(_)
             | HitTarget::WelcomeItem(_)

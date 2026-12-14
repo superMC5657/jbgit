@@ -267,7 +267,7 @@ jbgit 默认采用**三层零冲突单键体系（`preset = "default"`）**：**
 | 组件 | 常用快捷键 |
 | :--- | :--- |
 | **上下文级联菜单** | `j`/`k`/`↑`/`↓`/`Home`/`End` 选择；`→` 展开子菜单；`←`/`Esc` 关闭当前层；`<Enter>`/`<Space>` 确认；`<Del>` 触发删除项；按高亮助记字母直达 |
-| **快捷键命令面板 (`?`)** | 直接打字模糊搜索；`↑`/`↓`/`PgUp`/`PgDn` 选行；`<Enter>` 执行高亮命令；`<Ctrl-u>` 清空；`<Esc>`（或空查询按 `?`）关闭 |
+| **快捷键命令面板 (`?`)** | 直接打字模糊搜索；单击、滚轮或 `↑`/`↓`/`PgUp`/`PgDn` 选行；`<Enter>` 执行高亮命令，无匹配时保留搜索内容；当前视图不可用的命令在底部提示；`<Ctrl-u>` 清空；`<Esc>`（或空查询按 `?`）关闭 |
 | **交互式变基待办 (Rebase Todo)** | `j`/`k`/`↑`/`↓` 选行；`J`/`K` 或 `<Alt/Shift-Up/Down>` 调整提交顺序；`<Space>` 循环动词；`p` pick / `r` 或 `w` reword / `e` edit（暂停并切至 Commit 面板 amend 后 Continue）/ `s` squash / `f` fixup / `x` 或 `<Del>` drop（`update-ref` 行只读保留）；底部实时展示当前提交的变更文件摘要，`[`/`]` 切换文件，`d` / `<Ctrl-d>` 展开完整 Diff 预览；`<Enter>` 执行；`<Esc>` 关闭 Diff 或取消。支持在 Log 多选**非连续提交**自动重排后 Squash，以及独立创建 `Fixup! Commit` / `Squash! Commit` 或直接 `Rebase '<cur>' onto Selected Commit` |
 | **输入 / 消息 / 选择 / 危险确认弹窗** | 单行输入：`<Tab>`/`↑`/`↓` 切复选框、`<Ctrl-u>` 清空、`<Enter>` 确认；多行消息：`<Enter>` 换行、`<Ctrl-s>`/`<Ctrl-Enter>`/`<Alt-Enter>` 确认；单选/确认：`↑`/`↓`/`←`/`→`/`<Tab>` 切换、`<Space>` 切换可选复选框、助记键或 `y`/`n`/`q` 快速响应、`<Esc>` 取消 |
 | **筛选与跳转浮窗** | `FilterEditor` 支持 `<Tab>` 自动补全候选；`ChooseParent` 支持 `1`–`9` 数字键直选父提交 |

@@ -267,6 +267,13 @@ fn render_shortcuts_help_popup(
     let resolved = crate::keymap::resolve_help_selection(&rows, selected);
     let show_scope = !query.trim().is_empty();
 
+    let selected_run = match rows.get(resolved) {
+        Some(crate::keymap::HelpRow::Entry { run, .. }) => run.as_ref(),
+        _ => None,
+    };
+    let unavailable =
+        selected_run.is_some_and(|run| !crate::keymap::is_action_applicable(run, state));
+
     if !rows.iter().any(crate::keymap::HelpRow::is_selectable) {
         let empty_msg = Line::from(Span::styled(
             format!("  {}", ctx.t("help.no_match")),
@@ -303,9 +310,23 @@ fn render_shortcuts_help_popup(
                     scope_tag,
                     run,
                 } => {
+                    let target = HitTarget::HelpRow(idx);
+                    let hovered = ctx.hover_target == Some(&target);
+                    ctx.hit_registry.register(
+                        Rect::new(
+                            list_rect.x,
+                            list_rect.y + (idx - scroll_y) as u16,
+                            list_rect.width,
+                            1,
+                        ),
+                        z.saturating_add(2),
+                        target,
+                    );
                     let is_sel = idx == resolved;
                     let row_bg = if is_sel {
                         ctx.theme.bg_selection_focused
+                    } else if hovered {
+                        ctx.theme.bg_hover
                     } else {
                         ctx.theme.bg_elevated
                     };
@@ -332,7 +353,7 @@ fn render_shortcuts_help_popup(
                     } else {
                         String::new()
                     };
-                    let enter_tag = if is_sel && run.is_some() {
+                    let enter_tag = if is_sel && run.is_some() && !unavailable {
                         " ↵ "
                     } else {
                         "  "
@@ -407,11 +428,12 @@ fn render_shortcuts_help_popup(
     }
 
     let km = &state.config.keymap;
+    // Plain letters (including j/k) are search text here, not modal navigation.
     let move_keys = km.hint_keys_joined(
-        &[crate::config::KeymapScope::Modal],
+        &[crate::config::KeymapScope::TextInput],
         &[
-            crate::keymap::KeyAction::CursorUp,
-            crate::keymap::KeyAction::CursorDown,
+            crate::keymap::KeyAction::TextMoveUp,
+            crate::keymap::KeyAction::TextMoveDown,
         ],
         "/",
     );
@@ -439,8 +461,15 @@ fn render_shortcuts_help_popup(
         &[crate::config::KeymapScope::Modal],
         &crate::keymap::KeyAction::Cancel,
     );
+    let footer_key = if unavailable {
+        "help.footer_unavailable"
+    } else if selected_run.is_none() {
+        "help.footer_search"
+    } else {
+        "help.footer_hint"
+    };
     let foot_text = state.i18n.t_fmt(
-        "help.footer_hint",
+        footer_key,
         &[
             ("move", &move_keys),
             ("page", &page_keys),

@@ -220,6 +220,88 @@ fn shortcuts_help_palette_filters_and_executes_selected_action() {
 }
 
 #[test]
+fn palette_click_selects_without_running_and_enter_uses_the_clicked_row() {
+    let mut ts = TestSession::with_snapshot(snapshot());
+    ts.dispatch(Action::SwitchTab(WorkspaceTab::Log));
+    ts.send_key(KeyCode::Char('?'), KeyModifiers::SHIFT);
+    ts.type_str("tab_");
+    let rows = build_help_rows(ts.state(), "tab_");
+    let idx = rows
+        .iter()
+        .position(|row| {
+            matches!(
+                row,
+                HelpRow::Entry {
+                    run: Some(KeyAction::TabConsole),
+                    ..
+                }
+            )
+        })
+        .unwrap();
+    assert_ne!(idx, crate::keymap::first_help_entry(&rows));
+    let _ = ts.render(80, 24);
+    let rect = ts.region_of(|target| matches!(target, HitTarget::HelpRow(i) if *i == idx));
+    ts.send_mouse(MouseEventKind::Down(MouseButton::Left), rect.x + 1, rect.y);
+    assert_eq!(ts.state().active_tab, WorkspaceTab::Log);
+    assert!(matches!(
+        ts.state().modal_stack.last(),
+        Some(ModalLayer::ShortcutsHelp { selected, .. }) if *selected == idx
+    ));
+    ts.send_mouse(MouseEventKind::ScrollUp, rect.x + 1, rect.y);
+    assert!(matches!(
+        ts.state().modal_stack.last(),
+        Some(ModalLayer::ShortcutsHelp { selected, .. }) if *selected < idx
+    ));
+    ts.send_mouse(MouseEventKind::Down(MouseButton::Left), rect.x + 1, rect.y);
+    ts.send_key(KeyCode::Enter, KeyModifiers::NONE);
+    assert_eq!(ts.state().active_tab, WorkspaceTab::Console);
+    assert!(ts.state().modal_stack.is_empty());
+}
+
+#[test]
+fn palette_hints_use_text_input_navigation_instead_of_search_characters() {
+    let mut ts = TestSession::with_snapshot(snapshot());
+    let bindings: KeymapConfigOverlay = toml::from_str(
+        r#"
+[text_input]
+prepend_keymap = [
+    { on = "<F6>", run = "text_move_up" },
+    { on = "<F7>", run = "text_move_down" },
+]
+"#,
+    )
+    .unwrap();
+    ts.state_mut().config.keymap.merge_overlay(&bindings);
+    ts.send_key(KeyCode::Char('?'), KeyModifiers::SHIFT);
+    let text = screen_text(&ts.render(120, 40));
+    assert!(text.contains("F6/F7"), "{text}");
+    ts.type_str("jk");
+    assert!(
+        matches!(ts.state().modal_stack.last(), Some(ModalLayer::ShortcutsHelp { query, .. }) if query == "jk")
+    );
+}
+
+#[test]
+fn palette_enter_on_empty_results_preserves_query_and_warns_about_unavailable_actions() {
+    let mut ts = TestSession::with_snapshot(snapshot());
+    ts.dispatch(Action::SwitchTab(WorkspaceTab::Log));
+    ts.send_key(KeyCode::Char('?'), KeyModifiers::SHIFT);
+    ts.type_str("not_a_matching_action");
+    ts.send_key(KeyCode::Enter, KeyModifiers::NONE);
+    assert!(matches!(
+        ts.state().modal_stack.last(),
+        Some(ModalLayer::ShortcutsHelp { query, .. }) if query == "not_a_matching_action"
+    ));
+    let text = screen_text(&ts.render(80, 24));
+    assert!(text.contains("Clear search"), "{text}");
+    ts.send_key(KeyCode::Char('u'), KeyModifiers::CONTROL);
+    ts.type_str("stash_pop");
+    let text = screen_text(&ts.render(80, 24));
+    assert!(text.contains("Not available here"), "{text}");
+    assert!(ts.take_git_ops().is_empty());
+}
+
+#[test]
 fn jetbrains_tree_speed_search_preserves_context_menu_dot_and_vim_diff_menu_shows_su() {
     // 1. JetBrains preset: `.` on LogBranchesTree opens context menu instead of speed search.
     let mut ts = TestSession::with_snapshot(snapshot());
