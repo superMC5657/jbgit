@@ -707,7 +707,14 @@ fn collect_footer_hints(state: &AppState) -> FooterHints {
     let mut seen_actions: Vec<KeyAction> = Vec::new();
     let mut raw_pills: Vec<RawPill> = Vec::new();
 
-    if let Some(lead) = structural.leading {
+    for lead in structural
+        .leading
+        .into_iter()
+        .chain(catalog::log_table_hints(state))
+    {
+        if let Some(action) = &lead.action {
+            seen_actions.push(action.clone());
+        }
         raw_pills.push(RawPill {
             action: lead.action,
             key: lead.key,

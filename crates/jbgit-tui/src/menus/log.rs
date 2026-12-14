@@ -708,13 +708,13 @@ pub fn log_commit_menu_items(state: &AppState) -> Vec<ContextMenuItem> {
     items.push(run(
         i18n.t("menu.log.go_to_child"),
         None,
-        Some("←"),
+        catalog::log_table_shortcut(state, &KeyAction::GotoChild).as_deref(),
         vec![Action::GoToChild],
     ));
     items.push(run(
         i18n.t("menu.log.go_to_parent"),
         None,
-        Some("→"),
+        catalog::log_table_shortcut(state, &KeyAction::GotoParent).as_deref(),
         vec![Action::GoToParentSmart],
     ));
     items.push(run(

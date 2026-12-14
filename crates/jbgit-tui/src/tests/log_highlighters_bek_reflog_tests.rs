@@ -260,8 +260,13 @@ fn go_to_parent_and_go_to_child_open_numbered_picker_when_multiple_targets_exist
         oid(10)
     );
 
-    // Pressing Right (`GoToParentSmart`) on a 2-parent merge commit opens ChooseParent picker.
-    ts.send_key(KeyCode::Right, KeyModifiers::NONE);
+    // Parent and child remain explicit commands, without stale arrow shortcuts.
+    ts.send_key(KeyCode::Char('.'), KeyModifiers::NONE);
+    let (items, _, depth) = super::top_menu(ts.state());
+    assert!(super::find_item(items, "Go to Parent").shortcut.is_none());
+    assert!(super::find_item(items, "Go to Child").shortcut.is_none());
+    let idx = super::menu_item_idx(items, "Go to Parent");
+    ts.dispatch(Action::ContextMenuActivateItem { depth, idx });
     assert!(
         matches!(
             ts.state().modal_stack.last(),
@@ -297,8 +302,11 @@ fn go_to_parent_and_go_to_child_open_numbered_picker_when_multiple_targets_exist
         oid(1)
     );
 
-    // Pressing Left (`GoToChild`) opens ChooseChild picker!
-    ts.send_key(KeyCode::Left, KeyModifiers::NONE);
+    // The searchable command palette also reaches the child picker.
+    for c in "?Go to Child".chars() {
+        ts.send_key(KeyCode::Char(c), KeyModifiers::NONE);
+    }
+    ts.send_key(KeyCode::Enter, KeyModifiers::NONE);
     assert!(
         matches!(
             ts.state().modal_stack.last(),

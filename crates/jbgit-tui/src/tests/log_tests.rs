@@ -445,12 +445,181 @@ fn text_regex_filter_hides_rows_and_speed_search_finds_branches() {
 }
 
 #[test]
+fn log_arrows_select_rows_vertically_and_focus_visible_neighbors_horizontally() {
+    use crate::config::{KeymapConfig, KeymapPreset};
+    for preset in [
+        KeymapPreset::Default,
+        KeymapPreset::Jetbrains,
+        KeymapPreset::Vim,
+    ] {
+        let mut ts = fixture_session();
+        ts.state_mut().config.keymap = KeymapConfig::for_preset(preset);
+        let footer = super::row_text(&ts.render(142, 30), 29);
+        assert!(
+            footer.contains("←  Branches") && footer.contains("→/Enter  Changes"),
+            "{footer}"
+        );
+        ts.send_key(KeyCode::Down, KeyModifiers::NONE);
+        assert_eq!(ts.state().log.graph.selected_idx, 1);
+        ts.send_key(KeyCode::Up, KeyModifiers::NONE);
+        assert_eq!(selected_oid(&ts), oid(M));
+
+        // A merge used to open the parent picker. Focus must not navigate the DAG.
+        ts.send_key(KeyCode::Right, KeyModifiers::NONE);
+        assert_eq!(ts.state().focused_pane, PaneId::LogChangesTree);
+        assert!(ts.state().modal_stack.is_empty());
+        assert_eq!(selected_oid(&ts), oid(M));
+        ts.send_key(KeyCode::BackTab, KeyModifiers::SHIFT);
+        assert_eq!(ts.state().focused_pane, PaneId::LogCommitTable);
+
+        ts.send_key(KeyCode::Down, KeyModifiers::SHIFT);
+        let selection = |ts: &TestSession| {
+            let g = &ts.state().log.graph;
+            (
+                g.selected_idx,
+                g.selected_rows.clone(),
+                g.anchor,
+                g.back_history.clone(),
+                g.forward_history.clone(),
+            )
+        };
+        let before = selection(&ts);
+        assert!(ts.state().log.graph.has_multi_selection());
+        ts.take_requests();
+        for _ in 0..8 {
+            ts.send_key(KeyCode::Left, KeyModifiers::NONE);
+            assert_eq!(ts.state().focused_pane, PaneId::LogBranchesTree);
+            ts.send_key(KeyCode::Tab, KeyModifiers::NONE);
+            ts.send_key(KeyCode::Right, KeyModifiers::NONE);
+            assert_eq!(ts.state().focused_pane, PaneId::LogChangesTree);
+            ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
+            assert_eq!(ts.state().focused_pane, PaneId::LogCommitTable);
+            assert_eq!(selection(&ts), before);
+            assert!(ts.state().modal_stack.is_empty());
+        }
+        assert!(ts.take_requests().is_empty());
+        ts.send_key(KeyCode::Enter, KeyModifiers::NONE);
+        assert_eq!(ts.state().focused_pane, PaneId::LogChangesTree);
+    }
+}
+
+#[test]
+fn log_arrows_never_wrap_to_a_diff_or_expand_a_hidden_column() {
+    use crate::log_view::DiffPreviewDock;
+    let mut ts = fixture_session();
+    ts.render(142, 30);
+    ts.send_key(KeyCode::Char('b'), KeyModifiers::CONTROL);
+    ts.send_key(KeyCode::Left, KeyModifiers::NONE);
+    assert_eq!(ts.state().focused_pane, PaneId::LogCommitTable);
+    assert!(ts.state().log.branches.is_collapsed(142));
+
+    ts.state_mut().log.details.diff_preview = true;
+    for dock in [
+        DiffPreviewDock::Details,
+        DiffPreviewDock::Bottom,
+        DiffPreviewDock::Right,
+    ] {
+        ts.state_mut().log.details.diff_dock = dock;
+        for width in [44, 68, 95, 142] {
+            ts.render(width, 30);
+            let visible = ts
+                .state()
+                .hit_registry
+                .find(|t| matches!(t, HitTarget::Pane(PaneId::LogChangesTree)))
+                .is_some();
+            ts.send_key(KeyCode::Left, KeyModifiers::NONE);
+            assert_eq!(ts.state().focused_pane, PaneId::LogCommitTable);
+            ts.send_key(KeyCode::Right, KeyModifiers::NONE);
+            let expected = if visible {
+                PaneId::LogChangesTree
+            } else {
+                PaneId::LogCommitTable
+            };
+            assert_eq!(ts.state().focused_pane, expected, "{dock:?} at {width}");
+            assert!(ts.state().modal_stack.is_empty());
+            assert_eq!(selected_oid(&ts), oid(M));
+            if visible {
+                ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
+            }
+        }
+    }
+    ts.state_mut().log.details.diff.zoomed = true;
+    ts.send_key(KeyCode::Right, KeyModifiers::NONE);
+    assert!(ts.state().log.details.diff.zoomed);
+    assert_eq!(ts.state().focused_pane, PaneId::LogCommitTable);
+}
+
+#[test]
+fn log_arrows_respect_overrides_and_inline_input() {
+    let mut ts = fixture_session();
+    ts.render(142, 30);
+    for key in ['/', 's', '?'] {
+        ts.send_key(KeyCode::Char(key), KeyModifiers::NONE);
+        for arrow in [KeyCode::Left, KeyCode::Right] {
+            ts.send_key(arrow, KeyModifiers::NONE);
+            assert_eq!(ts.state().focused_pane, PaneId::LogCommitTable);
+            assert_eq!(selected_oid(&ts), oid(M));
+        }
+        ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
+    }
+    let bindings: crate::config::keymap_config::KeymapConfigOverlay = toml::from_str(
+        r#"
+[log]
+prepend_keymap = [
+    { on = "<Tab>", run = "noop" },
+    { on = "<Left>", run = "noop" },
+    { on = "<Right>", run = "cursor_down" },
+    { on = "<F6>", run = "nav_right" },
+]
+"#,
+    )
+    .unwrap();
+    ts.state_mut().config.keymap.merge_overlay(&bindings);
+    let buf = ts.render(142, 30);
+    let graph = ts.region_of(|t| matches!(t, HitTarget::Pane(PaneId::LogCommitTable)));
+    assert!(!super::row_text(&buf, graph.y).contains("Tab →"));
+    let footer = super::row_text(&buf, 29);
+    assert!(!footer.contains('←') && !footer.contains('→'), "{footer}");
+    assert!(footer.contains("F6"), "{footer}");
+    ts.send_key(KeyCode::Left, KeyModifiers::NONE);
+    ts.send_key(KeyCode::Right, KeyModifiers::NONE);
+    assert_eq!(ts.state().focused_pane, PaneId::LogCommitTable);
+    assert_eq!(ts.state().log.graph.selected_idx, 1);
+    ts.send_key(KeyCode::F(6), KeyModifiers::NONE);
+    assert_eq!(ts.state().focused_pane, PaneId::LogChangesTree);
+}
+
+#[test]
 fn parent_child_navigation_history_and_goto() {
     let mut ts = fixture_session();
     let _ = ts.render(140, 30);
     assert_eq!(selected_oid(&ts), oid(M));
 
-    // On a 2-parent merge commit, → opens ChooseParent; Enter picks parent[0] (A2).
+    // An explicit Log remap can restore DAG navigation without changing other panes.
+    let bindings: crate::config::keymap_config::KeymapConfigOverlay = toml::from_str(
+        r#"
+[log]
+prepend_keymap = [
+    { on = "<Left>", run = "goto_child" },
+    { on = "<Right>", run = "goto_parent" },
+]
+"#,
+    )
+    .unwrap();
+    ts.state_mut().config.keymap.merge_overlay(&bindings);
+    ts.send_key(KeyCode::Char('.'), KeyModifiers::NONE);
+    let (items, _, _) = super::top_menu(ts.state());
+    assert_eq!(
+        super::find_item(items, "Go to Parent").shortcut.as_deref(),
+        Some("→")
+    );
+    assert_eq!(
+        super::find_item(items, "Go to Child").shortcut.as_deref(),
+        Some("←")
+    );
+    ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
+
+    // On a 2-parent merge commit, remapped → opens ChooseParent; Enter picks parent[0] (A2).
     ts.send_key(KeyCode::Right, KeyModifiers::NONE);
     assert!(matches!(
         ts.state().modal_stack.last(),

@@ -58,11 +58,7 @@ pub(crate) fn shortcuts_help_hint<'a>(
             let [stroke] = binding.parsed_seq()?.strokes.as_slice() else {
                 return None;
             };
-            let mut modifiers = KeyModifiers::NONE;
-            modifiers.set(KeyModifiers::CONTROL, stroke.ctrl);
-            modifiers.set(KeyModifiers::ALT, stroke.alt);
-            modifiers.set(KeyModifiers::SHIFT, stroke.shift);
-            let event = KeyEvent::new(stroke.code, modifiers);
+            let event = stroke.as_event();
             (shortcuts_help_action(km, &event) == Some(&binding.run))
                 .then(|| binding.display_key())
                 .flatten()

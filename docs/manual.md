@@ -81,7 +81,8 @@ jbgit 默认采用**三层零冲突单键体系（`preset = "default"`）**：**
 | `<Space>` / `<Ctrl-Click>` | *(提交表)* 勾选 / 取消勾选当前提交（支持非连续多选，选中项带 `◆` 标记，按 `<Esc>` 收起回到单选；超过 100 个提交时右侧变更区需按 `<Enter>` 或点击确认加载聚合变更） |
 | `<PageUp>` / `<PageDown>` | 整页翻滚提交列表 / 变更树 |
 | `g` / `G`（或 `<Home>` / `<End>`） | 快速跳转至列表顶部 / 底部 |
-| `<Left>` / `<Right>` / `<Shift-Right>` | *(提交表)* 跳转至子提交 / 第 1 父提交 / 第 2 父提交（多父时弹出选择） |
+| `<Left>` / `<Right>` | *(提交表)* 将焦点移到左侧分支树 / 右侧变更树，保留当前提交和多选范围。目标栏折叠或不可见时不移动，也不自动展开。树内左右键仍用于折叠 / 展开节点。 |
+| `<Shift-Right>` | *(提交表)* 跳转至第 2 父提交（超过两个父提交时弹出选择） |
 | `<Alt-Left>` / `<Alt-Right>` | *(提交表)* 导航历史后退 / 前进 |
 | `<Enter>` / `<Esc>` | 提交表 → 右侧变更树 → Diff 预览逐级进入，`<Esc>` 逐级返回 |
 | `/` / `<Ctrl-f>` / `<Ctrl-l>` | 聚焦分支与提交过滤输入框（搜索框内支持 `<Alt-r>` 正则、`<Alt-c>` 大小写敏感、`<Ctrl-u>` 清空；按 `<Tab>`/`<Shift-Tab>` 可沿过滤栏芯片依次导航，`<Enter>`/`<Space>` 激活、`<Del>` 清除、`Esc` 返回） |
@@ -665,7 +666,7 @@ prepend_keymap = [
 | 作用域 | 可用 `run` 动作标识符 |
 | :--- | :--- |
 | `global` | `quit`, `force_quit`, `help`, `context_menu`, `refresh`, `confirm`, `cancel`, `page_down`, `page_up`, `nav_left`, `nav_right`, `extend_selection_down`, `extend_selection_up`, `tab_commit`, `tab_log`, `tab_branches`, `tab_stash`, `tab_console`, `focus_next`, `focus_prev`, `toggle_branches_popup`, `toggle_branches_pane`, `git_fetch`, `git_pull`, `git_pull_dialog`, `git_rebase_dialog`, `git_push`, `update_project`, `configure_remotes`, `switch_repository`, `clone_repository`, `worktrees`, `new_branch`, `resolve_conflicts`, `ongoing_continue`, `ongoing_skip`, `ongoing_abort`, `update_submodules`, `unshallow`, `bisect_good`, `bisect_bad`, `bisect_skip`, `bisect_reset`, `cycle_gpg_sign`, `goto_revision`, `palette`, `toggle_glyph_mode`, `cycle_graph_renderer`, `resize_pane_left`, `resize_pane_right`, `resize_pane_up`, `resize_pane_down`, `reset_pane_layout`, `noop` |
-| `log` | `cursor_down`, `cursor_up`, `cursor_down_only`, `cursor_up_only`, `goto_top`, `goto_bottom`, `page_down_half`, `page_up_half`, `nav_log_back`, `nav_log_forward`, `goto_revision`, `goto_second_parent`, `focus_filter`, `filter_branch`, `filter_user`, `filter_date`, `filter_paths`, `clear_log_filters`, `open_presentation_menu`, `toggle_branches_pane`, `toggle_log_row_selection`, `compare_or_diff`, `swap_compare_direction`, `toggle_branch_compare_tree_diff`, `toggle_only_affected_changes`, `zoom_diff`, `copy_hash`, `copy_commit_message`, `copy_row_summary`, `checkout`, `new_branch`, `uncommit`, `reword`, `drop_commit`, `choose_parent`, `toggle_group`, `file_history`, `annotate`, `collapse_linear_branch`, `expand_linear_branch`, `collapse_all_linear_branches`, `expand_all_linear_branches`, `browse_revision`, `toggle_no_merges`, `toggle_linear_bek`, `log_speed_search`, `maximize_commit_message`, `open_reflog`, `log_load_more` |
+| `log` | `cursor_down`, `cursor_up`, `cursor_down_only`, `cursor_up_only`, `goto_top`, `goto_bottom`, `page_down_half`, `page_up_half`, `nav_log_back`, `nav_log_forward`, `goto_revision`, `goto_parent`, `goto_child`, `goto_second_parent`, `focus_filter`, `filter_branch`, `filter_user`, `filter_date`, `filter_paths`, `clear_log_filters`, `open_presentation_menu`, `toggle_branches_pane`, `toggle_log_row_selection`, `compare_or_diff`, `swap_compare_direction`, `toggle_branch_compare_tree_diff`, `toggle_only_affected_changes`, `zoom_diff`, `copy_hash`, `copy_commit_message`, `copy_row_summary`, `checkout`, `new_branch`, `uncommit`, `reword`, `drop_commit`, `choose_parent`, `toggle_group`, `file_history`, `annotate`, `collapse_linear_branch`, `expand_linear_branch`, `collapse_all_linear_branches`, `expand_all_linear_branches`, `browse_revision`, `toggle_no_merges`, `toggle_linear_bek`, `log_speed_search`, `maximize_commit_message`, `open_reflog`, `log_load_more` |
 | `log_changes` | `prev_commit`, `next_commit`, `copy_file_path`, `copy_file_patch`, `compare_file_with_local`, `changes_expand_all`, `changes_collapse_all` |
 | `branch` | `branch_search`, `toggle_favorite`, `toggle_branch_row_selection`, `checkout`, `new_branch`, `rename_branch`, `delete_branch`, `navigate_branch`, `open_reflog` |
 | `commit` | `cursor_down`, `cursor_up`, `goto_top`, `goto_bottom`, `toggle_stage`, `stage_selection`, `unstage_selection`, `toggle_stage_row_selection`, `focus_commit_msg`, `edit_commit_message_external`, `commit`, `commit_and_push`, `toggle_amend`, `toggle_signoff`, `toggle_hooks`, `toggle_allow_empty`, `toggle_author`, `undo_last_commit`, `toggle_commit_diff`, `stash_all_changes`, `commit_history`, `select_all`, `discard_changes`, `toggle_group`, `changes_expand_all`, `changes_collapse_all`, `edit_file`, `file_history`, `annotate`, `apply_patch`, `apply_patch_clipboard` |
@@ -912,7 +913,7 @@ jbgit 同一时间只绑定**一个活动仓库**（多根同步模型不做，�
    - **Current Branch 自动抑制**：当 `Branch` 筛选仅限定为 `HEAD` 或当前分支本身时，自动抑制整表当前分支背景色，避免全表同色干扰阅读。
 
 2. **父/子提交候选选择器、增强筛选与表内速查**
-   - **Go to Parent (`→`) / Go to Child (`←`)**：当目标父提交或可见子提交数量 ≥ 2 时，弹出编号候选列表（展示 `hash "subject" author date`），按 `1–9` 或 `Enter` 精准跳转。
+   - **跳转至父提交 / 子提交**：在提交表的 `.` 菜单或 `?` 命令面板中选择，也可在 `[log]` 下为 `goto_parent` / `goto_child` 自定义快捷键。当目标父提交或可见子提交数量 ≥ 2 时，弹出编号候选列表（展示 `hash "subject" author date`），按 `1–9` 或 `Enter` 精准跳转。
    - **No-Merges 筛选 (`[⚙ Presentation]` (`p`) / 筛选栏 `[No Merges]`)**：等价于 `--no-merges`，快速过滤合并提交。
    - **增强 Branch 与 Hash 筛选**：`Branch` 筛选框原生支持 `a..b` 范围语法（如 `main..feat`）、内置 `Favorites` 快捷组（自动展开收藏分支），以及各筛选字段最近 10 条历史建议；文本搜索框支持空格分隔多个哈希前缀同时匹配。
    - **表内速查 (`s`)**：在 Log 提交表内高亮匹配提交（主题/作者/哈希/引用名）且**不隐藏**不匹配行，确认后用 `n` / `N` 步进定位，`Esc` 清除。

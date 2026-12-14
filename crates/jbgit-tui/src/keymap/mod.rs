@@ -247,6 +247,8 @@ define_key_actions! {
     CursorUpOnly => "cursor_up_only";
     DiffScrollLeftFast => "diff_scroll_left_fast";
     DiffScrollRightFast => "diff_scroll_right_fast";
+    GotoParent => "goto_parent";
+    GotoChild => "goto_child";
     GotoSecondParent => "goto_second_parent";
     DiffPageDown => "diff_page_down";
     // ── Shared text input primitives (`[text_input]`) ──
@@ -444,6 +446,8 @@ impl KeyAction {
                 | Self::CycleGraphRenderer
                 | Self::GitStatusProbe
                 | Self::GotoRevision
+                | Self::GotoParent
+                | Self::GotoChild
                 | Self::CompareOrDiff
                 | Self::CompareVersions
                 | Self::SwapCompareDirection
@@ -614,6 +618,14 @@ impl KeyStroke {
             alt: token.alt,
             shift: token.shift,
         })
+    }
+
+    fn as_event(&self) -> KeyEvent {
+        let mut modifiers = KeyModifiers::NONE;
+        modifiers.set(KeyModifiers::CONTROL, self.ctrl);
+        modifiers.set(KeyModifiers::ALT, self.alt);
+        modifiers.set(KeyModifiers::SHIFT, self.shift);
+        KeyEvent::new(self.code, modifiers)
     }
 
     pub fn is_editor_chord(&self) -> bool {

@@ -238,6 +238,93 @@ pub fn commit_editor_structural_hints(state: &AppState, editing_author: bool) ->
     }
 }
 
+/// Unlike Tab, horizontal navigation never wraps or skips over a hidden column.
+fn log_table_neighbor(state: &AppState, run: &KeyAction) -> Option<PaneId> {
+    if state.active_tab != WorkspaceTab::Log
+        || state.focused_pane != PaneId::LogCommitTable
+        || state.terminal_area.height < crate::views::MIN_TERMINAL_HEIGHT
+        || context_mode(state) != ContextMode::Normal
+        || state.log.speed_search.editing
+    {
+        return None;
+    }
+    let pane = match run {
+        KeyAction::NavLeft => PaneId::LogBranchesTree,
+        KeyAction::NavRight => PaneId::LogChangesTree,
+        _ => return None,
+    };
+    crate::views::log::log_column_is_visible(state, pane).then_some(pane)
+}
+
+/// Use the real scope matcher for structural hints: a Log override (including
+/// `noop` or a chord prefix) can shadow a global arrow without replacing it.
+pub(crate) fn log_table_shortcut(state: &AppState, action: &KeyAction) -> Option<String> {
+    [KeymapScope::Log, KeymapScope::Global]
+        .into_iter()
+        .flat_map(|scope| state.config.keymap.bindings_for(scope))
+        .filter(|b| b.run == *action && b.show_hint != Some(false))
+        .find_map(|b| {
+            let events: Vec<_> = b
+                .parsed_seq()?
+                .strokes
+                .iter()
+                .map(super::KeyStroke::as_event)
+                .collect();
+            for n in 1..events.len() {
+                if !matches!(
+                    super::check_scopes(&events[..n], state),
+                    super::MatchResult::Prefix
+                ) {
+                    return None;
+                }
+            }
+            match super::check_scopes(&events, state) {
+                super::MatchResult::Exact(active)
+                    if active.run == *action && active.show_hint != Some(false) =>
+                {
+                    active.display_key().map(str::to_owned)
+                }
+                _ => None,
+            }
+        })
+}
+
+pub(crate) fn log_table_hints(state: &AppState) -> Vec<StructuralHint> {
+    if state.focused_pane != PaneId::LogCommitTable || !state.modal_stack.is_empty() {
+        return Vec::new();
+    }
+    let mut hints = Vec::new();
+    for run in [KeyAction::NavLeft, KeyAction::NavRight] {
+        let Some(pane) = log_table_neighbor(state, &run) else {
+            continue;
+        };
+        let mut key = log_table_shortcut(state, &run);
+        // On compact layouts show only the direct shortcut. Enter is not an
+        // alias when it would load more, expand a merge or confirm aggregation.
+        if run == KeyAction::NavRight
+            && (!hints.is_empty() || key.is_none())
+            && matches!(
+                confirm_pane_actions(state).as_slice(),
+                [Action::FocusPane(PaneId::LogChangesTree)]
+            )
+            && let Some(confirm) = log_table_shortcut(state, &KeyAction::Confirm)
+        {
+            key = Some(match key {
+                Some(nav) => format!("{nav}/{confirm}"),
+                None => confirm,
+            });
+        }
+        if let Some(key) = key {
+            hints.push(StructuralHint {
+                key,
+                label: state.i18n.pane_title(pane).to_string(),
+                action: Some(run),
+            });
+        }
+    }
+    hints
+}
+
 pub fn normal_structural_hints(state: &AppState) -> NormalStructuralHints {
     let t = |k: &str| state.i18n.t(k).to_string();
     let km = &state.config.keymap;
@@ -251,13 +338,6 @@ pub fn normal_structural_hints(state: &AppState) -> NormalStructuralHints {
         Some(StructuralHint {
             key: t("view.footer.pill.type_key"),
             label: t("view.footer.pill.search"),
-            action: None,
-        })
-    } else if state.active_tab == WorkspaceTab::Log && state.focused_pane == PaneId::LogCommitTable
-    {
-        Some(StructuralHint {
-            key: confirm_key.clone(),
-            label: t("view.footer.pill.changes"),
             action: None,
         })
     } else if in_branch_tree {
@@ -490,13 +570,12 @@ pub fn is_action_applicable(run: &KeyAction, state: &AppState) -> bool {
                 | PaneId::ConsoleOutputDetail
         ),
         KeyAction::NavLeft | KeyAction::NavRight => {
-            if !is_diff_focused(state)
+            if state.focused_pane == PaneId::LogCommitTable {
+                log_table_neighbor(state, run).is_some()
+            } else if !is_diff_focused(state)
                 && matches!(
                     state.focused_pane,
-                    PaneId::LogBranchesTree
-                        | PaneId::LogCommitTable
-                        | PaneId::LogChangesTree
-                        | PaneId::CommitChangesTree
+                    PaneId::LogBranchesTree | PaneId::LogChangesTree | PaneId::CommitChangesTree
                 )
             {
                 true
@@ -516,6 +595,11 @@ pub fn is_action_applicable(run: &KeyAction, state: &AppState) -> bool {
             state.focused_pane,
             PaneId::LogBranchesTree | PaneId::LogCommitTable | PaneId::CommitChangesTree
         ),
+        KeyAction::GotoParent | KeyAction::GotoChild => {
+            state.active_tab == WorkspaceTab::Log
+                && state.focused_pane == PaneId::LogCommitTable
+                && state.log_commit_at(state.log.graph.selected_idx).is_some()
+        }
         KeyAction::CursorDownOnly | KeyAction::CursorUpOnly | KeyAction::GotoSecondParent => {
             state.active_tab == WorkspaceTab::Log && state.focused_pane == PaneId::LogCommitTable
         }
@@ -1011,9 +1095,18 @@ pub fn execute_action(run: &KeyAction, state: &AppState) -> Option<Vec<Action>> 
         } else {
             vec![Action::DiffScroll(DiffScope::Stash, 10)]
         }),
+        KeyAction::NavLeft | KeyAction::NavRight
+            if state.focused_pane == PaneId::LogCommitTable =>
+        {
+            Some(
+                log_table_neighbor(state, run)
+                    .map(Action::FocusPane)
+                    .into_iter()
+                    .collect(),
+            )
+        }
         KeyAction::NavLeft => match state.focused_pane {
             PaneId::LogBranchesTree => Some(vec![Action::BranchesExpand(false)]),
-            PaneId::LogCommitTable => Some(vec![Action::GoToChild]),
             PaneId::LogChangesTree => Some(vec![Action::ChangesExpand(ChangesHost::Log, false)]),
             PaneId::CommitChangesTree => Some(vec![Action::StageExpand(false)]),
             PaneId::StashDiffPreview => {
@@ -1023,7 +1116,6 @@ pub fn execute_action(run: &KeyAction, state: &AppState) -> Option<Vec<Action>> 
         },
         KeyAction::NavRight => match state.focused_pane {
             PaneId::LogBranchesTree => Some(vec![Action::BranchesExpand(true)]),
-            PaneId::LogCommitTable => Some(vec![Action::GoToParentSmart]),
             PaneId::LogChangesTree => Some(vec![Action::ChangesExpand(ChangesHost::Log, true)]),
             PaneId::CommitChangesTree => Some(vec![Action::StageExpand(true)]),
             PaneId::StashList => Some(vec![Action::FocusPane(PaneId::StashDiffPreview)]),
@@ -1044,6 +1136,8 @@ pub fn execute_action(run: &KeyAction, state: &AppState) -> Option<Vec<Action>> 
         },
         KeyAction::CursorDownOnly => Some(vec![Action::MoveLogCursorOnly(1)]),
         KeyAction::CursorUpOnly => Some(vec![Action::MoveLogCursorOnly(-1)]),
+        KeyAction::GotoParent => Some(vec![Action::GoToParentSmart]),
+        KeyAction::GotoChild => Some(vec![Action::GoToChild]),
         KeyAction::GotoSecondParent => {
             let parents = state
                 .log_commit_at(state.log.graph.selected_idx)

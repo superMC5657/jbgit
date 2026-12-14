@@ -287,9 +287,7 @@ fn render_changes_focus_hint(
     state: &AppState,
     ctx: &mut RenderContext<'_>,
 ) {
-    use crate::keymap::{
-        KeyAction, catalog, resolve::resolve_shadowed_action_shortcut, scopes_for_context,
-    };
+    use crate::keymap::{KeyAction, catalog};
 
     if state.focused_pane != PaneId::LogCommitTable
         || !state.modal_stack.is_empty()
@@ -300,9 +298,7 @@ fn render_changes_focus_hint(
     {
         return;
     }
-    let Some(key) =
-        resolve_shadowed_action_shortcut(state, &scopes_for_context(state), &KeyAction::FocusNext)
-    else {
+    let Some(key) = catalog::log_table_shortcut(state, &KeyAction::FocusNext) else {
         return;
     };
     let next = PaneId::LogChangesTree;
