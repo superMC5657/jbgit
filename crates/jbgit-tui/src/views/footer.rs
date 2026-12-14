@@ -707,14 +707,21 @@ fn collect_footer_hints(state: &AppState) -> FooterHints {
     let mut seen_actions: Vec<KeyAction> = Vec::new();
     let mut raw_pills: Vec<RawPill> = Vec::new();
 
+    // The table's priority-aware hints own both directions. If neither an
+    // override nor a default reaches a visible neighbor, don't advertise a
+    // generic alias that the real input router would consume elsewhere.
+    if state.active_tab == WorkspaceTab::Log
+        && state.focused_pane == PaneId::LogCommitTable
+        && state.modal_stack.is_empty()
+    {
+        seen_actions.extend([KeyAction::NavLeft, KeyAction::NavRight]);
+    }
+
     for lead in structural
         .leading
         .into_iter()
         .chain(catalog::log_table_hints(state))
     {
-        if let Some(action) = &lead.action {
-            seen_actions.push(action.clone());
-        }
         raw_pills.push(RawPill {
             action: lead.action,
             key: lead.key,

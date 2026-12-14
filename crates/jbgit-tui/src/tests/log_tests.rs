@@ -703,6 +703,49 @@ append_keymap = [{ on = "<F6>", run = "nav_right", show_hint = true }]
 }
 
 #[test]
+fn log_focus_hints_do_not_fall_back_to_unreachable_generic_pills() {
+    use crossterm::event::KeyEvent;
+
+    let mut ts = fixture_session();
+    let overlay: crate::config::keymap_config::KeymapConfigOverlay = toml::from_str(
+        r#"
+[log]
+prepend_keymap = [
+    { on = "<C-c>", run = "nav_left", show_hint = true },
+    { on = "<Left>", run = "noop" },
+]
+
+[branch]
+prepend_keymap = [
+    { on = "<F6>", run = "nav_left", desc = "Collapse branch tree", show_hint = true },
+]
+"#,
+    )
+    .unwrap();
+    ts.state_mut().config.keymap.merge_overlay(&overlay);
+    let footer = super::row_text(&ts.render(142, 30), 29);
+    assert!(
+        !footer.contains("Ctrl+C") && !footer.contains('←'),
+        "{footer}"
+    );
+    assert!(footer.contains("→"), "{footer}");
+    assert!(matches!(
+        crate::input::route_key(
+            KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
+            ts.state()
+        )
+        .as_slice(),
+        [Action::Quit]
+    ));
+    ts.send_key(KeyCode::Left, KeyModifiers::NONE);
+    assert_eq!(ts.state().focused_pane, PaneId::LogCommitTable);
+    ts.send_key(KeyCode::BackTab, KeyModifiers::SHIFT);
+    assert_eq!(ts.state().focused_pane, PaneId::LogBranchesTree);
+    let footer = super::row_text(&ts.render(142, 30), 29);
+    assert!(footer.contains("F6  Collapse branch tree"), "{footer}");
+}
+
+#[test]
 fn shared_navigation_help_does_not_claim_to_focus_log_panes() {
     use crate::keymap::{HelpRow, KeyAction, build_help_rows};
 
