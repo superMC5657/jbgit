@@ -295,32 +295,23 @@ pub fn commit_editor_structural_hints(state: &AppState, editing_author: bool) ->
     }
 }
 
-/// The table owns its directional bindings even if a neighboring pane is
-/// hidden. Otherwise an overlapping binding in a lower scope could run.
-pub(super) fn captures_log_table_direction(state: &AppState, run: &KeyAction) -> bool {
+/// Keep a no-op direction from falling through to a lower scope. Text
+/// editors, the filter bar and zoom own their own keys before this matcher.
+pub(super) fn captures_log_direction(state: &AppState, run: &KeyAction) -> bool {
     state.active_tab == WorkspaceTab::Log
-        && state.focused_pane == PaneId::LogCommitTable
         && matches!(run, KeyAction::NavLeft | KeyAction::NavRight)
-        && context_mode(state) == ContextMode::Normal
-        && !state.log.speed_search.editing
+        && !is_log_diff_zoomed(state)
 }
 
-/// Unlike Tab, horizontal navigation never wraps or skips over a hidden column.
-fn log_table_neighbor(state: &AppState, run: &KeyAction) -> Option<PaneId> {
-    if !captures_log_table_direction(state, run)
-        || state.terminal_area.height < crate::views::MIN_TERMINAL_HEIGHT
+fn log_neighbor(state: &AppState, run: &KeyAction) -> Option<PaneId> {
+    if !captures_log_direction(state, run)
+        || context_mode(state) != ContextMode::Normal
+        || state.log.speed_search.editing
+        || crate::input::keyboard::workspace_diff_search_input(state).is_some()
     {
         return None;
     }
-    let pane = match run {
-        KeyAction::NavLeft => PaneId::LogBranchesTree,
-        KeyAction::NavRight => PaneId::LogChangesTree,
-        _ => return None,
-    };
-    // During footer planning the current frame body is not yet known.
-    // Branches and Changes still use the same split geometry as rendering.
-    let body = state.log_body.unwrap_or(state.terminal_area);
-    crate::views::log::log_pane_is_visible(state, pane, body).then_some(pane)
+    state.focus_target(*run == KeyAction::NavLeft)
 }
 
 /// Advertise reachable single-stroke shortcuts. A chord could be interrupted
@@ -400,10 +391,15 @@ pub(crate) fn log_table_hints(state: &AppState) -> Vec<StructuralHint> {
         return Vec::new();
     }
     let mut hints = Vec::new();
-    for run in [KeyAction::NavLeft, KeyAction::NavRight] {
-        let Some(pane) = log_table_neighbor(state, &run) else {
+    // Keep compact footers focused on direct column shortcuts. A hidden
+    // column wraps through Tab's ring but no longer gets a column hint.
+    for (run, pane) in [
+        (KeyAction::NavLeft, PaneId::LogBranchesTree),
+        (KeyAction::NavRight, PaneId::LogChangesTree),
+    ] {
+        if log_neighbor(state, &run) != Some(pane) {
             continue;
-        };
+        }
         let mut key = log_table_shortcut(state, &run);
         // On compact layouts show only the direct shortcut. Enter is not an
         // alias when it would load more, expand a merge or confirm aggregation.
@@ -680,14 +676,9 @@ pub fn is_action_applicable(run: &KeyAction, state: &AppState) -> bool {
                 | PaneId::ConsoleOutputDetail
         ),
         KeyAction::NavLeft | KeyAction::NavRight => {
-            if state.focused_pane == PaneId::LogCommitTable {
-                log_table_neighbor(state, run).is_some()
-            } else if !is_diff_focused(state)
-                && matches!(
-                    state.focused_pane,
-                    PaneId::LogBranchesTree | PaneId::LogChangesTree | PaneId::CommitChangesTree
-                )
-            {
+            if state.active_tab == WorkspaceTab::Log {
+                log_neighbor(state, run).is_some()
+            } else if state.focused_pane == PaneId::CommitChangesTree {
                 true
             } else if state.active_tab == WorkspaceTab::Stash
                 && state.focused_pane == PaneId::StashList
@@ -1211,19 +1202,13 @@ pub fn execute_action(run: &KeyAction, state: &AppState) -> Option<Vec<Action>> 
         } else {
             vec![Action::DiffScroll(DiffScope::Stash, 10)]
         }),
-        KeyAction::NavLeft | KeyAction::NavRight
-            if state.focused_pane == PaneId::LogCommitTable =>
-        {
-            Some(
-                log_table_neighbor(state, run)
-                    .map(Action::FocusPane)
-                    .into_iter()
-                    .collect(),
-            )
-        }
+        KeyAction::NavLeft | KeyAction::NavRight if state.active_tab == WorkspaceTab::Log => Some(
+            log_neighbor(state, run)
+                .map(Action::FocusPane)
+                .into_iter()
+                .collect(),
+        ),
         KeyAction::NavLeft => match state.focused_pane {
-            PaneId::LogBranchesTree => Some(vec![Action::BranchesExpand(false)]),
-            PaneId::LogChangesTree => Some(vec![Action::ChangesExpand(ChangesHost::Log, false)]),
             PaneId::CommitChangesTree => Some(vec![Action::StageExpand(false)]),
             PaneId::StashDiffPreview => {
                 Some(vec![Action::ChangesExpand(ChangesHost::Stash, false)])
@@ -1231,8 +1216,6 @@ pub fn execute_action(run: &KeyAction, state: &AppState) -> Option<Vec<Action>> 
             _ => Some(Vec::new()),
         },
         KeyAction::NavRight => match state.focused_pane {
-            PaneId::LogBranchesTree => Some(vec![Action::BranchesExpand(true)]),
-            PaneId::LogChangesTree => Some(vec![Action::ChangesExpand(ChangesHost::Log, true)]),
             PaneId::CommitChangesTree => Some(vec![Action::StageExpand(true)]),
             PaneId::StashList => Some(vec![Action::FocusPane(PaneId::StashDiffPreview)]),
             PaneId::StashDiffPreview => Some(vec![Action::ChangesExpand(ChangesHost::Stash, true)]),

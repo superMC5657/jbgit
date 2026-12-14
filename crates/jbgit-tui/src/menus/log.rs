@@ -1316,6 +1316,23 @@ pub fn log_change_menu_items(state: &AppState) -> Vec<ContextMenuItem> {
 
     let mut items = Vec::new();
 
+    if matches!(row.kind, ChangeRowKind::Dir { .. }) {
+        items.push(run(
+            i18n.t(if row.expanded {
+                "menu.log_change.collapse_directory"
+            } else {
+                "menu.log_change.expand_directory"
+            }),
+            None,
+            None,
+            vec![Action::ExpandLogDirectory {
+                details: bundle.key.clone(),
+                path: row.key.clone(),
+                expand: !row.expanded,
+            }],
+        ));
+    }
+
     // ── View & compare (file-only) ──
     if is_file {
         items.push(preview_item(state, "menu.log_change.toggle_diff"));

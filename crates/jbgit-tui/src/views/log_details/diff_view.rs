@@ -382,7 +382,17 @@ pub fn render_details_or_diff(
     if state.log.details.diff_preview && state.log.details.diff_dock == DiffPreviewDock::Details {
         render_docked_diff(frame, area, state, ctx);
     } else {
-        let body = render_pane_frame(frame, area, PaneId::LogDetailsDiff, "", ctx);
+        // Metadata shares a logical focus stop with the preview. When a
+        // separate dock is visible, only that dock receives keyboard input.
+        let focused = ctx.focused_pane == PaneId::LogDetailsDiff && !state.log_diff_is_visible();
+        let body = crate::views::render_pane_frame_with_focus(
+            frame,
+            area,
+            PaneId::LogDetailsDiff,
+            "",
+            focused,
+            ctx,
+        );
         render_commit_details(frame, body, state, ctx);
     }
 }

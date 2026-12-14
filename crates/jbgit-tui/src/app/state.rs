@@ -801,9 +801,14 @@ impl AppState {
     }
 
     pub(crate) fn effective_focus_ring(&self) -> Vec<PaneId> {
-        let log_body = self
-            .log_body
-            .filter(|_| self.active_tab == WorkspaceTab::Log);
+        let log_body = (self.active_tab == WorkspaceTab::Log)
+            .then_some(self.log_body.unwrap_or(self.terminal_area));
+        if log_body.is_some()
+            && (self.terminal_area.width < crate::views::MIN_TERMINAL_WIDTH
+                || self.terminal_area.height < crate::views::MIN_TERMINAL_HEIGHT)
+        {
+            return Vec::new();
+        }
         self.active_tab
             .focus_ring()
             .iter()
@@ -812,6 +817,23 @@ impl AppState {
                 log_body.is_none_or(|body| crate::views::log::log_pane_is_visible(self, *p, body))
             })
             .collect()
+    }
+
+    /// Shared by Tab, Log directions and their hints. Do not manufacture
+    /// a destination for a sole visible pane (e.g. zoom or a narrow graph).
+    pub(crate) fn focus_target(&self, reverse: bool) -> Option<PaneId> {
+        let ring = self.effective_focus_ring();
+        let target = if let Some(pos) = ring.iter().position(|&p| p == self.focused_pane) {
+            let next = if reverse {
+                pos.checked_sub(1).unwrap_or(ring.len() - 1)
+            } else {
+                (pos + 1) % ring.len()
+            };
+            ring[next]
+        } else {
+            *ring.first()?
+        };
+        (target != self.focused_pane).then_some(target)
     }
 
     pub fn flush_pending_at(&mut self, now: Instant, effects: &mut Vec<Effect>) {

@@ -29,6 +29,7 @@ key_bindings = [
     { on = [ "<Esc>" ], run = "cancel", desc = "返回 / 清除选择或退出当前子视图" },
     { on = [ "<PgDn>" ], run = "page_down", desc = "向下翻一页" },
     { on = [ "<PgUp>" ], run = "page_up", desc = "向上翻一页" },
+    # 普通 Log 面板：左右键与 Shift+Tab / Tab 按同一顺序切换可见面板，键位分别配置。
     { on = [ "<Left>" ], run = "nav_left", desc = "向左导航" },
     { on = [ "<Right>" ], run = "nav_right", desc = "向右导航" },
     { on = [ "<S-Down>" ], run = "extend_selection_down", desc = "向下扩展多选范围" },
@@ -198,6 +199,7 @@ key_bindings = [
     { on = [ "o" ], run = "cycle_diff_context", desc = "切换上下文保留行数 (3 / 10 / 全量)" },
     { on = [ "p" ], run = "cycle_diff_dock", desc = "切换差异预览停靠位置" },
     { on = [ "m" ], run = "choose_parent", desc = "选择 / 切换合并父提交" },
+    # 普通 Log Diff 的裸左右键默认切面板；h/l 仍平移。要恢复平移，用 [diff].prepend_keymap 显式绑定。
     { on = [ "h" ], run = "diff_scroll_left", desc = "差异视图向左水平滚动" },
     { on = [ "<Left>" ], run = "diff_scroll_left", desc = "差异视图向左水平滚动" },
     { on = [ "<S-Left>" ], run = "diff_scroll_left_fast", desc = "差异视图快速向左水平滚动" },

@@ -265,13 +265,23 @@ pub fn render_pane_frame(
     subtitle: &str,
     ctx: &mut RenderContext<'_>,
 ) -> Rect {
+    render_pane_frame_with_focus(frame, area, pane, subtitle, ctx.focused_pane == pane, ctx)
+}
+
+fn render_pane_frame_with_focus(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    pane: PaneId,
+    subtitle: &str,
+    is_focused: bool,
+    ctx: &mut RenderContext<'_>,
+) -> Rect {
     if area.width == 0 || area.height == 0 {
         return Rect::ZERO;
     }
 
     ctx.hit_registry.register(area, 1, HitTarget::Pane(pane));
 
-    let is_focused = ctx.focused_pane == pane;
     let header_rect = Rect::new(area.x, area.y, area.width, 1);
 
     let bar_fg = if is_focused {

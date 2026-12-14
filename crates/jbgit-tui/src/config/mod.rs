@@ -257,12 +257,28 @@ impl AppConfig {
         // Pass 3: Build keymap from `keymaps/default.toml`, then `keymaps/<final_preset>.toml`,
         // then apply collected `[keymap]` settings from `jbgit.toml` without re-triggering preset resets.
         let mut keymap = KeymapConfig::for_preset(KeymapPreset::Default);
+        // Init Config (including v0.2.6) materializes the default bindings
+        // on disk. Recognize only unchanged entries in the default base array,
+        // never prepend/append overrides or another named preset.
         for &(dir, _) in layers {
             load_toml_overlay::<KeymapConfigOverlay>(
                 &dir.join("keymaps").join("default.toml"),
                 &mut config.diagnostics,
                 |ov| {
-                    keymap.apply_preset_overlay(ov);
+                    let mut overlay = ov.clone();
+                    if let Some(diff) = &mut overlay.diff {
+                        for b in &mut diff.key_bindings {
+                            b.stock_diff_arrow =
+                                config.keymap.diff.key_bindings.iter().any(|stock| {
+                                    stock.stock_diff_arrow
+                                        && stock.on == b.on
+                                        && stock.run == b.run
+                                        && stock.desc == b.desc
+                                        && stock.show_hint == b.show_hint
+                                });
+                        }
+                    }
+                    keymap.apply_preset_overlay(&overlay);
                 },
             );
         }

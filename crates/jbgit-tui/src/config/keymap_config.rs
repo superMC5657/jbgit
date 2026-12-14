@@ -316,6 +316,10 @@ pub struct KeyBindingConfig {
     pub show_hint: Option<bool>,
     #[serde(skip)]
     parsed: ParsedKeyCache,
+    /// Only the two inherited Diff arrows yield to Log workspace navigation.
+    /// Explicit overlays (even the same scroll action) have normal priority.
+    #[serde(skip)]
+    pub(crate) stock_diff_arrow: bool,
 }
 
 impl KeyBindingConfig {
@@ -680,6 +684,15 @@ impl KeymapConfig {
         let mut cfg: KeymapConfig =
             toml::from_str(crate::config::BUILTIN_KEYMAP_DEFAULT_TOML).unwrap_or_default();
         cfg.preset = KeymapPreset::Default;
+        for b in &mut cfg.diff.key_bindings {
+            b.stock_diff_arrow = matches!(
+                (&b.run, b.on.as_slice()),
+                (KeyAction::DiffScrollLeft, [key]) if key == "<Left>"
+            ) || matches!(
+                (&b.run, b.on.as_slice()),
+                (KeyAction::DiffScrollRight, [key]) if key == "<Right>"
+            );
+        }
         cfg.normalize_sections();
 
         match &preset {

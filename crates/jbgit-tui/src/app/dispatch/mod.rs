@@ -220,21 +220,9 @@ impl AppState {
                 }
             }
             Action::CycleFocus { reverse } => {
-                let ring = self.effective_focus_ring();
-                let next_pane = if let Some(pos) = ring.iter().position(|&p| p == self.focused_pane)
-                {
-                    let next = if reverse {
-                        if pos == 0 { ring.len() - 1 } else { pos - 1 }
-                    } else {
-                        (pos + 1) % ring.len()
-                    };
-                    ring[next]
-                } else if let Some(&first) = ring.first() {
-                    first
-                } else {
-                    self.focused_pane
-                };
-                self.set_focus(self.active_tab, next_pane);
+                if let Some(pane) = self.focus_target(reverse) {
+                    self.set_focus(self.active_tab, pane);
+                }
             }
             Action::FocusPane(mut pane) => {
                 if self.active_tab == WorkspaceTab::Log

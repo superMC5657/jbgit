@@ -63,6 +63,8 @@ state_rebasing = "REBASING"
 state_rebasing_i = "REBASING -i"
 
 [menu.branch]
+collapse_group = "Collapse Current Group"
+expand_group = "Expand Current Group"
 checked_out_in_worktree = "'{name}' is checked out in worktree '{worktree}'"
 open_in_worktree = "Open in Worktree '{worktree}'"
 new_worktree = "New Worktree…"
@@ -239,6 +241,8 @@ clear_all_filters = "Clear All Filters"
 no_active_filters = "No filters are active"
 
 [menu.log_change]
+collapse_directory = "Collapse Current Directory"
+expand_directory = "Expand Current Directory"
 toggle_diff = "Toggle Diff Preview"
 deleted_in_commit = "File was deleted in this commit"
 fullscreen_diff = "Full-Screen Diff"

@@ -130,7 +130,10 @@ pub enum Action {
     ToggleBranchesPane,
     SelectBranchRow(usize),
     ScrollBranches(isize),
-    BranchesExpand(bool),
+    BranchesExpand {
+        key: String,
+        expand: bool,
+    },
     BranchesToggleRow(usize),
     BranchesToggleMulti(usize),
     BranchesExtendMulti(isize),
@@ -248,6 +251,11 @@ pub enum Action {
     },
 
     // ── Shared Changes Tree & Diff Viewer (Log / Stash / File History / Stage) ──
+    ExpandLogDirectory {
+        details: jbgit_core::DetailsKey,
+        path: String,
+        expand: bool,
+    },
     ChangesMove(ChangesHost, isize),
     ChangesSelect(ChangesHost, usize),
     ChangesExpand(ChangesHost, bool),

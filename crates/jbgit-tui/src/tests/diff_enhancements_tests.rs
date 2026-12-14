@@ -882,6 +882,11 @@ fn diff_new_keybindings_resolve_without_shadowing_across_all_presets() {
             }
 
             for (key, expected_action) in expected {
+                let expected_action = match (tab, zoomed, key.code) {
+                    (WorkspaceTab::Log, false, KeyCode::Left) => &KeyAction::NavLeft,
+                    (WorkspaceTab::Log, false, KeyCode::Right) => &KeyAction::NavRight,
+                    _ => expected_action,
+                };
                 let m = check_scopes(&[*key], ts.state());
                 assert!(
                     matches!(m, MatchResult::Exact(b) if b.run == *expected_action),

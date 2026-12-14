@@ -63,6 +63,8 @@ state_rebasing = "变基中"
 state_rebasing_i = "交互式变基中"
 
 [menu.branch]
+collapse_group = "折叠当前分组"
+expand_group = "展开当前分组"
 checked_out_in_worktree = "'{name}' 已在 Worktree '{worktree}' 中检出"
 open_in_worktree = "在 Worktree '{worktree}' 中打开"
 new_worktree = "新建 Worktree…"
@@ -239,6 +241,8 @@ clear_all_filters = "清除全部筛选"
 no_active_filters = "当前没有任何筛选条件"
 
 [menu.log_change]
+collapse_directory = "折叠当前目录"
+expand_directory = "展开当前目录"
 toggle_diff = "切换差异预览"
 deleted_in_commit = "该文件在此提交中已被删除"
 fullscreen_diff = "全屏查看差异"

@@ -178,7 +178,7 @@ fn collect_merged_entries(
     let mut keys_by_run: Vec<(KeyAction, Vec<String>, Option<String>)> = Vec::new();
 
     for b in bindings {
-        if !b.run.is_active() {
+        if !b.run.is_active() || !super::actions::binding_in_context(b, state) {
             continue;
         }
         if filter_applicable && !is_action_applicable(&b.run, state) {

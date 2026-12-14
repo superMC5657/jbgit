@@ -1360,7 +1360,8 @@ fn directory_context_menu_starts_on_enabled_item_and_disabled_mnemonic_updates_f
         "initial menu selection on directory row must skip disabled items, got {:?}",
         items[selected].label
     );
-    assert_eq!(items[selected].label, "Show History for Selected Directory");
+    assert_eq!(items[selected].label, "Collapse Current Directory");
+    assert!(menu_item_by_label(&items, "Show History for Selected Directory").is_enabled());
 
     let buf = ts.render(140, 40);
     let footer = (0..buf.area.width)

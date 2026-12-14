@@ -504,49 +504,277 @@ fn log_arrows_select_rows_vertically_and_focus_visible_neighbors_horizontally() 
 }
 
 #[test]
-fn log_arrows_never_wrap_to_a_diff_or_expand_a_hidden_column() {
+fn log_arrows_follow_the_visible_tab_ring_in_both_directions() {
+    use crate::config::{KeymapConfig, KeymapPreset};
     use crate::log_view::DiffPreviewDock;
-    let mut ts = fixture_session();
-    ts.render(142, 30);
-    ts.send_key(KeyCode::Char('b'), KeyModifiers::CONTROL);
-    ts.send_key(KeyCode::Left, KeyModifiers::NONE);
-    assert_eq!(ts.state().focused_pane, PaneId::LogCommitTable);
-    assert!(ts.state().log.branches.is_collapsed(142));
-
-    ts.state_mut().log.details.diff_preview = true;
-    for dock in [
-        DiffPreviewDock::Details,
-        DiffPreviewDock::Bottom,
-        DiffPreviewDock::Right,
+    for preset in [
+        KeymapPreset::Default,
+        KeymapPreset::Jetbrains,
+        KeymapPreset::Vim,
     ] {
-        ts.state_mut().log.details.diff_dock = dock;
-        for width in [44, 68, 95, 142] {
-            ts.render(width, 30);
-            let visible = ts
-                .state()
-                .hit_registry
-                .find(|t| matches!(t, HitTarget::Pane(PaneId::LogChangesTree)))
-                .is_some();
-            ts.send_key(KeyCode::Left, KeyModifiers::NONE);
-            assert_eq!(ts.state().focused_pane, PaneId::LogCommitTable);
-            ts.send_key(KeyCode::Right, KeyModifiers::NONE);
-            let expected = if visible {
-                PaneId::LogChangesTree
-            } else {
-                PaneId::LogCommitTable
-            };
-            assert_eq!(ts.state().focused_pane, expected, "{dock:?} at {width}");
-            assert!(ts.state().modal_stack.is_empty());
-            assert_eq!(selected_oid(&ts), oid(M));
-            if visible {
-                ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
+        let mut ts = fixture_session();
+        ts.state_mut().config.keymap = KeymapConfig::for_preset(preset);
+        ts.state_mut().log.details.diff_preview = true;
+        for dock in [
+            DiffPreviewDock::Details,
+            DiffPreviewDock::Bottom,
+            DiffPreviewDock::Right,
+        ] {
+            ts.state_mut().log.details.diff_dock = dock;
+            for (width, height) in [(44, 10), (62, 28), (95, 30), (142, 10), (170, 40)] {
+                ts.render(width, height);
+                let ring = ts.state().effective_focus_ring();
+                if width == 170 {
+                    assert_eq!(ring, WorkspaceTab::Log.focus_ring());
+                    ts.dispatch(Action::FocusPane(PaneId::LogDetailsDiff));
+                    let frame = screen_text(&ts.render(width, height)).join("\n");
+                    assert_eq!(frame.matches('▌').count(), 1, "{dock:?}: {frame}");
+                }
+                for &from in &ring {
+                    for (key, tab, mods) in [
+                        (KeyCode::Left, KeyCode::BackTab, KeyModifiers::SHIFT),
+                        (KeyCode::Right, KeyCode::Tab, KeyModifiers::NONE),
+                    ] {
+                        ts.dispatch(Action::FocusPane(from));
+                        ts.send_key(tab, mods);
+                        let expected = ts.state().focused_pane;
+                        ts.dispatch(Action::FocusPane(from));
+                        ts.send_key(key, KeyModifiers::NONE);
+                        assert_eq!(
+                            ts.state().focused_pane,
+                            expected,
+                            "{key:?} {dock:?} {from:?} {width}x{height}"
+                        );
+                        assert_eq!(from == expected, ring.len() == 1);
+                        assert!(ts.state().modal_stack.is_empty());
+                        assert_eq!(selected_oid(&ts), oid(M));
+                    }
+                }
             }
         }
+        ts.send_key(KeyCode::Char('b'), KeyModifiers::CONTROL);
+        ts.render(170, 40);
+        ts.dispatch(Action::FocusPane(PaneId::LogCommitTable));
+        ts.send_key(KeyCode::Left, KeyModifiers::NONE);
+        assert_eq!(ts.state().focused_pane, PaneId::LogDetailsDiff);
+        assert!(ts.state().log.branches.is_collapsed(170));
+        ts.state_mut().log.details.diff.zoomed = true;
+        ts.send_key(KeyCode::Right, KeyModifiers::NONE);
+        assert!(ts.state().log.details.diff.zoomed);
+        assert_eq!(ts.state().focused_pane, PaneId::LogDetailsDiff);
     }
-    ts.state_mut().log.details.diff.zoomed = true;
+}
+
+#[test]
+fn log_diff_inherits_stock_arrows_but_respects_independent_overrides() {
+    use crate::config::AppConfig;
+    use crate::keymap::{KeyAction, MatchResult, check_scopes};
+    use crossterm::event::KeyEvent;
+    let dir = tempfile::tempdir().unwrap();
+    let presets = dir.path().join("keymaps");
+    std::fs::create_dir(&presets).unwrap();
+    // v0.2.6 Init Config copied these exact entries to the default preset.
+    let stock = r#"[diff]
+key_bindings = [
+    { on = [ "<Left>" ], run = "diff_scroll_left", desc = "差异视图向左水平滚动" },
+    { on = [ "<Right>" ], run = "diff_scroll_right", desc = "差异视图向右水平滚动" },
+]
+"#;
+    std::fs::write(presets.join("default.toml"), stock).unwrap();
+    let mut ts = fixture_session();
+    ts.state_mut().log.details.diff_preview = true;
+    ts.render(170, 40);
+    ts.dispatch(Action::FocusPane(PaneId::LogDetailsDiff));
+    let load = || AppConfig::load_from_layers(&[(dir.path(), false)]).keymap;
+    ts.state_mut().config.keymap = load();
+    ts.send_key(KeyCode::Left, KeyModifiers::NONE);
+    assert_eq!(ts.state().focused_pane, PaneId::LogChangesTree);
     ts.send_key(KeyCode::Right, KeyModifiers::NONE);
-    assert!(ts.state().log.details.diff.zoomed);
-    assert_eq!(ts.state().focused_pane, PaneId::LogCommitTable);
+    ts.send_key(KeyCode::Right, KeyModifiers::NONE);
+    assert_eq!(ts.state().focused_pane, PaneId::LogBranchesTree);
+    ts.send_key(KeyCode::Left, KeyModifiers::NONE);
+    assert_eq!(ts.state().focused_pane, PaneId::LogDetailsDiff);
+    ts.state_mut().config.keymap.merge_overlay(
+        &toml::from_str(
+            r#"
+[log]
+prepend_keymap = [
+    { on = "<Tab>", run = "noop" },
+    { on = "<Left>", run = "noop" },
+]
+"#,
+        )
+        .unwrap(),
+    );
+    for key in [KeyCode::Tab, KeyCode::Left] {
+        ts.send_key(key, KeyModifiers::NONE);
+        assert_eq!(ts.state().focused_pane, PaneId::LogDetailsDiff);
+    }
+    ts.send_key(KeyCode::Right, KeyModifiers::NONE);
+    assert_eq!(ts.state().focused_pane, PaneId::LogBranchesTree);
+    ts.send_key(KeyCode::Left, KeyModifiers::NONE);
+    assert_eq!(ts.state().focused_pane, PaneId::LogBranchesTree);
+    ts.send_key(KeyCode::BackTab, KeyModifiers::SHIFT);
+    assert_eq!(ts.state().focused_pane, PaneId::LogDetailsDiff);
+    let check = |ts: &TestSession, key, expected| {
+        let event = KeyEvent::new(key, KeyModifiers::NONE);
+        assert!(
+            matches!(check_scopes(&[event], ts.state()), MatchResult::Exact(b) if b.run == expected)
+        );
+    };
+    std::fs::write(
+        presets.join("default.toml"),
+        format!(
+            r#"{stock}
+prepend_keymap = [{{ on = "<Left>", run = "diff_scroll_left" }}]
+append_keymap = [{{ on = "<Right>", run = "noop" }}]
+"#
+        ),
+    )
+    .unwrap();
+    ts.state_mut().config.keymap = load();
+    check(&ts, KeyCode::Left, KeyAction::DiffScrollLeft);
+    check(&ts, KeyCode::Right, KeyAction::Noop);
+    std::fs::write(presets.join("custom.toml"), stock).unwrap();
+    std::fs::write(
+        dir.path().join("jbgit.toml"),
+        "[keymap]\npreset = \"custom\"",
+    )
+    .unwrap();
+    ts.state_mut().config.keymap = load();
+    check(&ts, KeyCode::Right, KeyAction::DiffScrollRight);
+}
+
+#[test]
+fn branch_group_menu_folds_only_the_current_group() {
+    let mut snap = (*fixture_session().state().repo_snapshot.clone().unwrap()).clone();
+    snap.refs.push(RefInfo {
+        full_name: "refs/tags/test".into(),
+        kind: RefKind::Tag,
+        ..local("test", A1)
+    });
+    let mut ts = TestSession::with_snapshot(snap);
+    ts.render(170, 40);
+    ts.send_key(KeyCode::Left, KeyModifiers::NONE);
+    for key in [
+        "local",
+        "remote",
+        "remote:origin",
+        "tags",
+        "local:feature/auth",
+    ] {
+        let branches = &ts.state().log.branches;
+        let idx = branches
+            .rows
+            .iter()
+            .position(|r| branches.model.nodes[r.node].key == key)
+            .unwrap();
+        let initial = branches.rows[idx].expanded.unwrap();
+        ts.dispatch(Action::SelectBranchRow(idx));
+        ts.send_key(KeyCode::Right, KeyModifiers::NONE);
+        ts.send_key(KeyCode::Left, KeyModifiers::NONE);
+        for before in [initial, !initial] {
+            assert_eq!(
+                ts.state().log.branches.selected_row().unwrap().expanded,
+                Some(before)
+            );
+            ts.render(170, 40);
+            ts.send_key(KeyCode::Char('.'), KeyModifiers::NONE);
+            let label = if before {
+                "Collapse Current Group"
+            } else {
+                "Expand Current Group"
+            };
+            let (items, selected, _) = super::top_menu(ts.state());
+            assert_eq!(items[selected].label, label);
+            ts.send_key(KeyCode::Enter, KeyModifiers::NONE);
+            let branches = &ts.state().log.branches;
+            assert_eq!(branches.selected_node().unwrap().key, key);
+            assert_eq!(branches.selected_row().unwrap().expanded, Some(!before));
+            assert!(branches.settings.expansion.is_expanded("local:bugfix"));
+        }
+    }
+    ts.send_key(KeyCode::Char('.'), KeyModifiers::NONE);
+    ts.dispatch(Action::SelectBranchRow(1));
+    ts.send_key(KeyCode::Enter, KeyModifiers::NONE);
+    assert!(
+        ts.state()
+            .log
+            .branches
+            .settings
+            .expansion
+            .is_expanded("local")
+    );
+    assert!(
+        ts.state()
+            .log
+            .branches
+            .settings
+            .expansion
+            .is_expanded("local:feature/auth")
+    );
+    ts.send_key(KeyCode::Char('/'), KeyModifiers::NONE);
+    ts.send_key(KeyCode::Char('m'), KeyModifiers::NONE);
+    ts.send_key(KeyCode::Right, KeyModifiers::NONE);
+    assert_eq!(ts.state().focused_pane, PaneId::LogBranchesTree);
+    assert!(ts.state().log.branches.searching);
+    assert!(ts.take_git_ops().is_empty());
+}
+
+#[test]
+fn nested_log_directory_menu_separates_current_from_collapse_all() {
+    let mut ts = fixture_session();
+    let slot = jbgit_core::RequestSlotId::LogCommitDetails;
+    ts.deliver_engine_event(EngineEvent::CommitDetailsLoaded {
+        slot,
+        epoch: ts.state().request_slots.latest(slot).max(1),
+        bundle: bundle_for(
+            DetailsKey::single(oid(M)),
+            ["1/A/a.rs", "1/B/b.rs", "2/c.rs"]
+                .into_iter()
+                .map(|path| change(path, FileStatusKind::Modified))
+                .collect(),
+        ),
+    });
+    ts.dispatch(Action::FocusPane(PaneId::LogChangesTree));
+    ts.dispatch(Action::ChangesSelect(ChangesHost::Log, 1));
+    ts.render(170, 40);
+    ts.send_key(KeyCode::Left, KeyModifiers::NONE);
+    ts.send_key(KeyCode::Right, KeyModifiers::NONE);
+    for (label, expanded) in [
+        ("Collapse Current Directory", false),
+        ("Expand Current Directory", true),
+    ] {
+        ts.render(170, 40);
+        ts.send_key(KeyCode::Char('.'), KeyModifiers::NONE);
+        let (items, selected, _) = super::top_menu(ts.state());
+        assert_eq!(items[selected].label, label);
+        super::find_item(items, "Collapse All");
+        ts.send_key(KeyCode::Enter, KeyModifiers::NONE);
+        let rows = ts.state().log.details.change_rows(&ts.state().diff_caches);
+        let current = &rows[ts.state().log.details.changes.selected];
+        assert_eq!(current.key, "1/A");
+        assert_eq!(current.expanded, expanded);
+        assert_eq!(rows.iter().any(|r| r.key == "1/A/a.rs"), expanded);
+        for path in ["1/B/b.rs", "2/c.rs"] {
+            assert!(rows.iter().any(|r| r.key == path));
+        }
+    }
+    ts.send_key(KeyCode::Char('.'), KeyModifiers::NONE);
+    ts.dispatch(Action::ChangesSelect(ChangesHost::Log, 3));
+    ts.send_key(KeyCode::Enter, KeyModifiers::NONE);
+    assert!(ts.state().log.details.changes.collapsed.is_empty());
+    ts.dispatch(Action::ChangesSelect(ChangesHost::Log, 1));
+    ts.render(170, 40);
+    ts.send_key(KeyCode::Char('.'), KeyModifiers::NONE);
+    let idx = super::menu_item_idx(super::top_menu(ts.state()).0, "Collapse All");
+    ts.dispatch(Action::ContextMenuSetSelected { depth: 0, idx });
+    ts.send_key(KeyCode::Enter, KeyModifiers::NONE);
+    let rows = ts.state().log.details.change_rows(&ts.state().diff_caches);
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().all(|r| !r.expanded));
+    assert_eq!(rows[ts.state().log.details.changes.selected].key, "1");
+    assert!(ts.take_git_ops().is_empty());
 }
 
 #[test]

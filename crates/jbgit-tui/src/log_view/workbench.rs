@@ -825,26 +825,18 @@ impl LogWorkbench {
                     self.navigate_to_branch_node(ctx.snap, ctx.i18n, ctx.status_notice);
                 }
             }
-            Action::BranchesExpand(expand) => {
-                let expand = *expand;
-                if let Some(row) = self.branches.selected_row() {
-                    let node = &self.branches.model.nodes[row.node];
-                    match row.expanded {
-                        Some(is_open) if is_open != expand => {
-                            let key = node.key.clone();
-                            self.branches.settings.expansion.set(&key, expand);
-                            self.branches.save_settings();
-                            self.branches.refresh_rows();
-                        }
-                        Some(true) if expand => self.branches.move_selection(1),
-                        _ if !expand => {
-                            if let Some(parent) = node.parent {
-                                let key = self.branches.model.nodes[parent].key.clone();
-                                self.branches.select_key(&key);
-                            }
-                        }
-                        _ => {}
-                    }
+            // A menu can outlive a refresh. Never fold a replacement row.
+            Action::BranchesExpand { key, expand } => {
+                if self.branches.query.trim().is_empty()
+                    && self
+                        .branches
+                        .selected_node()
+                        .is_some_and(|n| !n.is_leaf() && n.key == *key)
+                {
+                    self.branches.settings.expansion.set(key, *expand);
+                    self.branches.save_settings();
+                    self.branches.refresh_rows();
+                    self.branches.select_key(key);
                 }
             }
             Action::BranchesToggleRow(idx) => {
@@ -1517,6 +1509,21 @@ impl LogWorkbench {
             Action::ChangesSelect(ChangesHost::Log, idx) => {
                 self.details.changes.select_row(*idx, ctx.diff_caches);
                 self.details.diff.reset_view_offsets();
+            }
+            Action::ExpandLogDirectory {
+                details,
+                path,
+                expand,
+            } => {
+                let changes = &mut self.details.changes;
+                if changes.current_key.as_ref() == Some(details)
+                    && changes
+                        .change_rows(ctx.diff_caches)
+                        .get(changes.selected)
+                        .is_some_and(|row| row.key == *path)
+                {
+                    changes.expand_or_collapse(*expand, ctx.diff_caches);
+                }
             }
             Action::ChangesExpand(ChangesHost::Log, expand) => {
                 self.details

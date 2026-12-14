@@ -1107,6 +1107,28 @@ pub(crate) fn build_menu_items_for_target(
                 _ => Vec::new(),
             };
             let i18n = &state.i18n;
+            // A search forces all matching paths open, regardless of saved folds.
+            if state.log.branches.query.trim().is_empty()
+                && let Some(node) = node
+                && let Some(open) = state.log.branches.rows.get(idx).and_then(|r| r.expanded)
+            {
+                items.insert(
+                    0,
+                    ContextMenuItem::run(
+                        i18n.t(if open {
+                            "menu.branch.collapse_group"
+                        } else {
+                            "menu.branch.expand_group"
+                        }),
+                        None,
+                        None,
+                        vec![Action::BranchesExpand {
+                            key: node.key.clone(),
+                            expand: !open,
+                        }],
+                    ),
+                );
+            }
             let nav_sc = catalog::shortcut_for_action(
                 state,
                 &[KeymapScope::Branch],

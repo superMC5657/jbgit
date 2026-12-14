@@ -62,7 +62,7 @@ fn has_earlier_conflict(
 ) -> bool {
     earlier.iter().any(|prev| {
         prev.run != *target_run
-            && captures_binding(&prev.run, ctx.state)
+            && captures_binding(prev, ctx.state)
             && prev.parsed_seq().is_some_and(|prev_seq| {
                 (!ctx.editor_only || prev_seq.starts_with_editor_chord())
                     && !is_speed_search_captured(prev_seq, ctx.filter_speed_search)
@@ -89,9 +89,10 @@ fn is_candidate_usable(
 
     let km = &ctx.state.config.keymap;
     let cur_bindings = km.bindings_for(scopes[scope_idx]);
-    !scopes[start_scope_idx..scope_idx]
-        .iter()
-        .any(|&s| has_earlier_conflict(km.bindings_for(s), seq, ctx, target_run))
+    super::actions::binding_in_context(&cur_bindings[binding_idx], ctx.state)
+        && !scopes[start_scope_idx..scope_idx]
+            .iter()
+            .any(|&s| has_earlier_conflict(km.bindings_for(s), seq, ctx, target_run))
         && !has_earlier_conflict(&cur_bindings[..binding_idx], seq, ctx, target_run)
 }
 
@@ -267,7 +268,7 @@ pub(crate) fn collect_claimed_keys(
     mut non_global_claimed: Option<&mut Vec<KeySequence>>,
 ) {
     for b in bindings {
-        if captures_binding(&b.run, state)
+        if captures_binding(b, state)
             && let Some(seq) = b.parsed_seq()
             && !is_speed_search_captured(seq, filter_speed_search)
         {
