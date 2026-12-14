@@ -887,6 +887,8 @@ impl CommitWorkbench {
             let key = row.key.clone();
             if self.multi_selected.is_empty()
                 && let Some(cur) = self.rows.get(self.selected_idx)
+                // Do not silently expand a focused group into all its files.
+                && !cur.is_container()
                 && cur.key != key
             {
                 self.multi_selected.insert(cur.key.clone());

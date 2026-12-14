@@ -886,6 +886,16 @@ impl AppState {
                 self.menu_hover = None;
                 self.modal_stack.dismiss_context_menus();
             }
+            Action::WithStageSelection { expected, action } => {
+                let wb = &self.stage_workbench;
+                if wb.status().is_some_and(|status| {
+                    wb.collect_targets_for_action(wb.selected_idx(), status, |_| true)
+                        == expected.as_ref()
+                }) {
+                    return self.dispatch(*action);
+                }
+                self.status_notice = Some(self.i18n.t("toast.stage_selection_changed").to_string());
+            }
             Action::DiscardTargetsConfirmed(targets) => {
                 self.stage_workbench.invalidate_paths(&targets);
                 self.stage_workbench

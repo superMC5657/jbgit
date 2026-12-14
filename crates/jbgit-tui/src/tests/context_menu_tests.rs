@@ -1359,11 +1359,13 @@ fn stage_context_menu_scopes_actions_to_the_clicked_selection() {
 
     // The first two files are selected in order. Right-click inside the set,
     // outside it, and on the cursor row immediately after unmarking it.
-    for (target, unmark, expected) in [
-        (1, false, vec!["a.rs", "b.rs"]),
-        (2, false, vec!["a.rs", "b.rs"]),
-        (3, false, vec!["c.rs"]),
-        (2, true, vec!["b.rs"]),
+    for (seed, target, unmark, expected) in [
+        (1, 1, false, vec!["a.rs", "b.rs"]),
+        (1, 2, false, vec!["a.rs", "b.rs"]),
+        (1, 3, false, vec!["c.rs"]),
+        (1, 2, true, vec!["b.rs"]),
+        // A group header is not an implicit request to mark every child.
+        (0, 2, false, vec!["b.rs"]),
     ] {
         let mut ts = TestSession::with_snapshot(snapshot());
         ts.dispatch(Action::SwitchTab(WorkspaceTab::Commit));
@@ -1388,7 +1390,7 @@ fn stage_context_menu_scopes_actions_to_the_clicked_selection() {
                 if node_id.0 == idx)
             })
         };
-        let (a, b, clicked) = (row(1), row(2), row(target));
+        let (a, b, clicked) = (row(seed), row(2), row(target));
         ts.send_mouse_event(left_click(a.x + 5, a.y, KeyModifiers::NONE));
         ts.send_mouse_event(left_click(b.x + 5, b.y, KeyModifiers::CONTROL));
         if unmark {
@@ -1443,4 +1445,61 @@ fn context_menu_wheel_reaches_clipped_actions_without_running_them() {
     assert!(ts.state().modal_stack.is_empty());
     assert_eq!(ts.state().log.graph.selected_idx, 2);
     assert!(ts.take_git_ops().is_empty());
+}
+
+#[test]
+fn stage_menu_rejects_an_action_if_a_refresh_replaces_its_target() {
+    for key in ['s', 'u', 'd'] {
+        let mut ts = TestSession::with_snapshot(snapshot());
+        ts.dispatch(Action::SwitchTab(WorkspaceTab::Commit));
+        let status = |paths: &[&str]| {
+            let entries = paths
+                .iter()
+                .map(|path| StageEntry {
+                    path: (*path).to_string(),
+                    old_path: None,
+                    kind: FileStatusKind::Modified,
+                })
+                .collect();
+            Arc::new(if key == 'u' {
+                StageStatusSnapshot {
+                    staged: entries,
+                    ..Default::default()
+                }
+            } else {
+                StageStatusSnapshot {
+                    unstaged: entries,
+                    ..Default::default()
+                }
+            })
+        };
+        ts.deliver_engine_event(EngineEvent::StageStatusLoaded {
+            status: status(&["a.rs", "b.rs"]),
+            epoch: 1,
+        });
+        ts.render(140, 40);
+        let r = ts.region_of(
+            |t| matches!(t, HitTarget::ChangesTreeNode { node_id, .. } if node_id.0 == 1),
+        );
+        ts.send_mouse_event(super::right_click(r.x, r.y));
+        // In another process a.rs changes group; b.rs now occupies the same slot.
+        ts.state_mut()
+            .stage_workbench
+            .apply_status(status(&["b.rs"]));
+        assert_eq!(
+            ts.state().stage_workbench.selected_entry().unwrap().path,
+            "b.rs"
+        );
+        let _ = ts.take_requests();
+        ts.send_key(KeyCode::Char(key), KeyModifiers::NONE);
+        assert!(!ts.take_requests().iter().any(|(req, _)| matches!(
+            req,
+            TaskRequest::StageTargets { .. } | TaskRequest::UnstageTargets { .. }
+        )));
+        assert!(ts.state().modal_stack.is_empty());
+        assert_eq!(
+            ts.state().status_notice.as_deref(),
+            Some(ts.state().i18n.t("toast.stage_selection_changed"))
+        );
+    }
 }

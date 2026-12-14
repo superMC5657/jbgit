@@ -170,6 +170,15 @@ pub fn stage_tree_menu_items(state: &AppState, idx: usize) -> Vec<ContextMenuIte
         items.push(ContextMenuItem::separator());
     }
     if let Some(g) = group {
+        // Only these actions resolve the selection at activation time. Keep a
+        // single copy of the original targets across the menu entries.
+        let expected: std::sync::Arc<[_]> = targets.into();
+        let guarded = |action| {
+            vec![Action::WithStageSelection {
+                expected: expected.clone(),
+                action: Box::new(action),
+            }]
+        };
         let non_sub = !is_submodule;
         let sub_reason = i18n.t("menu.stage.submodule_readonly_reason");
         if g.can_stage() {
@@ -178,7 +187,7 @@ pub fn stage_tree_menu_items(state: &AppState, idx: usize) -> Vec<ContextMenuIte
                     i18n.t("menu.stage.stage"),
                     Some('s'),
                     stage_sc.as_deref(),
-                    vec![Action::StageActionSelected],
+                    guarded(Action::StageActionSelected),
                 )
                 .icon("+"),
             );
@@ -187,7 +196,7 @@ pub fn stage_tree_menu_items(state: &AppState, idx: usize) -> Vec<ContextMenuIte
                     i18n.t("menu.stage.discard_changes"),
                     Some('d'),
                     discard_sc.as_deref(),
-                    vec![Action::DiscardPromptSelected],
+                    guarded(Action::DiscardPromptSelected),
                 )
                 .icon("↶"),
             );
@@ -211,7 +220,7 @@ pub fn stage_tree_menu_items(state: &AppState, idx: usize) -> Vec<ContextMenuIte
                     i18n.t("menu.stage.unstage"),
                     Some('u'),
                     stage_sc.as_deref(),
-                    vec![Action::UnstageActionSelected],
+                    guarded(Action::UnstageActionSelected),
                 )
                 .icon("−"),
             );

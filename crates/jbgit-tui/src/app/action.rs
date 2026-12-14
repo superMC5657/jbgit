@@ -283,6 +283,11 @@ pub enum Action {
     ScrollConsoleOutput(isize),
     SelectCommitStageRow(usize),
     SelectCommitStageContextRow(usize),
+    /// A context menu can outlive the status snapshot it was opened on.
+    WithStageSelection {
+        expected: std::sync::Arc<[StageTarget]>,
+        action: Box<Action>,
+    },
     ScrollCommitStage(isize),
     StageExpand(bool),
     StageToggleRow(usize),
