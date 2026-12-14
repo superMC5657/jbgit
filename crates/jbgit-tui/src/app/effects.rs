@@ -208,7 +208,6 @@ pub fn execute_effects_with_host(
                         let _ = handle.dispatch(TaskRequest::DiscardTargets { targets });
                     }
                     Effect::ExecuteCommit(request) => {
-                        state.stage_workbench.set_commit_in_progress(true);
                         let id = state.next_cli_id;
                         state.next_cli_id += 1;
                         let _ = handle.dispatch(TaskRequest::ExecuteCommit { id, request });

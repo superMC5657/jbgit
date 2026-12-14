@@ -549,7 +549,8 @@ fn render_commit_panel(
 
     // Reserve bottom rows for Action buttons (and optional Undo Commit / Progress banner)
     let reserve_banner = u16::from(sw.last_commit_banner().is_some() || sw.commit_in_progress());
-    let reserve_btns = u16::from(y + 1 < bottom);
+    // The progress banner replaces the buttons until the commit finishes.
+    let reserve_btns = u16::from(!sw.commit_in_progress() && y + 1 < bottom);
     let editor_h = bottom
         .saturating_sub(y)
         .saturating_sub(reserve_btns + reserve_banner);

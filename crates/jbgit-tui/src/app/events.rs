@@ -834,7 +834,7 @@ impl AppState {
                 unreachable!("handled by apply_stage_engine_event")
             }
             EngineEvent::CommitCrlfWarning { request, files } => {
-                self.stage_workbench.set_commit_in_progress(false);
+                self.stage_workbench.clear_pending_commit();
                 let dialog =
                     crate::repo_lifecycle::crlf_warning_dialog(&self.i18n, request, &files);
                 self.push_modal(ModalLayer::Dialog(Box::new(dialog)));

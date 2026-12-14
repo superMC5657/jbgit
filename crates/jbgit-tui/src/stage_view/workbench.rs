@@ -238,7 +238,7 @@ pub struct CommitWorkbench {
     last_loaded_prepared_msg: Option<String>,
     template_applied: bool,
     editor_from_draft: bool,
-    commit_in_progress: bool,
+    pending_commit_message: Option<String>,
     loading_stage_status: bool,
     pending_stage_notice: Option<String>,
     empty_message_error: bool,
@@ -311,7 +311,7 @@ impl Default for CommitWorkbench {
             last_loaded_prepared_msg: None,
             template_applied: false,
             editor_from_draft: false,
-            commit_in_progress: false,
+            pending_commit_message: None,
             loading_stage_status: false,
             pending_stage_notice: None,
             empty_message_error: false,
@@ -605,11 +605,11 @@ impl CommitWorkbench {
     }
 
     pub fn commit_in_progress(&self) -> bool {
-        self.commit_in_progress
+        self.pending_commit_message.is_some()
     }
 
-    pub fn set_commit_in_progress(&mut self, in_progress: bool) {
-        self.commit_in_progress = in_progress;
+    pub fn clear_pending_commit(&mut self) {
+        self.pending_commit_message = None;
     }
 
     pub fn loading_stage_status(&self) -> bool {
@@ -1570,8 +1570,8 @@ impl CommitWorkbench {
         self.editing_author = false;
     }
 
-    pub fn begin_commit_confirmed(&mut self) {
-        self.commit_in_progress = true;
+    pub fn begin_commit_confirmed(&mut self, message: &str) {
+        self.pending_commit_message = Some(message.to_owned());
         self.empty_message_error = false;
     }
 
@@ -2076,15 +2076,20 @@ impl CommitWorkbench {
                 None
             }
             EngineEvent::CommitCompleted(outcome) => {
-                self.commit_in_progress = false;
+                let submitted = self.pending_commit_message.take();
                 if outcome.success {
                     self.invalidate_all_diff_caches();
                     self.clear_rollback_undo();
                     self.pending_select_immediate = true;
                     let was_amend = self.amend;
-                    let committed_msg = self.editor.text();
-                    self.push_history(&committed_msg);
-                    self.editor.clear();
+                    // Hooks can run while the user starts the next draft.
+                    // History follows the request, not the live editor.
+                    let draft = self.editor.text();
+                    let committed_msg = submitted.as_deref().unwrap_or(&draft);
+                    self.push_history(committed_msg);
+                    if draft == committed_msg {
+                        self.editor.clear();
+                    }
                     self.set_amend_flag(false);
                     self.allow_empty = false;
                     self.last_loaded_prepared_msg = None;
@@ -3063,7 +3068,7 @@ impl CommitWorkbench {
         force_stage_all_tracked: bool,
         ctx: &mut CommitContext<'_>,
     ) {
-        if self.commit_in_progress {
+        if self.commit_in_progress() {
             return;
         }
         self.flush_draft_async();
@@ -3166,8 +3171,6 @@ impl CommitWorkbench {
             }
         }
 
-        self.commit_in_progress = true;
-        self.empty_message_error = false;
         let req = CommitRequest {
             message: msg,
             amend: self.amend,
@@ -3181,6 +3184,7 @@ impl CommitWorkbench {
             fix_autocrlf: false,
             gpg_sign: self.gpg_sign,
         };
+        self.begin_commit_confirmed(&req.message);
         ctx.effects.push(Effect::ExecuteCommit(req));
     }
 }

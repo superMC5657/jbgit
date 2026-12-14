@@ -3671,7 +3671,9 @@ fn engine_error_suppresses_infinite_retry_and_preserves_commit_in_progress() {
     let _ = ts.take_requests();
 
     // Mark a commit in progress and a Log file diff in flight.
-    ts.state_mut().stage_workbench.set_commit_in_progress(true);
+    ts.state_mut()
+        .stage_workbench
+        .begin_commit_confirmed("pending");
     let top_oid = ts.state().log_commit_at(0).unwrap().oid;
     let log_diff_key = FileDiffKey {
         details: DetailsKey::single(top_oid),
@@ -4099,4 +4101,53 @@ fn rebase_todo_preview_loads_from_dialog_and_schedules_syntax_on_arrival_and_cac
             .any(|e| matches!(e, crate::app::Effect::RequestSyntaxHighlight(_))),
         "RebaseTodo cache hit must schedule syntax highlight: {cache_fx:?}"
     );
+}
+
+#[test]
+fn commit_completion_keeps_new_draft_but_records_the_submitted_message() {
+    let (mut ts, dir, file) = draft_test_session("pending");
+    ts.dispatch(Action::CommitToggleAllowEmpty);
+    let is_button = |t: &crate::hit_test::HitTarget| {
+        matches!(t, crate::hit_test::HitTarget::CommitButton { .. })
+    };
+    ts.render(140, 40);
+    assert!(ts.hit_center_of(is_button).is_some());
+    ts.type_str("already submitted");
+    ts.dispatch(Action::SubmitCommit { and_push: false });
+    assert!(ts.state().stage_workbench.commit_in_progress());
+
+    ts.dispatch(Action::CommitEditorSelectAll);
+    ts.render(140, 40);
+    assert!(ts.hit_center_of(is_button).is_none());
+    ts.dispatch(Action::CommitEditorPaste("next draft".into()));
+    ts.dispatch(Action::SubmitCommit { and_push: true });
+    let requests = ts.take_requests();
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|(req, _)| matches!(req, TaskRequest::ExecuteCommit { .. }))
+            .count(),
+        1
+    );
+    ts.deliver_engine_event(EngineEvent::CommitCompleted(CommitOutcome {
+        success: true,
+        commit_oid: Some(Oid::from_bytes([12; 20])),
+        short_sha: Some("abcdef0".into()),
+        summary: "Committed abcdef0".into(),
+        error_output: None,
+        and_push: false,
+        preserved_message: None,
+    }));
+    let wb = &ts.state().stage_workbench;
+    assert!(!wb.commit_in_progress());
+    assert_eq!(wb.editor().text(), "next draft");
+    assert_eq!(
+        wb.commit_history_candidates(None),
+        ["next draft", "already submitted"]
+    );
+    ts.render(140, 40);
+    assert!(ts.hit_center_of(is_button).is_some());
+    let _ = ts.session.shutdown();
+    assert_eq!(std::fs::read_to_string(file).unwrap(), "next draft");
+    let _ = std::fs::remove_dir_all(dir);
 }

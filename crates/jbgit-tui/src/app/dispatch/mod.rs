@@ -892,7 +892,7 @@ impl AppState {
                 effects.push(Effect::DiscardTargets(targets));
             }
             Action::ExecuteCommitConfirmed(req) => {
-                self.stage_workbench.begin_commit_confirmed();
+                self.stage_workbench.begin_commit_confirmed(&req.message);
                 effects.push(Effect::ExecuteCommit(req));
             }
             Action::CommitCrlfResolve {
@@ -913,7 +913,8 @@ impl AppState {
                 }
                 request.check_crlf = false;
                 request.fix_autocrlf = fix_autocrlf;
-                self.stage_workbench.begin_commit_confirmed();
+                self.stage_workbench
+                    .begin_commit_confirmed(&request.message);
                 effects.push(Effect::ExecuteCommit(request));
             }
             Action::RetryCliCommand {
