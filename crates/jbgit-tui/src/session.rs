@@ -715,6 +715,14 @@ impl TuiSession {
         self.state.needs_redraw = true;
     }
 
+    /// Wait for queued Branches preferences before reopening a related
+    /// worktree (which shares the same file) or exiting the process.
+    pub async fn flush_branch_settings(&self) {
+        if let Some(done) = self.state.log.branches.settings_flush_barrier() {
+            let _ = done.await;
+        }
+    }
+
     /// First half of a repository rebind: cancels local single-flight jobs,
     /// flushes the commit draft and returns the graphics shutdown sequence.
     /// The host then stops the engine ([`RepoSession::unbind`]).

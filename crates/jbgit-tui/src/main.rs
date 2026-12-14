@@ -321,6 +321,7 @@ async fn switch_repository(
         handle.abort();
     }
     let recent_repos = session.recent_repos_clone();
+    session.flush_branch_settings().await;
     let release = session.prepare_unbind();
     if !release.is_empty() {
         let _ = std::io::stdout().write_all(&release);
@@ -733,6 +734,7 @@ async fn run_tui(target_path: PathBuf) -> Result<()> {
         handle.abort();
     }
 
+    session.flush_branch_settings().await;
     let _ = repo.unbind().await;
     let release = session.shutdown();
     if !release.is_empty() {

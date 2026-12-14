@@ -1,5 +1,7 @@
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
+
+use tokio::sync::oneshot;
 
 use jbgit_core::{
     BranchTreeNode, BranchTreeRow, BranchesPanelSettings, BranchesTreeModel, RepoSnapshot,
@@ -8,6 +10,31 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 /// Terminal width below which the Branches pane auto-collapses.
 pub const NARROW_WIDTH: u16 = 110;
+
+enum SettingsWrite {
+    Save(BranchesPanelSettings),
+    Flush(oneshot::Sender<()>),
+}
+
+fn start_settings_writer(path: PathBuf) -> Option<mpsc::Sender<SettingsWrite>> {
+    let (tx, rx) = mpsc::channel();
+    std::thread::Builder::new()
+        .name("jbgit-branches-writer".into())
+        .spawn(move || {
+            for request in rx {
+                match request {
+                    SettingsWrite::Save(settings) => {
+                        let _ = std::fs::write(&path, settings.serialize());
+                    }
+                    SettingsWrite::Flush(done) => {
+                        let _ = done.send(());
+                    }
+                }
+            }
+        })
+        .ok()?;
+    Some(tx)
+}
 
 #[derive(Debug, Default)]
 pub struct BranchesPaneState {
@@ -25,7 +52,7 @@ pub struct BranchesPaneState {
     pub hidden_by_user: bool,
     /// `Alt+B` on a narrow terminal re-opens the auto-collapsed pane.
     pub forced_open: bool,
-    pub settings_path: Option<PathBuf>,
+    settings_writer: Option<mpsc::Sender<SettingsWrite>>,
     source: Option<Arc<RepoSnapshot>>,
     ahead_behind_overrides: FxHashMap<String, (usize, usize)>,
 }
@@ -64,18 +91,30 @@ impl BranchesPaneState {
         }
     }
 
+    /// Only called while binding a repository off of the UI thread.
     pub fn load_settings(&mut self, path: PathBuf) {
         if let Ok(text) = std::fs::read_to_string(&path) {
             self.settings = BranchesPanelSettings::parse(&text);
         }
-        self.settings_path = Some(path);
+        self.settings_writer = start_settings_writer(path);
         self.source = None;
     }
 
+    /// All Branches actions queue full snapshots to the same FIFO writer.
+    /// A later favorite or mouse fold must not be overwritten by a menu fold.
     pub fn save_settings(&self) {
-        if let Some(path) = &self.settings_path {
-            let _ = std::fs::write(path, self.settings.serialize());
+        if let Some(tx) = &self.settings_writer {
+            let _ = tx.send(SettingsWrite::Save(self.settings.clone()));
         }
+    }
+
+    pub(crate) fn settings_flush_barrier(&self) -> Option<oneshot::Receiver<()>> {
+        let (done, rx) = oneshot::channel();
+        self.settings_writer
+            .as_ref()?
+            .send(SettingsWrite::Flush(done))
+            .ok()?;
+        Some(rx)
     }
 
     /// Rebuilds the tree model when the snapshot changed (or `force`).

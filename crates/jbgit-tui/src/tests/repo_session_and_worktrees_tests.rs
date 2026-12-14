@@ -943,6 +943,64 @@ fn submodule_rebind_records_parent_instead_and_exposes_parent_tag() {
 }
 
 #[tokio::test]
+async fn branch_settings_writer_keeps_the_latest_menu_mouse_and_options_snapshot() {
+    let tmp = TempDir::new().unwrap();
+    let path = tmp.path().join("jbgit-branches-panel");
+    let mut ts = TestSession::with_snapshot(super::snapshot());
+    ts.state_mut().log.branches.load_settings(path.clone());
+    ts.dispatch(Action::FocusPane(PaneId::LogBranchesTree));
+    for _ in 0..8 {
+        let branches = &ts.state().log.branches;
+        let row = branches
+            .rows
+            .iter()
+            .position(|r| branches.model.nodes[r.node].key == "local")
+            .unwrap();
+        ts.dispatch(Action::SelectBranchRow(row));
+        ts.render(170, 40);
+        ts.send_key(KeyCode::Char('.'), KeyModifiers::NONE);
+        ts.send_key(KeyCode::Enter, KeyModifiers::NONE);
+        assert_eq!(
+            ts.state().log.branches.selected_row().unwrap().expanded,
+            Some(false)
+        );
+        ts.render(170, 40);
+        let (x, y) = ts
+            .hit_center_of(
+                |hit| matches!(hit, crate::hit_test::HitTarget::BranchTreeToggle { row: idx } if *idx == row),
+            )
+            .unwrap();
+        ts.send_mouse(MouseEventKind::Down(MouseButton::Left), x, y);
+        assert_eq!(
+            ts.state().log.branches.selected_row().unwrap().expanded,
+            Some(true)
+        );
+        ts.dispatch(Action::BranchesToggleShowTags);
+        ts.dispatch(Action::BranchesToggleNavigateOnSelect);
+        ts.dispatch(Action::ToggleFavoriteRef {
+            full: "refs/heads/main".into(),
+            short: "main".into(),
+        });
+    }
+    ts.dispatch(Action::BranchesToggleShowTags);
+    ts.dispatch(Action::BranchesToggleNavigateOnSelect);
+    ts.dispatch(Action::ToggleFavoriteRef {
+        full: "refs/heads/main".into(),
+        short: "main".into(),
+    });
+
+    // The switch/exit barrier completes after the last snapshot is on disk.
+    ts.session.flush_branch_settings().await;
+    let saved = std::fs::read_to_string(path).unwrap();
+    let branches = &ts.state().log.branches;
+    assert_eq!(saved, branches.settings.serialize());
+    assert!(branches.settings.expansion.is_expanded("local"));
+    assert!(branches.settings.navigate_on_select);
+    assert!(!branches.settings.options.show_tags);
+    assert!(ts.take_git_ops().is_empty());
+}
+
+#[tokio::test]
 async fn first_snapshot_uses_branch_settings_from_each_background_binding() {
     let root = TempDir::new().unwrap();
     let mut ts = TestSession::new(test_state(root.path().to_owned()));
