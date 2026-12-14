@@ -4232,3 +4232,32 @@ fn commit_completion_keeps_new_draft_but_records_the_submitted_message() {
     assert_eq!(std::fs::read_to_string(file).unwrap(), "next draft");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn empty_commit_notice_clears_only_after_valid_edits() {
+    let (mut ts, dir, _) = draft_test_session("empty-notice");
+    ts.dispatch(Action::SubmitCommit { and_push: false });
+    ts.dispatch(Action::CommitEditorPaste("  \n# note".into()));
+    assert!(ts.state().stage_workbench.empty_message_error());
+    assert_eq!(
+        ts.state().status_notice.as_deref(),
+        Some(ts.state().i18n.t("common.commit_msg_empty"))
+    );
+    ts.dispatch(Action::CommitEditorNewline);
+    ts.type_str("valid");
+    assert!(!ts.state().stage_workbench.empty_message_error());
+    assert!(ts.state().status_notice.is_none());
+    ts.dispatch(Action::CommitEditorSelectAll);
+    ts.dispatch(Action::CommitEditorDelete);
+    ts.dispatch(Action::SubmitCommit { and_push: false });
+    ts.dispatch(Action::Notice("other feedback".into()));
+    ts.dispatch(Action::CommitEditorUndo);
+    assert_eq!(
+        ts.state().stage_workbench.editor().text(),
+        "  \n# note\nvalid"
+    );
+    assert!(!ts.state().stage_workbench.empty_message_error());
+    assert_eq!(ts.state().status_notice.as_deref(), Some("other feedback"));
+    let _ = ts.session.shutdown();
+    let _ = std::fs::remove_dir_all(dir);
+}

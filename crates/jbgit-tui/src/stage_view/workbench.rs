@@ -2858,24 +2858,21 @@ impl CommitWorkbench {
     }
 
     fn dispatch_editor_action(&mut self, action: &Action, ctx: &mut CommitContext<'_>) -> bool {
+        let had_empty_error = self.empty_message_error;
         match action {
             Action::CommitEditorChar(ch) => {
-                self.empty_message_error = false;
                 self.editor.insert_char(*ch);
                 self.mark_draft_dirty(ctx.now);
             }
             Action::CommitEditorNewline => {
-                self.empty_message_error = false;
                 self.editor.insert_newline();
                 self.mark_draft_dirty(ctx.now);
             }
             Action::CommitEditorPaste(text) => {
-                self.empty_message_error = false;
                 self.editor.insert_paste(text);
                 self.mark_draft_dirty(ctx.now);
             }
             Action::CommitEditorBackspace => {
-                self.empty_message_error = false;
                 self.editor.backspace();
                 self.mark_draft_dirty(ctx.now);
             }
@@ -2930,7 +2927,6 @@ impl CommitWorkbench {
             Action::CommitToggleAmend => {
                 let next = !self.amend;
                 self.set_amend_flag(next);
-                self.empty_message_error = false;
                 if next {
                     self.saved_draft = Some(self.editor.text());
                     self.mark_draft_dirty(ctx.now);
@@ -3018,7 +3014,6 @@ impl CommitWorkbench {
                         self.push_history(&prev);
                     }
                     self.editor.set_text(&msg);
-                    self.empty_message_error = false;
                     self.mark_draft_dirty(ctx.now);
                     *ctx.focused_pane = PaneId::CommitMessageEditor;
                 }
@@ -3061,6 +3056,18 @@ impl CommitWorkbench {
                 }
             }
             _ => return false,
+        }
+        // Match submit validation for typing, paste, history and undo. Never
+        // erase a newer, unrelated notice that replaced the empty-message one.
+        if had_empty_error
+            && !strip_commit_comments(&self.editor.text(), self.precheck.comment_char)
+                .trim()
+                .is_empty()
+        {
+            self.empty_message_error = false;
+            if ctx.status_notice.as_deref() == Some(ctx.i18n.t("common.commit_msg_empty")) {
+                *ctx.status_notice = None;
+            }
         }
         true
     }
