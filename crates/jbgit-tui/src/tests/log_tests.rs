@@ -859,6 +859,47 @@ prepend_keymap = [
 }
 
 #[test]
+fn log_diff_footer_respects_arrow_unbinding_but_keeps_a_live_chord() {
+    let mut ts = fixture_session();
+    ts.state_mut().log.details.diff_preview = true;
+    ts.render(170, 40);
+    ts.dispatch(Action::FocusPane(PaneId::LogDetailsDiff));
+    let overlay = toml::from_str(
+        r#"
+[global]
+prepend_keymap = [{ on = "<Left>", run = "nav_left", desc = "Cycle backward", show_hint = true }]
+[log]
+prepend_keymap = [{ on = "<Left>", run = "noop" }]
+"#,
+    )
+    .unwrap();
+    ts.state_mut().config.keymap.merge_overlay(&overlay);
+    let footer = super::row_text(&ts.render(170, 40), 39);
+    assert!(!footer.contains("Cycle backward"), "{footer}");
+    ts.send_key(KeyCode::Left, KeyModifiers::NONE);
+    assert_eq!(ts.state().focused_pane, PaneId::LogDetailsDiff);
+    assert!(ts.state().pending_keys.is_empty());
+
+    let chord = toml::from_str(
+        r#"
+[diff]
+prepend_keymap = [{ on = "<Left>", run = "noop" }]
+append_keymap = [{ on = ["<Left>", "<F6>"], run = "nav_left", desc = "Cycle backward", show_hint = true }]
+"#,
+    )
+    .unwrap();
+    ts.state_mut().config.keymap.merge_overlay(&chord);
+    let footer = super::row_text(&ts.render(170, 40), 39);
+    assert!(footer.contains("← F6  Cycle backward"), "{footer}");
+    ts.send_key(KeyCode::Left, KeyModifiers::NONE);
+    assert_eq!(ts.state().focused_pane, PaneId::LogDetailsDiff);
+    assert_eq!(ts.state().pending_keys.len(), 1);
+    ts.send_key(KeyCode::F(6), KeyModifiers::NONE);
+    assert!(ts.state().pending_keys.is_empty());
+    assert_eq!(ts.state().focused_pane, PaneId::LogChangesTree);
+}
+
+#[test]
 fn log_focus_hints_skip_reserved_keys_and_prefer_explicit_aliases() {
     use crossterm::event::KeyEvent;
 

@@ -87,6 +87,37 @@ fn is_candidate_usable(
         return false;
     }
 
+    if super::catalog::captures_log_direction(ctx.state, target_run) {
+        // Unlike generic hint conflicts, a noop consumes exactly its key
+        // (but does not hide longer chords in the same scope). Ask the
+        // matcher about each prefix and the final action.
+        let events: Vec<_> = seq.strokes.iter().map(|s| s.as_event()).collect();
+        let reaches = events
+            .iter()
+            .all(|key| crate::input::keyboard::workspace_key_reaches_keymap(key, ctx.state));
+        if !reaches
+            || events.iter().skip(1).any(|key| {
+                ctx.state.config.keymap.matches_action_in_scopes(
+                    &[KeymapScope::Global],
+                    key,
+                    &KeyAction::Cancel,
+                )
+            })
+            || (1..events.len()).any(|n| {
+                !matches!(
+                    super::check_scopes(&events[..n], ctx.state),
+                    super::MatchResult::Prefix
+                )
+            })
+            || !matches!(
+                super::check_scopes(&events, ctx.state),
+                super::MatchResult::Exact(b) if &b.run == target_run && b.show_hint != Some(false)
+            )
+        {
+            return false;
+        }
+    }
+
     let km = &ctx.state.config.keymap;
     let cur_bindings = km.bindings_for(scopes[scope_idx]);
     super::actions::binding_in_context(&cur_bindings[binding_idx], ctx.state)
