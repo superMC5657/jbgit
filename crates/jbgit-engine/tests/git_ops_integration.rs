@@ -678,7 +678,6 @@ async fn root_commit_fixup_patch_compare_and_conflict_resolution() {
 fn configure_identity(dir: &Path) {
     git(dir, &["config", "user.name", "Test User"]);
     git(dir, &["config", "user.email", "test@example.com"]);
-    git(dir, &["config", "core.autocrlf", "false"]);
 }
 
 /// Bare remote + working clone `d` (main pushed with upstream) + second clone `other`.
@@ -695,11 +694,20 @@ fn remote_fixture() -> (TempDir, TempDir, TempDir) {
     commit_file(d, "shared.txt", "base\n", "shared");
     git(d, &["push", "-u", "origin", "main"]);
     let other = TempDir::new().unwrap();
+    // Set this before checkout so later `git add .` cannot pick up CRLF-only edits.
     git(
         other.path(),
-        &["clone", remote.path().to_str().unwrap(), "."],
+        &[
+            "clone",
+            "--config",
+            "core.autocrlf=false",
+            "--",
+            remote.path().to_str().unwrap(),
+            ".",
+        ],
     );
     configure_identity(other.path());
+    assert_eq!(fs::read(other.path().join("a.txt")).unwrap(), b"a\n");
     (remote, tmp, other)
 }
 
