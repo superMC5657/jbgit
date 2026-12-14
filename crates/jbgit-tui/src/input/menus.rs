@@ -1315,7 +1315,7 @@ pub fn keyboard_menu_target(state: &AppState) -> Option<(HitTarget, (u16, u16))>
     // A tab switch and menu key can arrive in one input batch before the new
     // tab has painted. The two permanent list panes have model-backed menus;
     // use the terminal for placement only, never a stale row from another tab.
-    let (target, rect) = found.or_else(|| match state.focused_pane {
+    let (target, rect) = found.or(match state.focused_pane {
         pane @ (PaneId::ConsoleCommandList | PaneId::LogCommitTable) => {
             Some((HitTarget::Pane(pane), state.terminal_area))
         }
