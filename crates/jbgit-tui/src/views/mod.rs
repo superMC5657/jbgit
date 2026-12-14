@@ -83,6 +83,16 @@ pub fn render_app(frame: &mut Frame<'_>, state: &mut AppState) {
         return;
     }
 
+    // Auto-collapse on resize must blur the tree just like a manual collapse.
+    // Resolve this before planning the footer, and never retarget an open modal.
+    if state.active_tab == WorkspaceTab::Log
+        && state.focused_pane == PaneId::LogBranchesTree
+        && state.modal_stack.is_empty()
+        && state.log.branches.is_collapsed(area.width)
+    {
+        state.set_focus(WorkspaceTab::Log, PaneId::LogCommitTable);
+    }
+
     // Saturating layout: Row 0 = Global Header, Row 1 = Tool Tabs, Middle = Body, Last = Footer
     let header_h = 1u16.min(area.height);
     let tabs_h = 1u16.min(area.height.saturating_sub(header_h));
@@ -234,10 +244,23 @@ pub fn render_pane_frame(
     } else {
         ctx.theme.fg_muted
     };
-    let title_fg = if is_focused {
-        ctx.theme.fg_bright
+    let title_style = if is_focused {
+        let active = Style::default()
+            .fg(ctx.theme.fg_bright)
+            .add_modifier(Modifier::BOLD);
+        if matches!(
+            pane,
+            PaneId::LogBranchesTree
+                | PaneId::LogCommitTable
+                | PaneId::LogChangesTree
+                | PaneId::LogDetailsDiff
+        ) {
+            active.bg(ctx.theme.bg_selection_focused)
+        } else {
+            active
+        }
     } else {
-        ctx.theme.fg_primary
+        Style::default().fg(ctx.theme.fg_primary)
     };
     let header_bg = if is_focused {
         ctx.theme.bg_panel
@@ -250,14 +273,7 @@ pub fn render_pane_frame(
             if is_focused { "▌" } else { " " },
             Style::default().fg(bar_fg),
         ),
-        Span::styled(
-            ctx.pane_title(pane),
-            Style::default().fg(title_fg).add_modifier(if is_focused {
-                Modifier::BOLD
-            } else {
-                Modifier::empty()
-            }),
-        ),
+        Span::styled(ctx.pane_title(pane), title_style),
     ];
     if !subtitle.is_empty() {
         spans.push(Span::styled(

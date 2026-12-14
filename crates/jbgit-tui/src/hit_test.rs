@@ -315,6 +315,8 @@ pub enum HitTarget {
         commit_oid: Oid,
     },
     LogShallowUnshallow,
+    /// The link to changed files in the commit table header.
+    LogChangesHint,
     /// Virtual tail row at the bottom of the Log table when `has_more_commits == true`.
     LogLoadMore,
     ChangesTreeNode {

@@ -237,6 +237,86 @@ fn folder_enter_filters_all_child_branches_and_esc_restores() {
 }
 
 #[test]
+fn narrowing_the_log_returns_focus_from_the_hidden_tree_to_the_visible_graph() {
+    let mut ts = fixture_session();
+    ts.render(142, 30);
+    ts.dispatch(Action::FocusPane(PaneId::LogBranchesTree));
+    let branch_row = ts.state().log.branches.selected;
+    let commit = selected_oid(&ts);
+    ts.send_event(crossterm::event::Event::Resize(95, 24));
+    let narrow = ts.render(95, 24);
+    assert_eq!(ts.state().focused_pane, PaneId::LogCommitTable);
+    assert_eq!(selected_oid(&ts), commit);
+    let graph = ts.region_of(|t| matches!(t, HitTarget::Pane(PaneId::LogCommitTable)));
+    assert_eq!(
+        narrow[(graph.x + 1, graph.y)].bg,
+        ts.state().theme.bg_selection_focused
+    );
+    ts.send_key(KeyCode::Down, KeyModifiers::NONE);
+    assert_ne!(selected_oid(&ts), commit);
+    assert_eq!(ts.state().log.branches.selected, branch_row);
+    ts.render(142, 30);
+    assert_eq!(ts.state().focused_pane, PaneId::LogCommitTable);
+
+    // A deliberately reopened narrow tree remains usable.
+    ts.render(95, 24);
+    ts.dispatch(Action::ToggleBranchesPane);
+    ts.render(95, 24);
+    assert_eq!(ts.state().focused_pane, PaneId::LogBranchesTree);
+}
+
+#[test]
+fn narrowing_the_log_defers_focus_repair_until_the_modal_closes() {
+    let mut ts = fixture_session();
+    ts.render(142, 30);
+    ts.dispatch(Action::FocusPane(PaneId::LogBranchesTree));
+    ts.dispatch(Action::OpenPopup {
+        kind: PopupKind::ShortcutsHelp,
+        initial_query: String::new(),
+    });
+    ts.render(95, 24);
+    assert_eq!(ts.state().focused_pane, PaneId::LogBranchesTree);
+    assert!(!ts.state().modal_stack.is_empty());
+    ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
+    ts.render(95, 24);
+    assert!(ts.state().modal_stack.is_empty());
+    assert_eq!(ts.state().focused_pane, PaneId::LogCommitTable);
+}
+
+#[test]
+fn log_graph_hint_moves_to_changes_without_switching_commits_or_stealing_filter_tab() {
+    let mut ts = fixture_session();
+    let buf = ts.render(142, 30);
+    let commit = selected_oid(&ts);
+    let graph = ts.region_of(|t| matches!(t, HitTarget::Pane(PaneId::LogCommitTable)));
+    let row = super::row_text(&buf, graph.y);
+    assert!(row.contains("Tab →"), "{row}");
+    ts.send_mouse(
+        MouseEventKind::Down(MouseButton::Left),
+        graph.right() - 2,
+        graph.y,
+    );
+    assert_eq!(ts.state().focused_pane, PaneId::LogChangesTree);
+    assert_eq!(selected_oid(&ts), commit);
+    ts.dispatch(Action::FocusPane(PaneId::LogCommitTable));
+    let bindings: crate::config::keymap_config::KeymapConfigOverlay = toml::from_str(
+        r#"
+[global]
+prepend_keymap = [{ on = "<F6>", run = "focus_next" }]
+"#,
+    )
+    .unwrap();
+    ts.state_mut().config.keymap.merge_overlay(&bindings);
+    let row = super::row_text(&ts.render(142, 30), graph.y);
+    assert!(row.contains("F6 →"), "{row}");
+    ts.send_key(KeyCode::F(6), KeyModifiers::NONE);
+    assert_eq!(ts.state().focused_pane, PaneId::LogChangesTree);
+    ts.dispatch(Action::FocusPane(PaneId::LogCommitTable));
+    ts.send_key(KeyCode::Char('/'), KeyModifiers::NONE);
+    assert!(!super::row_text(&ts.render(142, 30), graph.y).contains(" → "));
+}
+
+#[test]
 fn ahead_behind_badges_and_narrow_terminal_collapse() {
     let mut ts = fixture_session();
     let buf = ts.render(140, 30);

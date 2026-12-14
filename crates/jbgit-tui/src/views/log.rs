@@ -190,6 +190,9 @@ pub fn render_log_tab(
         ctx,
     );
     if center_body.height > 0 {
+        if !right_split.collapsed {
+            render_changes_focus_hint(frame, right_split.first, &commits_sub, state, ctx);
+        }
         let bar = Rect::new(center_body.x, center_body.y, center_body.width, 1);
         render_filter_bar(frame, bar, state, ctx);
         let mut table_y = center_body.y + 1;
@@ -244,6 +247,53 @@ pub fn render_log_tab(
     if let Some(diff_area) = bottom_diff_area {
         render_docked_diff(frame, diff_area, state, ctx);
     }
+}
+
+/// Keep the selected commit visible while pointing to its files, without taking a row
+/// from the graph. Inline editors own their navigation keys and must not advertise this.
+fn render_changes_focus_hint(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    subtitle: &str,
+    state: &AppState,
+    ctx: &mut RenderContext<'_>,
+) {
+    use crate::keymap::{
+        KeyAction, catalog, resolve::resolve_shadowed_action_shortcut, scopes_for_context,
+    };
+
+    if state.focused_pane != PaneId::LogCommitTable
+        || !state.modal_stack.is_empty()
+        || !state.pending_keys.is_empty()
+        || state.log.speed_search.editing
+        || state.log.graph.selection_count() == 0
+        || catalog::context_mode(state) != catalog::ContextMode::Normal
+    {
+        return;
+    }
+    let Some(key) =
+        resolve_shadowed_action_shortcut(state, &scopes_for_context(state), &KeyAction::FocusNext)
+    else {
+        return;
+    };
+    let next = PaneId::LogChangesTree;
+    let hint = format!(" {key} → {} ", ctx.pane_title(next));
+    // One focus marker, the unabridged title/count, and at least one blank column.
+    let used = 1 + ctx.pane_title(PaneId::LogCommitTable).width() + 2 + subtitle.width();
+    if used + 1 + hint.width() > area.width as usize {
+        return;
+    }
+    let width = hint.width() as u16;
+    let rect = Rect::new(area.right() - width, area.y, width, 1);
+    let mut style = Style::default()
+        .fg(ctx.theme.fg_accent_link)
+        .bg(ctx.theme.bg_panel);
+    if matches!(state.hover_target, Some(HitTarget::LogChangesHint)) {
+        style = style.add_modifier(Modifier::UNDERLINED);
+    }
+    frame.render_widget(Paragraph::new(Span::styled(hint, style)), rect);
+    ctx.hit_registry
+        .register(rect, 2, HitTarget::LogChangesHint);
 }
 
 /// Compact 1-line bar shown while comparing two branches (`A..B` / `B..A` / `A...B` + Tree Diff).

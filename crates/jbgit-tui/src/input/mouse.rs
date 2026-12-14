@@ -100,6 +100,7 @@ fn route_mouse_scroll(col: u16, row: u16, delta: isize, state: &AppState) -> Vec
             HitTarget::CommitTableRow { .. }
             | HitTarget::CommitSignatureCell { .. }
             | HitTarget::LogShallowUnshallow
+            | HitTarget::LogChangesHint
             | HitTarget::LogLoadMore
             | HitTarget::GraphPrintElement { .. }
             | HitTarget::CommitRefPill { .. }
@@ -382,6 +383,7 @@ fn route_mouse_left_down(
         HitTarget::HeaderRefreshButton => vec![Action::RefreshAll],
         HitTarget::HeaderBehindBadge => vec![Action::PromptUpdateProject],
         HitTarget::LogShallowUnshallow => vec![Action::PromptUnshallow],
+        HitTarget::LogChangesHint => vec![Action::FocusPane(PaneId::LogChangesTree)],
         HitTarget::LogLoadMore => vec![
             Action::FocusPane(PaneId::LogCommitTable),
             Action::LoadMoreCommits,
