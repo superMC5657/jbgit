@@ -121,7 +121,13 @@ pub(crate) fn log_branches_menu_area(state: &AppState) -> Option<Rect> {
     {
         return None;
     }
-    let body = super::workspace_vertical_layout(state).body;
+    // Footer planning can probe keyboard routes, including this one. Use the
+    // last painted body or a bounds-only estimate before the first Log paint.
+    let body = state.log_body.unwrap_or_else(|| {
+        let area = state.terminal_area;
+        let top = 2 + u16::from(super::banner::banner_visible(state));
+        Rect::new(area.x, area.y + top, area.width, area.height - top - 1)
+    });
     let split = LogLayout::new(state, body).columns.left_split?;
     // No rows can render without a header and at least one content row.
     (!split.collapsed && split.first.width > 0 && split.first.height > 1).then_some(split.first)

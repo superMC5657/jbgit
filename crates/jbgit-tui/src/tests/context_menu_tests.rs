@@ -1316,6 +1316,35 @@ fn p1_p2_ux_regressions_menus_mouse_paste_popups_and_ignore_filter() {
 }
 
 #[test]
+fn branch_menu_override_does_not_reenter_footer_render_during_comparison() {
+    let mut ts = TestSession::with_snapshot(snapshot());
+    let overlay = toml::from_str(
+        r#"[branch]
+prepend_keymap = [{ on = "x", run = "context_menu" }]
+"#,
+    )
+    .unwrap();
+    ts.state_mut().config.keymap.merge_overlay(&overlay);
+    ts.dispatch_many([
+        Action::CompareVersions {
+            base: oid(1),
+            target: oid(5),
+        },
+        Action::FocusPane(PaneId::LogBranchesTree),
+    ]);
+    assert!(ts.state().log.details.is_comparing_versions());
+    let buf = ts.render(140, 40);
+    let footer = row_text(&buf, 39);
+    assert!(!footer.contains("x  Swap"), "{footer}");
+    ts.send_key(KeyCode::Char('x'), KeyModifiers::NONE);
+    assert!(matches!(
+        ts.state().modal_stack.last(),
+        Some(ModalLayer::ContextMenu { .. })
+    ));
+    assert!(ts.state().log.details.is_comparing_versions());
+}
+
+#[test]
 fn batched_branch_menu_opens_for_new_selected_row_before_redraw() {
     use crossterm::event::{Event, KeyEvent};
 
