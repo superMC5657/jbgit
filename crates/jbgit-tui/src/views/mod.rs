@@ -83,12 +83,12 @@ pub fn render_app(frame: &mut Frame<'_>, state: &mut AppState) {
         return;
     }
 
-    // Auto-collapse on resize must blur the tree just like a manual collapse.
-    // Resolve this before planning the footer, and never retarget an open modal.
+    // Keep the footer and key routing on a visible column after auto-collapse.
+    // Never change the underlying focus while a modal is taking input.
     if state.active_tab == WorkspaceTab::Log
-        && state.focused_pane == PaneId::LogBranchesTree
+        && !state.log.details.diff.zoomed
         && state.modal_stack.is_empty()
-        && state.log.branches.is_collapsed(area.width)
+        && !log::log_column_is_visible(state, state.focused_pane)
     {
         state.set_focus(WorkspaceTab::Log, PaneId::LogCommitTable);
     }

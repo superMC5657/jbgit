@@ -292,6 +292,18 @@ fn log_graph_hint_moves_to_changes_without_switching_commits_or_stealing_filter_
     let row = super::row_text(&buf, graph.y);
     assert!(row.contains("Tab →"), "{row}");
     ts.send_mouse(
+        MouseEventKind::Down(MouseButton::Right),
+        graph.right() - 2,
+        graph.y,
+    );
+    assert!(matches!(
+        ts.state().modal_stack.last(),
+        Some(ModalLayer::ContextMenu { .. })
+    ));
+    assert_eq!(selected_oid(&ts), commit);
+    ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
+    ts.render(142, 30);
+    ts.send_mouse(
         MouseEventKind::Down(MouseButton::Left),
         graph.right() - 2,
         graph.y,
@@ -1839,4 +1851,32 @@ fn zoom_diff_from_dir_row_collapsed_dir_across_commit_and_pending_path_miss_fall
         tree.selected_change(&store).map(|c| c.path.as_str()),
         Some("sub/file.rs")
     );
+}
+
+#[test]
+fn log_focus_skips_hidden_right_panes_when_only_the_graph_fits() {
+    let mut ts = fixture_session();
+    ts.render(142, 30);
+    ts.dispatch(Action::FocusPane(PaneId::LogChangesTree));
+    let commit = selected_oid(&ts);
+    ts.render(44, 24);
+    assert!(
+        ts.state()
+            .hit_registry
+            .find(|target| {
+                matches!(
+                    target,
+                    HitTarget::Pane(PaneId::LogChangesTree | PaneId::LogDetailsDiff)
+                )
+            })
+            .is_none()
+    );
+    assert_eq!(ts.state().focused_pane, PaneId::LogCommitTable);
+    ts.send_key(KeyCode::Tab, KeyModifiers::NONE);
+    assert_eq!(ts.state().focused_pane, PaneId::LogCommitTable);
+    ts.send_key(KeyCode::Down, KeyModifiers::NONE);
+    assert_ne!(selected_oid(&ts), commit);
+    ts.render(142, 30);
+    ts.send_key(KeyCode::Tab, KeyModifiers::NONE);
+    assert_eq!(ts.state().focused_pane, PaneId::LogChangesTree);
 }

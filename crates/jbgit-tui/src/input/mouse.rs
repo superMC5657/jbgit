@@ -938,8 +938,13 @@ fn route_mouse_right_down(col: u16, row: u16, state: &AppState) -> Vec<Action> {
         }];
     }
 
+    let target = match region.target {
+        // This link is an overlay in the commit-table header, not a separate menu area.
+        HitTarget::LogChangesHint => HitTarget::Pane(PaneId::LogCommitTable),
+        target => target,
+    };
     vec![Action::OpenContextMenuForTarget {
-        target: region.target,
+        target,
         anchor: (col, row),
     }]
 }

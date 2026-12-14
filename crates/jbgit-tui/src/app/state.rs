@@ -796,8 +796,8 @@ impl AppState {
             .iter()
             .copied()
             .filter(|p| {
-                *p != PaneId::LogBranchesTree
-                    || !self.log.branches.is_collapsed(self.terminal_area.width)
+                self.active_tab != WorkspaceTab::Log
+                    || crate::views::log::log_column_is_visible(self, *p)
             })
             .collect()
     }

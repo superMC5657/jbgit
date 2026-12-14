@@ -1,15 +1,74 @@
 //! Which-Key prefix completion hints and searchable/executable command-help rows.
 
-use crossterm::event::KeyModifiers;
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::app::AppState;
-use crate::config::keymap_config::{KeyBindingConfig, KeymapScope};
+use crate::config::keymap_config::{KeyBindingConfig, KeymapConfig, KeymapScope};
 
 use super::actions::{is_action_applicable, scopes_for_context};
 use super::catalog::{self, ContextMode};
 use super::{KEY_CHORD_WINDOW, KeyAction, KeyStroke};
 
 pub use super::catalog::localized_action_desc;
+
+const SHORTCUTS_HELP_SCOPES: &[KeymapScope] = &[
+    KeymapScope::Menu,
+    KeymapScope::TextInput,
+    KeymapScope::Modal,
+];
+
+pub(crate) fn shortcuts_help_action<'a>(
+    km: &'a KeymapConfig,
+    key: &KeyEvent,
+) -> Option<&'a KeyAction> {
+    // Plain characters belong to the search field, even if a menu binds them.
+    let search_char = matches!(key.code, KeyCode::Char(_))
+        && !key
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+    km.match_key_in_scopes(SHORTCUTS_HELP_SCOPES, key, |action| {
+        !search_char
+            && matches!(
+                action,
+                KeyAction::Cancel
+                    | KeyAction::TextCancel
+                    | KeyAction::Confirm
+                    | KeyAction::TextConfirm
+                    | KeyAction::CursorUp
+                    | KeyAction::TextMoveUp
+                    | KeyAction::CursorDown
+                    | KeyAction::TextMoveDown
+                    | KeyAction::PageUp
+                    | KeyAction::PageDown
+                    | KeyAction::TextClearLine
+                    | KeyAction::TextBackspace
+            )
+    })
+}
+
+pub(crate) fn shortcuts_help_hint<'a>(
+    km: &'a KeymapConfig,
+    actions: &[KeyAction],
+) -> Option<&'a str> {
+    SHORTCUTS_HELP_SCOPES.iter().find_map(|&scope| {
+        km.bindings_for(scope).iter().find_map(|binding| {
+            if binding.show_hint == Some(false) || !actions.contains(&binding.run) {
+                return None;
+            }
+            let [stroke] = binding.parsed_seq()?.strokes.as_slice() else {
+                return None;
+            };
+            let mut modifiers = KeyModifiers::NONE;
+            modifiers.set(KeyModifiers::CONTROL, stroke.ctrl);
+            modifiers.set(KeyModifiers::ALT, stroke.alt);
+            modifiers.set(KeyModifiers::SHIFT, stroke.shift);
+            let event = KeyEvent::new(stroke.code, modifiers);
+            (shortcuts_help_action(km, &event) == Some(&binding.run))
+                .then(|| binding.display_key())
+                .flatten()
+        })
+    })
+}
 
 /// Returns `(next_key_display, description)` pairs for the currently pending prefix sequence.
 pub fn pending_completions(state: &AppState) -> Vec<(String, String)> {

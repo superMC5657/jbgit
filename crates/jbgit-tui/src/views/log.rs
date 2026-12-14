@@ -22,9 +22,66 @@ use crate::views::{
 };
 use crate::widgets::PillBadgeBar;
 use crate::widgets::pill_badge::layout_pills;
+use crate::widgets::splitter::SplitterLayout;
 
 /// Width of the collapsed Branches stripe (`ExpandStripeButton`).
 pub const STRIPE_WIDTH: u16 = 2;
+
+/// Horizontal pane geometry shared by rendering and focus routing.
+struct LogColumns {
+    branches_stripe: Option<Rect>,
+    left_split: Option<SplitterLayout>,
+    dock_split: Option<SplitterLayout>,
+    right_split: SplitterLayout,
+}
+
+impl LogColumns {
+    fn new(state: &AppState, area: Rect) -> Self {
+        let split = |area, id| state.splitters.split(area, id, SplitAxis::Horizontal);
+        let left_split = (!state.log.branches.is_collapsed(area.width))
+            .then(|| split(area, SplitterId::LogLeftHorizontal));
+        let (branches_stripe, center_and_right) = match left_split {
+            Some(left) if !left.collapsed => (None, left.second),
+            Some(left) => (None, left.first),
+            None => {
+                let w = STRIPE_WIDTH.min(area.width);
+                (
+                    Some(Rect::new(area.x, area.y, w, area.height)),
+                    Rect::new(area.x + w, area.y, area.width - w, area.height),
+                )
+            }
+        };
+        let dock_split = (state.log.details.diff_preview
+            && state.log.details.diff_dock == DiffPreviewDock::Right)
+            .then(|| split(center_and_right, SplitterId::LogDiffRightHorizontal));
+        let center_and_right = dock_split.map_or(center_and_right, |dock| dock.first);
+        Self {
+            branches_stripe,
+            left_split,
+            dock_split,
+            right_split: split(center_and_right, SplitterId::LogRightHorizontal),
+        }
+    }
+}
+
+/// Horizontal collapse depends on width, not on the eventual footer height.
+pub(crate) fn log_column_is_visible(state: &AppState, pane: PaneId) -> bool {
+    if state.log.details.diff.zoomed {
+        return pane == PaneId::LogDetailsDiff;
+    }
+    let columns = LogColumns::new(state, Rect::new(0, 0, state.terminal_area.width, 1));
+    match pane {
+        PaneId::LogBranchesTree => columns.left_split.is_some_and(|s| !s.collapsed),
+        PaneId::LogChangesTree => !columns.right_split.collapsed,
+        PaneId::LogDetailsDiff => {
+            !columns.right_split.collapsed
+                || columns.dock_split.is_some_and(|s| !s.collapsed)
+                || (state.log.details.diff_preview
+                    && state.log.details.diff_dock == DiffPreviewDock::Bottom)
+        }
+        _ => true,
+    }
+}
 
 pub fn render_log_tab(
     frame: &mut Frame<'_>,
@@ -66,34 +123,17 @@ pub fn render_log_tab(
         }
     }
 
-    let collapsed = state.log.branches.is_collapsed(state.terminal_area.width);
-    let mut mid_right_area = if collapsed {
-        let stripe_w = STRIPE_WIDTH.min(main_area.width);
-        render_branches_stripe(
-            frame,
-            Rect::new(main_area.x, main_area.y, stripe_w, main_area.height),
-            ctx,
-        );
-        Rect::new(
-            main_area.x + stripe_w,
-            main_area.y,
-            main_area.width - stripe_w,
-            main_area.height,
-        )
-    } else {
-        let left_split = state.splitters.split(
-            main_area,
-            SplitterId::LogLeftHorizontal,
-            SplitAxis::Horizontal,
-        );
+    let columns = LogColumns::new(state, main_area);
+    if let Some(stripe) = columns.branches_stripe {
+        render_branches_stripe(frame, stripe, ctx);
+    }
+    if let Some(left_split) = columns.left_split {
         ctx.record_splitter_container(
             SplitterId::LogLeftHorizontal,
             SplitAxis::Horizontal,
             left_split.container,
         );
-        if left_split.collapsed {
-            left_split.first
-        } else {
+        if !left_split.collapsed {
             render_branches_pane(frame, left_split.first, state, ctx);
             render_splitter_divider(
                 frame,
@@ -102,23 +142,16 @@ pub fn render_log_tab(
                 SplitAxis::Horizontal,
                 ctx,
             );
-            left_split.second
         }
-    };
+    }
 
-    let mut right_diff_area: Option<Rect> = None;
-    if state.log.details.diff_preview && state.log.details.diff_dock == DiffPreviewDock::Right {
-        let dock_split = state.splitters.split(
-            mid_right_area,
-            SplitterId::LogDiffRightHorizontal,
-            SplitAxis::Horizontal,
-        );
+    let mut right_diff_area = None;
+    if let Some(dock_split) = columns.dock_split {
         ctx.record_splitter_container(
             SplitterId::LogDiffRightHorizontal,
             SplitAxis::Horizontal,
             dock_split.container,
         );
-        mid_right_area = dock_split.first;
         if !dock_split.collapsed {
             render_splitter_divider(
                 frame,
@@ -131,11 +164,7 @@ pub fn render_log_tab(
         }
     }
 
-    let right_split = state.splitters.split(
-        mid_right_area,
-        SplitterId::LogRightHorizontal,
-        SplitAxis::Horizontal,
-    );
+    let right_split = columns.right_split;
     ctx.record_splitter_container(
         SplitterId::LogRightHorizontal,
         SplitAxis::Horizontal,

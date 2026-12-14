@@ -8,6 +8,7 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::app::{AppState, PopupKind, RenderContext};
 use crate::hit_test::HitTarget;
+use crate::keymap::{KeyAction, help::shortcuts_help_hint};
 use crate::log_view::FilterField;
 use crate::syntax::render_diff_line_spans_with_tab;
 use crate::views::palette_preview::render_palette_preview;
@@ -41,21 +42,10 @@ pub(super) fn render_floating_popup(
     };
     let title = match kind {
         PopupKind::ShortcutsHelp => {
-            if ctx.i18n.is_none() {
-                " Keyboard & Mouse Shortcuts (Esc to close) ".to_string()
-            } else {
-                let t = ctx.t_hints(
-                    "help.shortcuts_title",
-                    &ctx.hints(&[
-                        crate::config::KeymapScope::Menu,
-                        crate::config::KeymapScope::TextInput,
-                        crate::config::KeymapScope::Modal,
-                    ])
-                    .key("confirm", crate::keymap::KeyAction::Confirm)
-                    .key("close", crate::keymap::KeyAction::Cancel),
-                );
-                format!(" {t} ")
-            }
+            let t = ctx.i18n.map_or("Shortcuts & Command Palette", |i| {
+                i.t("help.shortcuts_title")
+            });
+            format!(" {t} ")
         }
         PopupKind::BranchesQuickView => format!(" {} ", ctx.t("view.branches_popup.title")),
         PopupKind::PalettePreview => ctx.t("popup.palette_title").to_string(),
@@ -199,9 +189,15 @@ fn render_shortcuts_help_popup(
     let foot_rect = Rect::new(inner.x, inner.y + inner.height - 1, inner.width, 1);
 
     let prompt_prefix = " > ";
-    let esc_hint = " [Esc] ";
+    let hint = |actions: &[KeyAction]| shortcuts_help_hint(&state.config.keymap, actions);
+    let confirm_key = hint(&[KeyAction::Confirm, KeyAction::TextConfirm]);
+    let cancel_key = hint(&[KeyAction::Cancel, KeyAction::TextCancel]);
+    let close = format!(
+        " [{}] ",
+        cancel_key.unwrap_or_else(|| ctx.t("help.close_button"))
+    );
     let avail_query_w =
-        (inner.width as usize).saturating_sub(prompt_prefix.width() + esc_hint.width() + 2);
+        (inner.width as usize).saturating_sub(prompt_prefix.width() + close.width() + 2);
     let mut search_spans: Vec<Span<'_>> = vec![Span::styled(
         prompt_prefix,
         Style::default()
@@ -235,7 +231,7 @@ fn render_shortcuts_help_popup(
                 .bg(ctx.theme.bg_panel),
         ));
     }
-    let search_gap = (inner.width as usize).saturating_sub(used_search_w + esc_hint.width());
+    let search_gap = (inner.width as usize).saturating_sub(used_search_w + close.width());
     if search_gap > 0 {
         search_spans.push(Span::styled(
             " ".repeat(search_gap),
@@ -243,7 +239,7 @@ fn render_shortcuts_help_popup(
         ));
     }
     search_spans.push(Span::styled(
-        esc_hint,
+        close.as_str(),
         Style::default()
             .fg(ctx.theme.fg_muted)
             .bg(ctx.theme.bg_panel),
@@ -252,7 +248,7 @@ fn render_shortcuts_help_popup(
         Paragraph::new(Line::from(search_spans)).style(Style::default().bg(ctx.theme.bg_panel)),
         search_rect,
     );
-    crate::views::register_right_esc_cancel(ctx, search_rect, esc_hint, z + 2);
+    crate::views::register_right_esc_cancel(ctx, search_rect, &close, z + 2);
 
     frame.render_widget(
         Paragraph::new(Line::from(Span::styled(
@@ -353,11 +349,18 @@ fn render_shortcuts_help_popup(
                     } else {
                         String::new()
                     };
-                    let enter_tag = if is_sel && run.is_some() && !unavailable {
-                        " ↵ "
+                    let confirm_tag = if is_sel && run.is_some() && !unavailable {
+                        confirm_key.map(|key| {
+                            if key == "Enter" {
+                                " ↵ ".to_owned()
+                            } else {
+                                format!(" [{key}] ")
+                            }
+                        })
                     } else {
-                        "  "
+                        None
                     };
+                    let enter_tag = confirm_tag.as_deref().unwrap_or("  ");
                     let left_fixed = 2 + key_badge.width() + pad_after;
                     let right_w = right_scope.width() + enter_tag.width();
                     let desc_budget = (inner.width as usize).saturating_sub(left_fixed + right_w);
@@ -390,7 +393,7 @@ fn render_shortcuts_help_popup(
                         ));
                     }
                     row_spans.push(Span::styled(
-                        enter_tag,
+                        enter_tag.to_owned(),
                         Style::default()
                             .fg(ctx.theme.fg_accent_link)
                             .bg(row_bg)
@@ -427,58 +430,37 @@ fn render_shortcuts_help_popup(
         );
     }
 
-    let km = &state.config.keymap;
-    // Plain letters (including j/k) are search text here, not modal navigation.
-    let move_keys = km.hint_keys_joined(
-        &[crate::config::KeymapScope::TextInput],
-        &[
-            crate::keymap::KeyAction::TextMoveUp,
-            crate::keymap::KeyAction::TextMoveDown,
-        ],
-        "/",
-    );
-    let page_keys = km.hint_keys_joined(
-        &[crate::config::KeymapScope::Modal],
-        &[
-            crate::keymap::KeyAction::PageUp,
-            crate::keymap::KeyAction::PageDown,
-        ],
-        "/",
-    );
-    let confirm_key = km.hint_key(
-        &[crate::config::KeymapScope::Modal],
-        &crate::keymap::KeyAction::Confirm,
-    );
-    let clear_key = km.hint_key(
-        &[crate::config::KeymapScope::TextInput],
-        &crate::keymap::KeyAction::TextClearLine,
-    );
-    let help_key = km.hint_key(
-        &[crate::config::KeymapScope::Global],
-        &crate::keymap::KeyAction::Help,
-    );
-    let cancel_key = km.hint_key(
-        &[crate::config::KeymapScope::Modal],
-        &crate::keymap::KeyAction::Cancel,
-    );
-    let footer_key = if unavailable {
-        "help.footer_unavailable"
-    } else if selected_run.is_none() {
-        "help.footer_search"
-    } else {
-        "help.footer_hint"
-    };
-    let foot_text = state.i18n.t_fmt(
-        footer_key,
-        &[
-            ("move", &move_keys),
-            ("page", &page_keys),
-            ("confirm", &confirm_key),
-            ("clear", &clear_key),
-            ("help", &help_key),
-            ("cancel", &cancel_key),
-        ],
-    );
+    let mut hints = Vec::new();
+    if unavailable {
+        hints.push(ctx.t("help.footer_unavailable").to_owned());
+    }
+    if rows.iter().any(crate::keymap::HelpRow::is_selectable) {
+        let keys = [
+            hint(&[KeyAction::CursorUp, KeyAction::TextMoveUp]),
+            hint(&[KeyAction::CursorDown, KeyAction::TextMoveDown]),
+            hint(&[KeyAction::PageUp]),
+            hint(&[KeyAction::PageDown]),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join("/");
+        hints.push(if keys.is_empty() {
+            ctx.t("help.footer_select_mouse").to_owned()
+        } else {
+            ctx.t_fmt("help.footer_select", &[("keys", &keys)])
+        });
+    }
+    if let Some(key) = confirm_key.filter(|_| selected_run.is_some() && !unavailable) {
+        hints.push(ctx.t_fmt("help.footer_run", &[("key", key)]));
+    }
+    if let Some(key) = hint(&[KeyAction::TextClearLine]) {
+        hints.push(ctx.t_fmt("help.footer_clear", &[("key", key)]));
+    }
+    if let Some(key) = cancel_key {
+        hints.push(ctx.t_fmt("help.footer_close", &[("key", key)]));
+    }
+    let foot_text = hints.join(" · ");
     let foot_line = Line::from(Span::styled(
         truncate_display_width(&format!(" {foot_text}"), inner.width as usize),
         Style::default()

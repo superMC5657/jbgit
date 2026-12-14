@@ -3788,3 +3788,36 @@ fn header_status_notice_truncates_without_hiding_right_buttons_and_styles_errors
     );
     assert!(ts.state().notification.is_none());
 }
+
+#[test]
+fn palette_hints_reflect_menu_overrides_and_ignore_unbound_keys() {
+    let mut ts = TestSession::with_snapshot(snapshot());
+    let bindings: KeymapConfigOverlay = toml::from_str(
+        r#"
+[menu]
+prepend_keymap = [
+    { on = "<Up>", run = "noop" },
+    { on = "<F6>", run = "cursor_up" },
+    { on = "<F7>", run = "cursor_down" },
+    { on = "<Enter>", run = "noop" },
+    { on = "<F10>", run = "confirm" },
+    { on = "<Esc>", run = "noop" },
+    { on = "<F9>", run = "cancel" },
+]
+"#,
+    )
+    .unwrap();
+    ts.state_mut().config.keymap.merge_overlay(&bindings);
+    ts.send_key(KeyCode::Char('?'), KeyModifiers::SHIFT);
+    ts.type_str("tab_");
+    let text = screen_text(&ts.render(125, 40));
+    assert!(text.contains("F6/F7"), "{text}");
+    assert!(text.contains("F10 Run"), "{text}");
+    assert!(text.contains("[F9]"), "{text}");
+    assert!(!text.contains("[Esc]"), "{text}");
+    ts.send_key(KeyCode::Enter, KeyModifiers::NONE);
+    assert!(!ts.state().modal_stack.is_empty());
+    ts.send_key(KeyCode::F(7), KeyModifiers::NONE);
+    ts.send_key(KeyCode::F(10), KeyModifiers::NONE);
+    assert_eq!(ts.state().active_tab, WorkspaceTab::Log);
+}

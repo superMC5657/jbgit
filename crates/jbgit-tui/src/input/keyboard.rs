@@ -503,7 +503,6 @@ fn route_modal_key(key: KeyEvent, state: &AppState) -> Vec<Action> {
 fn route_shortcuts_help_key(key: &KeyEvent, state: &AppState) -> Vec<Action> {
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     let alt = key.modifiers.contains(KeyModifiers::ALT);
-    let is_plain_char = !ctrl && !alt && matches!(key.code, KeyCode::Char(_));
     let (query, selected) = match state.modal_stack.last() {
         Some(ModalLayer::ShortcutsHelp { query, selected }) => (query.clone(), *selected),
         _ => return Vec::new(),
@@ -518,29 +517,7 @@ fn route_shortcuts_help_key(key: &KeyEvent, state: &AppState) -> Vec<Action> {
         return vec![Action::PopModal];
     }
 
-    let matched = state.config.keymap.match_key_in_scopes(
-        &[
-            KeymapScope::Menu,
-            KeymapScope::TextInput,
-            KeymapScope::Modal,
-        ],
-        key,
-        |a| match a {
-            KeyAction::Cancel
-            | KeyAction::TextCancel
-            | KeyAction::Confirm
-            | KeyAction::TextConfirm
-            | KeyAction::CursorUp
-            | KeyAction::TextMoveUp
-            | KeyAction::CursorDown
-            | KeyAction::TextMoveDown
-            | KeyAction::PageUp
-            | KeyAction::PageDown
-            | KeyAction::TextClearLine
-            | KeyAction::TextBackspace => !is_plain_char,
-            _ => false,
-        },
-    );
+    let matched = crate::keymap::help::shortcuts_help_action(&state.config.keymap, key);
 
     match matched {
         Some(KeyAction::Cancel | KeyAction::TextCancel | KeyAction::Help) => vec![Action::PopModal],
