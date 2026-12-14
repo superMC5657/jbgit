@@ -11,6 +11,7 @@ use unicode_width::UnicodeWidthStr;
 use crate::app::{Action, AppState, ModalLayer, Notification, RenderContext};
 use crate::config::KeymapScope;
 use crate::hit_test::{GraphHitKind, HitTarget};
+use crate::input::menus::{ContextMenuKeyHint, context_menu_key_hint};
 use crate::keymap::actions::{is_action_applicable, is_amend_diff};
 use crate::keymap::catalog::{self, ContextMode};
 use crate::keymap::resolve::{
@@ -593,20 +594,22 @@ fn add_compare_hint(state: &AppState, seen: &mut Vec<KeyAction>, pills: &mut Vec
 fn menu_hint_key(
     state: &AppState,
     actions: &[KeyAction],
-    validate: impl Fn(&[Action]) -> bool,
+    kind: ContextMenuKeyHint,
 ) -> Option<String> {
     routed_hint_key(
         &state.config.keymap,
         &[KeymapScope::Menu, KeymapScope::Modal],
         actions,
-        |key| validate(&crate::input::route_key(key, state)),
+        |key| context_menu_key_hint(&key, state) == Some(kind),
     )
 }
 
 fn menu_close_key(state: &AppState) -> Option<String> {
-    menu_hint_key(state, &[KeyAction::Cancel, KeyAction::NavLeft], |actions| {
-        matches!(actions, [Action::PopModal])
-    })
+    menu_hint_key(
+        state,
+        &[KeyAction::Cancel, KeyAction::NavLeft],
+        ContextMenuKeyHint::Close,
+    )
 }
 
 fn foreground_footer_hints(state: &AppState) -> Option<FooterHints> {
@@ -622,19 +625,14 @@ fn foreground_footer_hints(state: &AppState) -> Option<FooterHints> {
         ModalLayer::ContextMenu { .. } => {
             add(menu_close_key(state), "view.footer.pill.close_overlay");
             add(
-                menu_hint_key(state, &[Confirm, ModalToggle, NavRight], |actions| {
-                    matches!(
-                        actions,
-                        [Action::OpenSubmenu { .. }] | [Action::PopContextMenus, ..]
-                    )
-                }),
+                menu_hint_key(
+                    state,
+                    &[Confirm, ModalToggle, NavRight],
+                    ContextMenuKeyHint::Choose,
+                ),
                 "view.footer.pill.choose_option",
             );
-            let moving = |run| {
-                menu_hint_key(state, &[run], |actions| {
-                    matches!(actions, [Action::ContextMenuSetSelected { .. }])
-                })
-            };
+            let moving = |run| menu_hint_key(state, &[run], ContextMenuKeyHint::Move);
             add(
                 hint_pair(moving(CursorUp), moving(CursorDown)),
                 "view.footer.pill.move_option",

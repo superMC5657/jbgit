@@ -39,9 +39,10 @@ fn commit_ref_items(state: &AppState, target: Oid, refs: &[RefInfo]) -> Vec<Cont
     let mut inline = Vec::new();
     let mut more = Vec::new();
     for tags in [false, true] {
-        for (i, r) in refs
+        for (i, (ref_index, r)) in refs
             .iter()
-            .filter(|r| r.target_oid == target && (r.kind == RefKind::Tag) == tags)
+            .enumerate()
+            .filter(|(_, r)| r.target_oid == target && (r.kind == RefKind::Tag) == tags)
             .enumerate()
         {
             let label_key = if tags {
@@ -73,6 +74,7 @@ fn commit_ref_items(state: &AppState, target: Oid, refs: &[RefInfo]) -> Vec<Cont
                         name: r.name.clone(),
                         kind: r.kind,
                         target,
+                        ref_index,
                     },
                     ..ContextMenuItem::submenu(label, None, Vec::new()).icon(icon)
                 });

@@ -258,6 +258,8 @@ pub enum ContextMenuEntryKind {
         name: String,
         kind: jbgit_core::RefKind,
         target: Oid,
+        /// Original snapshot index; lets a hint validate this ref without a scan.
+        ref_index: usize,
     },
     /// `├─────┤` group divider (never selectable).
     Separator,

@@ -103,7 +103,7 @@ pub(crate) fn route_diff_search_editing_key(
     }
 }
 
-fn route_global_priority_key(key: &KeyEvent, state: &AppState) -> Option<Action> {
+pub(super) fn route_global_priority_key(key: &KeyEvent, state: &AppState) -> Option<Action> {
     let km = &state.config.keymap;
     if km.matches_action_in_scopes(&[KeymapScope::Global], key, &KeyAction::ForceQuit) {
         return Some(Action::Quit);

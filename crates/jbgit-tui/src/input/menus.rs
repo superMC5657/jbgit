@@ -59,6 +59,15 @@ pub(crate) fn ongoing_button_actions(state: &AppState, btn: OngoingButton) -> Ve
     }
 }
 
+fn ref_identity_matches(
+    r: &jbgit_core::RefInfo,
+    name: &str,
+    kind: jbgit_core::RefKind,
+    target: jbgit_core::Oid,
+) -> bool {
+    r.kind == kind && r.target_oid == target && r.name == name
+}
+
 /// Activates item `idx` of the topmost context menu (pure read).
 pub fn activate_top_menu_item(state: &AppState, idx: usize) -> Vec<Action> {
     let Some(ModalLayer::ContextMenu {
@@ -93,11 +102,16 @@ pub fn activate_top_menu_item(state: &AppState, idx: usize) -> Vec<Action> {
     match &item.kind {
         ContextMenuEntryKind::Separator => Vec::new(),
         ContextMenuEntryKind::Submenu(children) => open(children.clone()),
-        ContextMenuEntryKind::RefSubmenu { name, kind, target } => {
+        ContextMenuEntryKind::RefSubmenu {
+            name,
+            kind,
+            target,
+            ref_index,
+        } => {
             if state.repo_snapshot.as_ref().is_some_and(|snap| {
-                snap.refs
-                    .iter()
-                    .any(|r| r.kind == *kind && r.target_oid == *target && r.name == *name)
+                let matches =
+                    |r: &jbgit_core::RefInfo| ref_identity_matches(r, name, *kind, *target);
+                snap.refs.get(*ref_index).is_some_and(matches) || snap.refs.iter().any(matches)
             }) {
                 open(menus::branch_menu_items(state, name, *kind))
             } else {
@@ -137,6 +151,112 @@ fn activate_menu_shortcut(
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MenuKeyCommand {
+    Close,
+    Step(isize),
+    First,
+    Last,
+    Choose,
+    Ignore,
+    DeleteShortcut,
+}
+
+fn context_menu_command(
+    key: &KeyEvent,
+    state: &AppState,
+    items: &[ContextMenuItem],
+    selected: usize,
+) -> Option<MenuKeyCommand> {
+    let is_plain_char = !key
+        .modifiers
+        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+        && matches!(key.code, KeyCode::Char(_));
+    let matched = state.config.keymap.match_key_in_scopes(
+        &[KeymapScope::Menu, KeymapScope::Modal],
+        key,
+        |a| match a {
+            KeyAction::GotoTop | KeyAction::GotoBottom => !items.is_empty() && !is_plain_char,
+            KeyAction::CursorUp | KeyAction::CursorDown => !items.is_empty(),
+            KeyAction::Cancel
+            | KeyAction::NavLeft
+            | KeyAction::NavRight
+            | KeyAction::Confirm
+            | KeyAction::ModalToggle
+            | KeyAction::MenuDeleteShortcut => true,
+            _ => false,
+        },
+    );
+    Some(match matched? {
+        KeyAction::Cancel | KeyAction::NavLeft => MenuKeyCommand::Close,
+        KeyAction::CursorUp => MenuKeyCommand::Step(-1),
+        KeyAction::CursorDown => MenuKeyCommand::Step(1),
+        KeyAction::GotoTop => MenuKeyCommand::First,
+        KeyAction::GotoBottom => MenuKeyCommand::Last,
+        KeyAction::NavRight if !items.get(selected).is_some_and(ContextMenuItem::is_submenu) => {
+            MenuKeyCommand::Ignore
+        }
+        KeyAction::NavRight | KeyAction::Confirm | KeyAction::ModalToggle => MenuKeyCommand::Choose,
+        KeyAction::MenuDeleteShortcut => MenuKeyCommand::DeleteShortcut,
+        _ => return None,
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ContextMenuKeyHint {
+    Close,
+    Choose,
+    Move,
+}
+
+/// Resolve a footer key against the same matcher as input, without activating
+/// the item, cloning submenu rows, or scanning all refs during layout.
+pub(crate) fn context_menu_key_hint(
+    key: &KeyEvent,
+    state: &AppState,
+) -> Option<ContextMenuKeyHint> {
+    let Some(ModalLayer::ContextMenu {
+        items, selected, ..
+    }) = state.modal_stack.last()
+    else {
+        return None;
+    };
+    if super::keyboard::route_global_priority_key(key, state).is_some() {
+        return None;
+    }
+
+    match context_menu_command(key, state, items, *selected)? {
+        MenuKeyCommand::Close => Some(ContextMenuKeyHint::Close),
+        MenuKeyCommand::Step(_) | MenuKeyCommand::First | MenuKeyCommand::Last => {
+            Some(ContextMenuKeyHint::Move)
+        }
+        MenuKeyCommand::Choose => {
+            let item = items.get(*selected).filter(|i| i.is_enabled())?;
+            let available = match &item.kind {
+                ContextMenuEntryKind::Submenu(children) => !children.is_empty(),
+                ContextMenuEntryKind::RefSubmenu {
+                    name,
+                    kind,
+                    target,
+                    ref_index,
+                } => {
+                    // A refresh can reorder refs. Real activation looks up a
+                    // moved ref again; rendering must not scan on every frame.
+                    state
+                        .repo_snapshot
+                        .as_ref()
+                        .and_then(|snap| snap.refs.get(*ref_index))
+                        .is_some_and(|r| ref_identity_matches(r, name, *kind, *target))
+                }
+                ContextMenuEntryKind::Action(_) => true,
+                ContextMenuEntryKind::Separator => false,
+            };
+            available.then_some(ContextMenuKeyHint::Choose)
+        }
+        MenuKeyCommand::Ignore | MenuKeyCommand::DeleteShortcut => None,
+    }
+}
+
 pub fn route_context_menu_key(key: KeyEvent, state: &AppState) -> Vec<Action> {
     let Some(ModalLayer::ContextMenu {
         items,
@@ -149,72 +269,30 @@ pub fn route_context_menu_key(key: KeyEvent, state: &AppState) -> Vec<Action> {
     };
     let depth = *depth;
     let selected = *selected;
-    let is_plain_char = !key
-        .modifiers
-        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
-        && matches!(key.code, KeyCode::Char(_));
-    let matched = state.config.keymap.match_key_in_scopes(
-        &[
-            crate::config::KeymapScope::Menu,
-            crate::config::KeymapScope::Modal,
-        ],
-        &key,
-        |a| match a {
-            crate::keymap::KeyAction::GotoTop | crate::keymap::KeyAction::GotoBottom => {
-                !items.is_empty() && !is_plain_char
-            }
-            crate::keymap::KeyAction::CursorUp | crate::keymap::KeyAction::CursorDown => {
-                !items.is_empty()
-            }
-            crate::keymap::KeyAction::Cancel
-            | crate::keymap::KeyAction::NavLeft
-            | crate::keymap::KeyAction::NavRight
-            | crate::keymap::KeyAction::Confirm
-            | crate::keymap::KeyAction::ModalToggle
-            | crate::keymap::KeyAction::MenuDeleteShortcut => true,
-            _ => false,
-        },
-    );
-    match matched {
-        Some(crate::keymap::KeyAction::Cancel | crate::keymap::KeyAction::NavLeft) => {
-            vec![Action::PopModal]
-        }
-        Some(crate::keymap::KeyAction::CursorUp) if !items.is_empty() => {
+    match context_menu_command(&key, state, items, selected) {
+        Some(MenuKeyCommand::Close) => vec![Action::PopModal],
+        Some(MenuKeyCommand::Step(delta)) => {
             let idx =
-                crate::nav::step_selectable(items, selected, -1, false, |i| !i.is_separator());
+                crate::nav::step_selectable(items, selected, delta, false, |i| !i.is_separator());
             vec![Action::ContextMenuSetSelected { depth, idx }]
         }
-        Some(crate::keymap::KeyAction::CursorDown) if !items.is_empty() => {
-            let idx = crate::nav::step_selectable(items, selected, 1, false, |i| !i.is_separator());
-            vec![Action::ContextMenuSetSelected { depth, idx }]
-        }
-        Some(crate::keymap::KeyAction::GotoTop) if !items.is_empty() => {
+        Some(MenuKeyCommand::First) => {
             let idx = items
                 .iter()
                 .position(|i| !i.is_separator())
                 .unwrap_or(selected);
             vec![Action::ContextMenuSetSelected { depth, idx }]
         }
-        Some(crate::keymap::KeyAction::GotoBottom) if !items.is_empty() => {
+        Some(MenuKeyCommand::Last) => {
             let idx = items
                 .iter()
                 .rposition(|i| !i.is_separator())
                 .unwrap_or(selected);
             vec![Action::ContextMenuSetSelected { depth, idx }]
         }
-        Some(crate::keymap::KeyAction::NavRight) => {
-            if items.get(selected).is_some_and(ContextMenuItem::is_submenu) {
-                activate_top_menu_item(state, selected)
-            } else {
-                Vec::new()
-            }
-        }
-        Some(crate::keymap::KeyAction::Confirm | crate::keymap::KeyAction::ModalToggle) => {
-            activate_top_menu_item(state, selected)
-        }
-        Some(crate::keymap::KeyAction::MenuDeleteShortcut) => {
-            activate_menu_shortcut(state, items, depth, "Del")
-        }
+        Some(MenuKeyCommand::Choose) => activate_top_menu_item(state, selected),
+        Some(MenuKeyCommand::DeleteShortcut) => activate_menu_shortcut(state, items, depth, "Del"),
+        Some(MenuKeyCommand::Ignore) => Vec::new(),
         _ => match key.code {
             KeyCode::F(n)
                 if (1..=12).contains(&n)

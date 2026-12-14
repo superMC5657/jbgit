@@ -3995,3 +3995,82 @@ prepend_keymap = [
     ts.send_key(KeyCode::F(7), KeyModifiers::NONE);
     assert_eq!(ts.state().focused_pane, PaneId::CommitChangesTree);
 }
+
+#[test]
+fn lazy_ref_menu_hints_check_the_selected_row_without_activating_it() {
+    use crate::input::menus::{ContextMenuKeyHint, context_menu_key_hint};
+
+    let mut snap = snapshot();
+    snap.refs
+        .extend((0..4).map(|i| super::local(&format!("attached-{i}"), 12)));
+    let mut ts = TestSession::with_snapshot(snap);
+    let bindings: KeymapConfigOverlay = toml::from_str(
+        r#"
+[menu]
+prepend_keymap = [
+    { on = "<Enter>", run = "noop" },
+    { on = "<F6>", run = "confirm" },
+    { on = "<C-c>", run = "confirm", show_hint = true },
+]
+"#,
+    )
+    .unwrap();
+    ts.state_mut().config.keymap.merge_overlay(&bindings);
+    ts.render(142, 30);
+    ts.send_key(KeyCode::Char('.'), KeyModifiers::NONE);
+    ts.send_key(KeyCode::Char('+'), KeyModifiers::NONE);
+
+    let confirm = KeyEvent::new(KeyCode::F(6), KeyModifiers::NONE);
+    let (items, _, depth) = super::top_menu(ts.state());
+    assert_eq!(depth, 1);
+    assert_eq!(items.len(), 1);
+    assert!(items[0].is_submenu());
+    for _ in 0..3 {
+        let footer = row_text(&ts.render(142, 30), 29);
+        assert!(
+            footer.contains("F6  Choose") && !footer.contains("Ctrl+C"),
+            "{footer}"
+        );
+        assert_eq!(super::top_menu(ts.state()).2, 1);
+    }
+    assert_eq!(
+        context_menu_key_hint(&confirm, ts.state()),
+        Some(ContextMenuKeyHint::Choose)
+    );
+    assert_eq!(
+        context_menu_key_hint(
+            &KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
+            ts.state()
+        ),
+        None
+    );
+    assert_eq!(
+        context_menu_key_hint(
+            &KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+            ts.state()
+        ),
+        None
+    );
+
+    // A refreshed snapshot may insert refs before the selected row. Hints
+    // don't scan to recover the index; explicit activation still validates
+    // and finds the same identity, never trusting the old position.
+    let snap = Arc::make_mut(ts.state_mut().repo_snapshot.as_mut().unwrap());
+    snap.refs.insert(0, super::local("unrelated", 5));
+    assert_eq!(context_menu_key_hint(&confirm, ts.state()), None);
+    let footer = row_text(&ts.render(142, 30), 29);
+    assert!(!footer.contains("Choose"), "{footer}");
+    ts.send_key(KeyCode::F(6), KeyModifiers::NONE);
+    let (items, _, depth) = super::top_menu(ts.state());
+    assert_eq!(depth, 2);
+    assert!(find_item(items, "Rename").is_enabled());
+    ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
+    let snap = Arc::make_mut(ts.state_mut().repo_snapshot.as_mut().unwrap());
+    snap.refs.retain(|r| r.name != "attached-3");
+    assert_eq!(context_menu_key_hint(&confirm, ts.state()), None);
+    assert!(matches!(
+        route_terminal_event(&Event::Key(confirm), ts.state()).as_slice(),
+        [Action::Notice(reason)] if reason == ts.state().i18n.t("menu.log.ref_changed")
+    ));
+    assert!(ts.take_git_ops().is_empty());
+}
