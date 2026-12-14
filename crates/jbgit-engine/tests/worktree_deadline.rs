@@ -33,19 +33,25 @@ async fn hanging_worktree_list_falls_back_without_blocking_snapshot() {
     })
     .await
     .expect("worktree command did not start");
-    tokio::time::pause();
-    tokio::time::advance(Duration::from_secs(3601)).await;
-    tokio::time::resume();
-    tokio::time::timeout(Duration::from_secs(2), async {
-        while let Some(event) = rx.recv().await {
-            if let EngineEvent::RepoSnapshotLoaded { epoch, snapshot } = event {
+    // The wrapper can write "started" before the worker registers its timeout.
+    // Advance repeatedly, keeping a real-time bound shorter than the wrapper's sleep.
+    let started = std::time::Instant::now();
+    loop {
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "worktree lookup blocked snapshot after its deadline"
+        );
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(11)).await;
+        tokio::time::resume();
+        match tokio::time::timeout(Duration::from_millis(20), rx.recv()).await {
+            Ok(Some(EngineEvent::RepoSnapshotLoaded { epoch, snapshot })) => {
                 assert_eq!(epoch, wanted);
                 assert_eq!(snapshot.worktrees.len(), 1);
                 return;
             }
+            Ok(None) => panic!("no snapshot received"),
+            _ => {}
         }
-        panic!("no snapshot received");
-    })
-    .await
-    .expect("worktree lookup blocked snapshot after its deadline");
+    }
 }
