@@ -28,6 +28,8 @@ pub struct CommitMessageEditor {
     scroll_vp: ScrollViewport,
     viewport_width: usize,
     viewport_height: usize,
+    // Keep the user's target cell across short rows, empty lines and wide glyphs.
+    preferred_col: Option<usize>,
     undo_stack: Vec<EditorSnapshot>,
     redo_stack: Vec<EditorSnapshot>,
 }
@@ -43,6 +45,7 @@ impl Default for CommitMessageEditor {
             scroll_vp: ScrollViewport::new(),
             viewport_width: 0,
             viewport_height: 0,
+            preferred_col: None,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
         }
@@ -53,14 +56,22 @@ impl CommitMessageEditor {
     /// Binds the latest rendered text-area dimensions and immediately clamps
     /// `scroll_row` so the cursor remains visible inside the viewport.
     pub fn bind_viewport(&mut self, width: usize, height: usize) {
+        if self.viewport_width != width {
+            self.preferred_col = None;
+        }
         self.viewport_width = width;
         self.viewport_height = height;
-        self.sync_scroll_to_cursor();
+        self.ensure_cursor_visible();
     }
 
     /// Recomputes and clamps `scroll_row` against the last known viewport dimensions
     /// so the visual cursor row always stays within `[scroll_row, scroll_row + viewport_height)`.
     pub fn sync_scroll_to_cursor(&mut self) {
+        self.preferred_col = None;
+        self.ensure_cursor_visible();
+    }
+
+    fn ensure_cursor_visible(&mut self) {
         if self.viewport_height == 0 {
             return;
         }
@@ -96,6 +107,7 @@ impl CommitMessageEditor {
     }
 
     pub fn clear(&mut self) {
+        self.preferred_col = None;
         if !self.is_empty() {
             self.push_undo();
         }
@@ -108,6 +120,7 @@ impl CommitMessageEditor {
     }
 
     pub fn select_all(&mut self) {
+        self.preferred_col = None;
         self.selected_all = !self.is_empty();
     }
 
@@ -348,25 +361,71 @@ impl CommitMessageEditor {
     }
 
     pub fn move_up(&mut self) {
-        self.selected_all = false;
-        if self.cursor_line > 0 {
-            self.cursor_line -= 1;
-            self.cursor_col = self
-                .cursor_col
-                .min(self.lines[self.cursor_line].chars().count());
-        }
-        self.sync_scroll_to_cursor();
+        self.move_vertical(-1);
     }
 
     pub fn move_down(&mut self) {
+        self.move_vertical(1);
+    }
+
+    fn move_vertical(&mut self, delta: isize) {
         self.selected_all = false;
-        if self.cursor_line + 1 < self.lines.len() {
-            self.cursor_line += 1;
-            self.cursor_col = self
-                .cursor_col
-                .min(self.lines[self.cursor_line].chars().count());
+        // Before the first render there is no known soft-wrap boundary.
+        let width = if self.viewport_width == 0 {
+            usize::MAX
+        } else {
+            self.viewport_width
+        };
+        let (rows, (row, col)) = self.visual_wrapped_lines(width);
+        let Some(target) = row.checked_add_signed(delta).filter(|&r| r < rows.len()) else {
+            return;
+        };
+        let goal = *self.preferred_col.get_or_insert(col);
+        self.set_visual_cursor(&rows, target, goal);
+    }
+
+    pub(super) fn place_cursor(&mut self, row: usize, col: usize) {
+        self.selected_all = false;
+        self.preferred_col = None;
+        let (rows, _) = self.visual_wrapped_lines(self.viewport_width);
+        if row >= rows.len() {
+            // A click below the draft should append, not replace the selected text.
+            self.set_visual_cursor(&rows, rows.len() - 1, usize::MAX);
+        } else {
+            self.set_visual_cursor(&rows, row, col);
         }
-        self.sync_scroll_to_cursor();
+    }
+
+    fn set_visual_cursor(&mut self, rows: &[WrappedEditorLine], row: usize, col: usize) {
+        let line = &rows[row];
+        let continues = rows
+            .get(row + 1)
+            .is_some_and(|next| next.logical_line == line.logical_line);
+        let mut cells = 0;
+        let mut offset = 0;
+        let mut last_glyph = 0;
+        for (i, ch) in line.text.chars().enumerate() {
+            let width = ch.width().unwrap_or(0);
+            if width > 0 {
+                last_glyph = i;
+            }
+            cells += width;
+            if cells > col {
+                // Both cells of a wide glyph resolve to its leading character.
+                break;
+            }
+            offset = i + 1;
+        }
+        // A soft-wrap boundary belongs to the next visual row. Stay on this
+        // row when a click or a vertical move lands in its trailing padding.
+        if continues {
+            offset = offset.min(last_glyph);
+        }
+        self.cursor_line = line.logical_line;
+        self.cursor_col = line.char_start + offset;
+        self.scroll_vp
+            .ensure_visible(row, rows.len(), self.viewport_height);
+        self.scroll_row = self.scroll_vp.offset();
     }
 
     pub fn move_home(&mut self) {
@@ -414,7 +473,7 @@ impl CommitMessageEditor {
             let mut placed_cursor = false;
 
             for (c_idx, ch) in line.chars().enumerate() {
-                let cw = ch.width().unwrap_or(0).max(1);
+                let cw = ch.width().unwrap_or(0);
                 if seg_w + cw > width && !seg.is_empty() {
                     if l_idx == self.cursor_line
                         && !placed_cursor
@@ -458,5 +517,49 @@ impl CommitMessageEditor {
         }
 
         (out, cursor_vis)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn commit_editor_vertical_goal_survives_short_rows_and_blank_lines() {
+        let mut ed = CommitMessageEditor::default();
+        ed.bind_viewport(5, 2);
+        ed.set_text("abcd中X\n\n1234");
+        for (line, col) in [(1, 0), (0, 6), (0, 3)] {
+            ed.move_up();
+            ed.bind_viewport(5, 2);
+            assert_eq!((ed.cursor_line, ed.cursor_col), (line, col));
+        }
+        // 中 wraps before the final empty cell of the first row. The caret
+        // must stay on the first row, rather than jumping back to the second.
+        assert_eq!(ed.scroll_row, 0);
+        for _ in 0..3 {
+            ed.move_down();
+        }
+        assert_eq!((ed.cursor_line, ed.cursor_col), (2, 4));
+        ed.place_cursor(1, 1);
+        assert_eq!((ed.cursor_line, ed.cursor_col), (0, 4));
+        ed.move_up();
+        assert_eq!((ed.cursor_line, ed.cursor_col), (0, 0));
+    }
+
+    #[test]
+    fn commit_editor_click_below_selected_draft_appends_without_replacing() {
+        let mut ed = CommitMessageEditor::default();
+        ed.bind_viewport(6, 5);
+        ed.set_text("123456\n目标");
+        ed.select_all();
+        ed.place_cursor(4, 0);
+        ed.insert_char('!');
+        assert_eq!(ed.text(), "123456\n目标!");
+        ed.move_up();
+        assert_eq!((ed.cursor_line, ed.cursor_col), (0, 5));
+        ed.bind_viewport(4, 5);
+        ed.move_down();
+        assert_eq!((ed.cursor_line, ed.cursor_col), (1, 0));
     }
 }

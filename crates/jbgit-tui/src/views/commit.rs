@@ -881,6 +881,15 @@ fn render_commit_message_editor(
     for vis_y in 0..h {
         let row_idx = scroll + vis_y;
         let line_rect = Rect::new(text_area.x, text_area.y + vis_y as u16, text_area.width, 1);
+        // Register the row actually shown, including the scroll offset but not the ruler.
+        ctx.hit_registry.register(
+            line_rect,
+            3,
+            HitTarget::CommitEditorLine {
+                visual_row: row_idx,
+                text_x: line_rect.x + 1,
+            },
+        );
         let lead = if focused {
             Span::styled("▏", Style::default().fg(ctx.theme.border_focused))
         } else {

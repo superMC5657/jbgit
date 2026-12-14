@@ -735,6 +735,7 @@ impl ClickRecord {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EditorMoveKind {
+    ToVisualCell { row: usize, col: usize },
     Left,
     Right,
     Up,

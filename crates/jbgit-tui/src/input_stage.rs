@@ -224,6 +224,13 @@ pub(crate) fn route_stage_left_click(
             Action::FocusPane(PaneId::CommitDiffPreview),
         ]),
         HitTarget::CommitEditorArea => Ok(vec![Action::CommitEditorFocusBody]),
+        HitTarget::CommitEditorLine { visual_row, text_x } => Ok(vec![
+            Action::CommitEditorFocusBody,
+            Action::CommitEditorMove(EditorMoveKind::ToVisualCell {
+                row: visual_row,
+                col: usize::from(col.saturating_sub(text_x)),
+            }),
+        ]),
         HitTarget::CommitOption(kind) => Ok(match kind {
             CommitOptionKind::Amend => vec![Action::CommitToggleAmend],
             CommitOptionKind::Signoff => vec![Action::CommitToggleSignoff],

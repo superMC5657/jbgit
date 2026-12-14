@@ -1474,6 +1474,87 @@ fn console_output_detail_navigation_keys_work() {
 }
 
 #[test]
+fn commit_editor_click_cancels_selection_and_places_caret_at_wide_glyph() {
+    use crate::hit_test::HitTarget;
+
+    let mut ts = TestSession::with_snapshot(super::snapshot());
+    ts.dispatch(Action::SwitchTab(WorkspaceTab::Commit));
+    ts.dispatch(Action::FocusPane(PaneId::CommitMessageEditor));
+    ts.dispatch(Action::CommitEditorPaste("a目标z".into()));
+    ts.send_key(KeyCode::Char('a'), KeyModifiers::CONTROL);
+    let buf = ts.render(140, 50);
+    let rect = ts.region_of(|t| matches!(t, HitTarget::CommitEditorArea));
+    assert_eq!(buf[(rect.x + 4, rect.y + 1)].symbol(), "标");
+    // Click the trailing cell of 标. Insertion must keep the entire draft.
+    ts.send_mouse(
+        MouseEventKind::Down(MouseButton::Left),
+        rect.x + 5,
+        rect.y + 1,
+    );
+    assert!(!ts.state().stage_workbench.editor().selected_all);
+    ts.send_key(KeyCode::Char('X'), KeyModifiers::NONE);
+    assert_eq!(ts.state().stage_workbench.editor().text(), "a目X标z");
+    ts.send_key(KeyCode::Char('z'), KeyModifiers::CONTROL);
+    let editor = ts.state().stage_workbench.editor();
+    assert_eq!(editor.text(), "a目标z");
+    assert_eq!(editor.cursor_col, 2);
+
+    // A plain click transfers focus from author input and targets the body.
+    ts.dispatch(Action::CommitFocusAuthorInput);
+    let _ = ts.render(140, 50);
+    let rect = ts.region_of(|t| matches!(t, HitTarget::CommitEditorArea));
+    ts.send_mouse(
+        MouseEventKind::Down(MouseButton::Left),
+        rect.x + 2,
+        rect.y + 1,
+    );
+    assert!(!ts.state().stage_workbench.editing_author());
+    assert_eq!(ts.state().focused_pane, PaneId::CommitMessageEditor);
+    ts.send_key(KeyCode::Char('Y'), KeyModifiers::NONE);
+    assert_eq!(ts.state().stage_workbench.editor().text(), "aY目标z");
+    assert!(ts.take_git_ops().is_empty());
+}
+
+#[test]
+fn commit_editor_click_and_arrows_follow_wrapped_scrolled_rows() {
+    use crate::hit_test::HitTarget;
+
+    let mut ts = TestSession::with_snapshot(super::snapshot());
+    ts.dispatch(Action::SwitchTab(WorkspaceTab::Commit));
+    ts.dispatch(Action::FocusPane(PaneId::CommitMessageEditor));
+    let _ = ts.render(140, 50);
+    let rect = ts.region_of(|t| matches!(t, HitTarget::CommitEditorArea));
+    let width = usize::from(rect.width - 2);
+    let height = usize::from(rect.height - 1);
+    let draft = "x".repeat(width * (height + 1) + 3);
+    ts.dispatch(Action::CommitEditorPaste(draft.clone()));
+    let _ = ts.render(140, 50);
+    assert_eq!(ts.state().stage_workbench.editor().scroll_row, 2);
+
+    ts.send_mouse(
+        MouseEventKind::Down(MouseButton::Left),
+        rect.x + 3,
+        rect.y + 1,
+    );
+    assert_eq!(
+        ts.state().stage_workbench.editor().cursor_col,
+        width * 2 + 2
+    );
+    ts.send_key(KeyCode::Up, KeyModifiers::NONE);
+    let editor = ts.state().stage_workbench.editor();
+    assert_eq!((editor.scroll_row, editor.cursor_col), (1, width + 2));
+    ts.send_key(KeyCode::Down, KeyModifiers::NONE);
+    ts.send_key(KeyCode::Enter, KeyModifiers::NONE);
+    let editor = ts.state().stage_workbench.editor();
+    assert_eq!(editor.lines[0].len(), width * 2 + 2);
+    assert_eq!((editor.cursor_line, editor.cursor_col), (1, 0));
+    ts.send_key(KeyCode::Char('z'), KeyModifiers::CONTROL);
+    let editor = ts.state().stage_workbench.editor();
+    assert_eq!(editor.text(), draft);
+    assert_eq!(editor.cursor_col, width * 2 + 2);
+}
+
+#[test]
 fn test_split_editor_command_quotes_and_windows_paths() {
     assert_eq!(
         split_editor_command("nvim"),

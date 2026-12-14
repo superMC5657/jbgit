@@ -2893,6 +2893,7 @@ impl CommitWorkbench {
                 self.mark_draft_dirty(ctx.now);
             }
             Action::CommitEditorMove(kind) => match kind {
+                EditorMoveKind::ToVisualCell { row, col } => self.editor.place_cursor(*row, *col),
                 EditorMoveKind::Left => self.editor.move_left(),
                 EditorMoveKind::Right => self.editor.move_right(),
                 EditorMoveKind::Up => self.editor.move_up(),

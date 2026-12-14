@@ -339,6 +339,10 @@ pub enum HitTarget {
         staged_range_idx: Option<usize>,
     },
     CommitEditorArea,
+    CommitEditorLine {
+        visual_row: usize,
+        text_x: u16,
+    },
     CommitOption(CommitOptionKind),
     CommitButton {
         and_push: bool,
@@ -481,6 +485,7 @@ impl HitTarget {
                 | HitTarget::DetailsArea
                 | HitTarget::DiffArea
                 | HitTarget::CommitEditorArea
+                | HitTarget::CommitEditorLine { .. }
                 | HitTarget::ConsoleOutputArea
                 | HitTarget::StageDiffLine { .. }
                 | HitTarget::StageDiffGutter { .. }
