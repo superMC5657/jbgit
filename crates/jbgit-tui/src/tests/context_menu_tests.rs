@@ -1704,3 +1704,52 @@ prepend_keymap = [{ on = "<F8>", run = "stash_drop" }]
     assert_eq!(ts.state().focused_pane, PaneId::StashDiffPreview);
     assert!(ts.take_git_ops().is_empty());
 }
+
+#[test]
+fn keyboard_menu_never_rewrites_head_when_only_an_older_commit_is_marked() {
+    let mut ts = TestSession::with_snapshot(snapshot());
+    ts.render(140, 40);
+    ts.send_key(KeyCode::Down, KeyModifiers::NONE);
+    ts.send_key(KeyCode::Char(' '), KeyModifiers::NONE);
+    ts.send_key(KeyCode::Up, KeyModifiers::CONTROL);
+    assert_eq!(ts.state().log.graph.selected_idx, 0);
+    assert_eq!(ts.state().selected_commits_oldest_first(), vec![oid(11)]);
+    let _ = ts.take_requests();
+    ts.send_key(KeyCode::Char('.'), KeyModifiers::NONE);
+    let (items, _, _) = top_menu(ts.state());
+    for label in ["Uncommit Head", "Reword Commit"] {
+        let item = find_item(items, label);
+        assert!(!item.is_enabled());
+        assert!(super::item_run_actions(item).is_empty());
+    }
+    for label in ["Checkout Revision", "New Branch Here"] {
+        assert!(find_item(items, label).shortcut.is_none());
+    }
+    assert!(matches!(
+        super::item_run_actions(find_item(items,"Browse Repository at Revision")).as_slice(),
+        [Action::OpenTreeBrowser {oid: target}] if *target == oid(11)
+    ));
+    assert!(
+        find_item(items, "Show Stats")
+            .label
+            .contains(&oid(11).short())
+    );
+    for key in ['u', 'w'] {
+        ts.send_key(KeyCode::Char(key), KeyModifiers::NONE);
+        assert_eq!(top_menu(ts.state()).2, 0);
+    }
+    ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
+    assert_eq!(ts.state().log.graph.selected_idx, 0);
+    assert_eq!(ts.state().log.graph.selected_rows_vec(), vec![1]);
+    assert_eq!(
+        ts.state().repo_snapshot.as_ref().unwrap().head_oid,
+        Some(oid(12))
+    );
+    assert!(!ts.take_requests().iter().any(|(req, _)| matches!(
+        req,
+        TaskRequest::RunGitOp { .. }
+            | TaskRequest::RunGitCli { .. }
+            | TaskRequest::StageTargets { .. }
+            | TaskRequest::UnstageTargets { .. }
+    )));
+}

@@ -93,7 +93,9 @@ pub fn log_commit_menu_items(state: &AppState) -> Vec<ContextMenuItem> {
     let Some(snap) = state.repo_snapshot.as_deref() else {
         return Vec::new();
     };
-    let Some(primary) = state.log_commit_at(log_menu_row(state)).cloned() else {
+    let primary_row = log_menu_row(state);
+    let cursor_on_target = primary_row == state.log.graph.selected_idx;
+    let Some(primary) = state.log_commit_at(primary_row).cloned() else {
         return Vec::new();
     };
     let oids = state.selected_commits_oldest_first();
@@ -133,7 +135,7 @@ pub fn log_commit_menu_items(state: &AppState) -> Vec<ContextMenuItem> {
         run(
             checkout_label,
             Some('c'),
-            checkout_sc.as_deref(),
+            checkout_sc.as_deref().filter(|_| cursor_on_target),
             op(GitOp::Checkout {
                 target: primary.oid.to_string(),
                 detach: true,
@@ -387,7 +389,7 @@ pub fn log_commit_menu_items(state: &AppState) -> Vec<ContextMenuItem> {
     items.push(ContextMenuItem::from_command(
         i18n.t("menu.log.uncommit"),
         Some('u'),
-        uncommit_sc.as_deref(),
+        uncommit_sc.as_deref().filter(|_| cursor_on_target),
         catalog::commit_uncommit(state),
     ));
     items.push(ContextMenuItem::separator());
@@ -398,7 +400,7 @@ pub fn log_commit_menu_items(state: &AppState) -> Vec<ContextMenuItem> {
         ContextMenuItem::from_command(
             reword_lbl,
             Some('w'),
-            reword_sc.as_deref(),
+            reword_sc.as_deref().filter(|_| cursor_on_target),
             catalog::commit_reword(state),
         )
         .icon("✎"),
@@ -546,7 +548,7 @@ pub fn log_commit_menu_items(state: &AppState) -> Vec<ContextMenuItem> {
         run(
             new_branch_lbl,
             Some('n'),
-            new_branch_sc.as_deref(),
+            new_branch_sc.as_deref().filter(|_| cursor_on_target),
             dialog(new_branch_dialog(
                 &primary.oid.to_string(),
                 &short,
@@ -752,62 +754,66 @@ pub fn log_commit_menu_items(state: &AppState) -> Vec<ContextMenuItem> {
             initial_query: String::new(),
         }],
     ));
-    items.push(run(
-        i18n.t("menu.log.go_to_child"),
-        None,
-        catalog::log_table_shortcut(state, &KeyAction::GotoChild).as_deref(),
-        vec![Action::GoToChild],
-    ));
-    items.push(run(
-        i18n.t("menu.log.go_to_parent"),
-        None,
-        catalog::log_table_shortcut(state, &KeyAction::GotoParent).as_deref(),
-        vec![Action::GoToParentSmart],
-    ));
-    items.push(run(
-        i18n.t("menu.log.maximize_commit_message"),
-        None,
-        catalog::shortcut_for_action(
-            state,
-            &[KeymapScope::Log],
-            &KeyAction::MaximizeCommitMessage,
-        )
-        .as_deref(),
-        vec![Action::OpenCommitMessageModal],
-    ));
+    if cursor_on_target {
+        items.push(run(
+            i18n.t("menu.log.go_to_child"),
+            None,
+            catalog::log_table_shortcut(state, &KeyAction::GotoChild).as_deref(),
+            vec![Action::GoToChild],
+        ));
+        items.push(run(
+            i18n.t("menu.log.go_to_parent"),
+            None,
+            catalog::log_table_shortcut(state, &KeyAction::GotoParent).as_deref(),
+            vec![Action::GoToParentSmart],
+        ));
+        items.push(run(
+            i18n.t("menu.log.maximize_commit_message"),
+            None,
+            catalog::shortcut_for_action(
+                state,
+                &[KeymapScope::Log],
+                &KeyAction::MaximizeCommitMessage,
+            )
+            .as_deref(),
+            vec![Action::OpenCommitMessageModal],
+        ));
+    }
     items.push(run(
         i18n.t("menu.log.show_reflog"),
         None,
         catalog::shortcut_for_action(state, &[KeymapScope::Log], &KeyAction::OpenReflog).as_deref(),
         vec![Action::OpenReflog("HEAD".to_string())],
     ));
-    // Fold / unfold at the selected commit: expanding wins when something
-    // hangs collapsed below it.
-    let expand = catalog::graph_expand_selected(state);
-    if expand.is_ok() {
-        items.push(ContextMenuItem::from_command(
-            i18n.t("menu.log.expand_linear_branch"),
-            Some('l'),
-            catalog::shortcut_for_action(
-                state,
-                &[KeymapScope::Log],
-                &KeyAction::ExpandLinearBranch,
-            )
-            .as_deref(),
-            expand,
-        ));
-    } else {
-        items.push(ContextMenuItem::from_command(
-            i18n.t("menu.log.collapse_linear_branch"),
-            Some('l'),
-            catalog::shortcut_for_action(
-                state,
-                &[KeymapScope::Log],
-                &KeyAction::CollapseLinearBranch,
-            )
-            .as_deref(),
-            catalog::graph_collapse_selected(state),
-        ));
+    if cursor_on_target {
+        // Fold / unfold at the selected commit: expanding wins when something
+        // hangs collapsed below it.
+        let expand = catalog::graph_expand_selected(state);
+        if expand.is_ok() {
+            items.push(ContextMenuItem::from_command(
+                i18n.t("menu.log.expand_linear_branch"),
+                Some('l'),
+                catalog::shortcut_for_action(
+                    state,
+                    &[KeymapScope::Log],
+                    &KeyAction::ExpandLinearBranch,
+                )
+                .as_deref(),
+                expand,
+            ));
+        } else {
+            items.push(ContextMenuItem::from_command(
+                i18n.t("menu.log.collapse_linear_branch"),
+                Some('l'),
+                catalog::shortcut_for_action(
+                    state,
+                    &[KeymapScope::Log],
+                    &KeyAction::CollapseLinearBranch,
+                )
+                .as_deref(),
+                catalog::graph_collapse_selected(state),
+            ));
+        }
     }
     items.push(ContextMenuItem::submenu(
         i18n.t("menu.log.filter"),

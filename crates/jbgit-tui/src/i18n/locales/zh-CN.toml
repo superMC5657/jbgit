@@ -129,6 +129,7 @@ cleanup_branches = "清理已合并分支…"
 toggle_multi = "勾选 / 取消多选"
 
 [menu.log]
+cursor_outside_selection = "请先将光标移到已勾选的提交"
 ref_changed = "引用已变更，请重新打开菜单。"
 show_stat = "查看提交统计 (git show --stat {short})"
 more_refs = "更多分支和标签 (+{count})"

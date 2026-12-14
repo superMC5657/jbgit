@@ -129,6 +129,7 @@ cleanup_branches = "Cleanup Branches…"
 toggle_multi = "Toggle Multi-Select"
 
 [menu.log]
+cursor_outside_selection = "Move the cursor to the marked commit first"
 ref_changed = "Reference changed. Reopen the menu."
 show_stat = "Show Stats (git show --stat {short})"
 more_refs = "More Branches and Tags (+{count})"

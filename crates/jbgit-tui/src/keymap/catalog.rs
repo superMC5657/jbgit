@@ -2135,16 +2135,14 @@ pub fn apply_patch_command(state: &AppState, clipboard: bool) -> CommandResult {
 /// `Browse Repository at Revision` for the selected (single) Log commit.
 pub fn browse_revision_command(state: &AppState) -> CommandResult {
     let i18n = &state.i18n;
-    let Some(commit) = state.log_commit_at(state.log.graph.selected_idx) else {
-        return Err(i18n.t("menu.log.drop_no_selection").to_string());
-    };
-    if state.selected_commits_oldest_first().len() > 1 {
-        return Err(i18n.t_fmt(
+    match state.selected_commits_oldest_first().as_slice() {
+        [oid] => Ok(vec![Action::OpenTreeBrowser { oid: *oid }]),
+        [] => Err(i18n.t("menu.log.drop_no_selection").to_string()),
+        _ => Err(i18n.t_fmt(
             "menu.log.need_single",
             &[("what", i18n.t("menu.log.browse_revision"))],
-        ));
+        )),
     }
-    Ok(vec![Action::OpenTreeBrowser { oid: commit.oid }])
 }
 
 /// Linear-branch collapsing is only offered on the unfiltered graph (IDEA
@@ -2250,8 +2248,19 @@ pub fn commit_checkout(state: &AppState) -> CommandResult {
     })
 }
 
+/// A single mark can survive cursor-only movement onto HEAD. Never use
+/// that unrelated cursor as the subject of a history rewrite.
+fn require_marked_cursor(state: &AppState) -> Result<(), String> {
+    let graph = &state.log.graph;
+    if graph.selection_count() == 1 && !graph.is_row_selected(graph.selected_idx) {
+        return Err(state.i18n.t("menu.log.cursor_outside_selection").to_owned());
+    }
+    Ok(())
+}
+
 /// Resolves `Uncommit` (`HEAD` -> `HEAD~1` soft reset) for the selected commit row.
 pub fn commit_uncommit(state: &AppState) -> CommandResult {
+    require_marked_cursor(state)?;
     let i18n = &state.i18n;
     let Some(snap) = state.repo_snapshot.as_deref() else {
         return Err(i18n.t("menu.log.uncommit_only_head").to_string());
@@ -2273,6 +2282,7 @@ pub fn commit_uncommit(state: &AppState) -> CommandResult {
 
 /// Resolves `Reword` (HEAD fast path or history rewrite) for the selected commit row.
 pub fn commit_reword(state: &AppState) -> CommandResult {
+    require_marked_cursor(state)?;
     let i18n = &state.i18n;
     let Some(snap) = state.repo_snapshot.as_deref() else {
         return Err(i18n.t("menu.log.no_current_branch").to_string());
