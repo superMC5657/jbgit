@@ -300,6 +300,42 @@ fn new_branch_dialog_validates_name_inline_and_blocks_confirm() {
 }
 
 #[test]
+fn branches_popup_search_excludes_ongoing_actions_until_cleared() {
+    let mut snap = snapshot();
+    snap.state = RepositoryState::RebaseMerge {
+        progress: Some((2, 5)),
+        branch: Some("feat/dag".into()),
+    };
+    let mut ts = TestSession::with_snapshot(snap);
+    ts.send_key(KeyCode::Char('B'), KeyModifiers::SHIFT);
+    ts.type_str("f/dl");
+    let matches = build_popup_rows(ts.state(), "f/dl");
+    assert!(matches.iter().any(|r| matches!(r, PopupRow::Branch(_))));
+    assert!(!matches.iter().any(|r| matches!(r, PopupRow::Ongoing(_))));
+
+    ts.send_key(KeyCode::Char('u'), KeyModifiers::CONTROL);
+    ts.type_str("zzzznever");
+    let buf = ts.render(120, 40);
+    let list = crate::branches_popup::popup_layout(ts.state().terminal_area, 0, 0).list;
+    assert!(row_text(&buf, list.y).contains(ts.state().i18n.t("view.branches_popup.empty")));
+    ts.send_key(KeyCode::Enter, KeyModifiers::NONE);
+    ts.send_key(KeyCode::Right, KeyModifiers::NONE);
+    ts.send_mouse(MouseEventKind::Down(MouseButton::Left), list.x + 1, list.y);
+    assert!(matches!(
+        ts.state().modal_stack.last(),
+        Some(ModalLayer::BranchesPopup { query, .. }) if query == "zzzznever"
+    ));
+    assert!(ts.take_git_ops().is_empty());
+
+    ts.send_key(KeyCode::Char('u'), KeyModifiers::CONTROL);
+    let _ = ts.render(120, 40);
+    let r = ts.region_of(|t| matches!(t, HitTarget::BranchPopupRow(0)));
+    ts.send_mouse(MouseEventKind::Down(MouseButton::Left), r.x + 1, r.y);
+    let (items, _, _) = top_menu(ts.state());
+    find_item(items, ts.state().i18n.t("menu.branch.skip_commit"));
+}
+
+#[test]
 fn ongoing_banner_shows_state_progress_and_buttons_run_steps() {
     let mut snap = snapshot();
     snap.state = RepositoryState::RebaseMerge {

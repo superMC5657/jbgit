@@ -114,10 +114,10 @@ pub fn build_popup_rows(state: &AppState, query: &str) -> Vec<PopupRow> {
         return rows;
     };
     let q = query.trim();
-    if let Some(kind) = OngoingKind::from_state(&snap.state) {
-        rows.push(PopupRow::Ongoing(kind));
-    }
     if q.is_empty() {
+        if let Some(kind) = OngoingKind::from_state(&snap.state) {
+            rows.push(PopupRow::Ongoing(kind));
+        }
         if snap.head_branch.is_some() {
             rows.push(PopupRow::UpdateProject);
             rows.push(PopupRow::PullDialog);
