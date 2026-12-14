@@ -11,7 +11,7 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::app::{AppState, RenderContext, ScrollPane};
 use crate::hit_test::HitTarget;
-use crate::log_view::format_absolute_time;
+use crate::log_view::{MessageLinks, format_absolute_time};
 use crate::views::{highlight_spans, truncate_to_width, wrap_text};
 
 use super::{muted_line, pad_label};
@@ -201,7 +201,11 @@ pub(super) fn render_commit_details(
             ]));
         }
     } else if let Some(d) = bundle.details.first() {
-        build_single_details(d, state, ctx, width, &mut lines, &mut hits);
+        let links = state
+            .log
+            .commit_links
+            .details(state.repo_snapshot.as_ref(), bundle);
+        build_single_details(d, state, ctx, width, &mut lines, &mut hits, &links);
     }
 
     let max_scroll = lines.len().saturating_sub(h);
@@ -270,6 +274,7 @@ fn build_single_details(
     width: usize,
     lines: &mut Vec<Line<'static>>,
     hits: &mut Vec<LineHit>,
+    links: &MessageLinks,
 ) {
     let theme = ctx.theme;
     let label = |s: &str| Span::styled(pad_label(s, 10), Style::default().fg(theme.fg_muted));
@@ -482,7 +487,6 @@ fn build_single_details(
     }
 
     lines.push(Line::from(""));
-    let snap = state.repo_snapshot.as_deref();
     for (idx, raw) in d.message.lines().enumerate() {
         let kind = classify_message_line(idx, raw);
         let base = match kind {
@@ -496,9 +500,11 @@ fn build_single_details(
             lines.push(Line::from(""));
             continue;
         }
-        for (chunk, links) in
-            crate::log_view::wrapped_message_line(raw, width.saturating_sub(2).max(8), snap)
-        {
+        for (chunk, links) in crate::log_view::wrapped_message_line(
+            raw,
+            width.saturating_sub(2).max(8),
+            links.line_spans(idx),
+        ) {
             let line_idx = lines.len();
             let (spans, hash_hits) =
                 render_body_chunk_with_links(&chunk, width.saturating_sub(1), base, &links, theme);

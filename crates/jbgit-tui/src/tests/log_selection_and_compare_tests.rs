@@ -882,10 +882,12 @@ prepend_keymap = [
 
 #[test]
 fn commit_links_keep_full_sha_identity_through_narrow_wrapping() {
-    let snap = snapshot();
+    let snap = Arc::new(snapshot());
     let first = oid(5);
-    let text = format!("中文 {first} {}0", oid(7));
-    let rendered: Vec<_> = crate::log_view::wrapped_message_line(&text, 12, Some(&snap)).collect();
+    let text: Arc<str> = format!("中文 {first} {}0", oid(7)).into();
+    let links = crate::log_view::CommitLinksCache::default().expanded(Some(&snap), &text);
+    let rendered: Vec<_> =
+        crate::log_view::wrapped_message_line(&text, 12, links.line_spans(0)).collect();
     let pieces: Vec<_> = rendered
         .iter()
         .flat_map(|(chunk, spans)| {

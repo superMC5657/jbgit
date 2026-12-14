@@ -40,7 +40,7 @@ pub enum ModalLayer {
     CommitMessage {
         oid: jbgit_core::Oid,
         subject: String,
-        message: String,
+        message: std::sync::Arc<str>,
         scroll: ScrollViewport,
     },
     /// Layer 2: snapshotted commit targets from the displayed Details or Message.

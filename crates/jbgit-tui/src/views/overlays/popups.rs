@@ -730,7 +730,7 @@ pub(super) fn render_commit_message_modal(
     ctx: &mut RenderContext<'_>,
     oid: jbgit_core::Oid,
     subject: &str,
-    message: &str,
+    message: &std::sync::Arc<str>,
     scroll: usize,
     z: u8,
 ) {
@@ -755,7 +755,10 @@ pub(super) fn render_commit_message_modal(
 
     let mut lines: Vec<Line<'static>> = Vec::new();
     let mut hits: Vec<(usize, u16, u16, jbgit_core::Oid)> = Vec::new();
-    let snap = state.repo_snapshot.as_deref();
+    let message_links = state
+        .log
+        .commit_links
+        .expanded(state.repo_snapshot.as_ref(), message);
 
     for (idx, raw) in message.lines().enumerate() {
         let kind = jbgit_core::classify_message_line(idx, raw);
@@ -772,7 +775,9 @@ pub(super) fn render_commit_message_modal(
             lines.push(Line::from(""));
             continue;
         }
-        for (chunk, links) in crate::log_view::wrapped_message_line(raw, width, snap) {
+        for (chunk, links) in
+            crate::log_view::wrapped_message_line(raw, width, message_links.line_spans(idx))
+        {
             let line_idx = lines.len();
             let (spans, line_hits) =
                 crate::views::log_details::commit_details::render_body_chunk_with_links(

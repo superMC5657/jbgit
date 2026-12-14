@@ -325,7 +325,7 @@ impl AppState {
                     self.push_modal(ModalLayer::CommitMessage {
                         oid: d.oid,
                         subject,
-                        message: d.message,
+                        message: d.message.into(),
                         scroll: super::ScrollViewport::new(),
                     });
                 } else if let Some(c) = fallback {
@@ -337,7 +337,7 @@ impl AppState {
                     self.push_modal(ModalLayer::CommitMessage {
                         oid: c.oid,
                         subject: c.subject,
-                        message: msg,
+                        message: msg.into(),
                         scroll: super::ScrollViewport::new(),
                     });
                 }

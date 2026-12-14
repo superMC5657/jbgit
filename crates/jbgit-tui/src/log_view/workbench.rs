@@ -91,6 +91,7 @@ pub struct LogWorkbench {
     pub(crate) presentation: LogPresentation,
     pub(crate) graph_renderer: GraphRenderer,
     pub(crate) details: DetailsPaneState,
+    pub(crate) commit_links: super::CommitLinksCache,
     pub(crate) sig_requested: Vec<Oid>,
     /// Loaded `git cherry <head> <branch>` patch-equivalent OIDs for the active compared branch.
     pub(crate) cherry_picked: Option<(CherryPickedKey, Arc<HashSet<Oid>>)>,
@@ -150,6 +151,7 @@ impl LogWorkbench {
                 crate::graph::GraphicsCapabilities::default(),
             ),
             details,
+            commit_links: super::CommitLinksCache::default(),
             sig_requested: Vec::new(),
             cherry_picked: None,
             cherry_picked_requested: None,

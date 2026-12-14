@@ -335,7 +335,11 @@ fn route_modal_key(key: KeyEvent, state: &AppState) -> Vec<Action> {
         }
         ModalLayer::CommitMessage { message, .. } => {
             match commit_link_key(&key, state, false, || {
-                crate::log_view::has_message_links(message, state.repo_snapshot.as_deref())
+                state
+                    .log
+                    .commit_links
+                    .expanded(state.repo_snapshot.as_ref(), message)
+                    .has_targets()
             }) {
                 Some(KeyAction::Confirm) => vec![Action::OpenCommitLinks],
                 Some(KeyAction::Cancel | KeyAction::ModalClose) => vec![Action::PopModal],

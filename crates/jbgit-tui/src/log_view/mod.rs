@@ -17,7 +17,7 @@ pub use annotate::{
     AnnotateColorMode, AnnotateError, AnnotateFocus, AnnotateNavFrame, AnnotateState,
 };
 pub use branches_pane::BranchesPaneState;
-pub(crate) use commit_links::{has_message_links, wrapped_message_line};
+pub(crate) use commit_links::{CommitLinksCache, MessageLinks, wrapped_message_line};
 #[cfg(test)]
 pub use details_pane::{ChangesExpandState, DETAILS_CACHE_CAPACITY};
 pub use details_pane::{
