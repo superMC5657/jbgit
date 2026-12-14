@@ -342,6 +342,30 @@ impl AppState {
                     });
                 }
             }
+            Action::OpenCommitLinks => self.open_commit_links(),
+            Action::MoveCommitLink(delta) => {
+                if let Some(ModalLayer::CommitLinks { targets, selected }) =
+                    self.modal_stack.last_mut()
+                {
+                    *selected = selected
+                        .saturating_add_signed(delta)
+                        .min(targets.len().saturating_sub(1));
+                }
+            }
+            Action::FollowCommitLink(index) => {
+                if let Some(ModalLayer::CommitLinks { targets, .. }) = self.modal_stack.last()
+                    && let Some(&oid) = targets.get(index)
+                {
+                    self.modal_stack.pop();
+                    if matches!(
+                        self.modal_stack.last(),
+                        Some(ModalLayer::CommitMessage { .. })
+                    ) {
+                        self.modal_stack.pop();
+                    }
+                    effects.extend(self.dispatch(Action::JumpToCommit(oid)));
+                }
+            }
             Action::ScrollCommitMessageModal(delta) => {
                 self.scroll_pane(ScrollPane::CommitMessageModal, delta);
             }

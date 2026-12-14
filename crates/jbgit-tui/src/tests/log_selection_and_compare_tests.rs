@@ -726,3 +726,181 @@ fn issue03_new_log_shortcuts_resolve_without_shadowing_across_all_presets() {
         ts.state_mut().log.details.diff.zoomed = false;
     }
 }
+
+fn message_links_session() -> TestSession {
+    // Full and abbreviated SHAs, a duplicate, a non-resolving hash, and a
+    // token longer than 40 chars that must not turn into a link when wrapped.
+    let message = format!(
+        "references\n\n{} then {} and {} but not deadbee or {}0\n\n{}",
+        oid(5),
+        oid(3).short(),
+        oid(5).short(),
+        oid(7),
+        "continued text\n".repeat(48),
+    );
+    let mut ts = TestSession::with_snapshot(snapshot());
+    ts.state_mut().config.keymap = KeymapConfig::for_preset(KeymapPreset::Default);
+    let key = DetailsKey::single(oid(12));
+    ts.deliver_engine_event(EngineEvent::CommitDetailsLoaded {
+        slot: jbgit_core::RequestSlotId::LogCommitDetails,
+        bundle: Arc::new(CommitChangesBundle {
+            key,
+            details: vec![make_details(oid(12), vec![oid(11)], &message)],
+            changes: Vec::new(),
+        }),
+        epoch: ts
+            .state()
+            .request_slots
+            .latest(jbgit_core::RequestSlotId::LogCommitDetails),
+    });
+    ts.render(140, 36);
+    ts
+}
+
+#[test]
+fn commit_links_keyboard_picker_navigates_and_esc_preserves_message_and_pane() {
+    use super::row_text;
+    let mut ts = message_links_session();
+    // Tab still traverses Log > Changes > Details and arrows still scroll
+    // outside the picker. Link 5 is the same OID the mouse routes to.
+    for key in [KeyCode::Tab, KeyCode::Tab] {
+        ts.send_key(key, KeyModifiers::NONE);
+    }
+    assert_eq!(ts.state().focused_pane, PaneId::LogDetailsDiff);
+    let screen = ts.render(140, 36);
+    let footer = row_text(&screen, 35);
+    assert!(
+        footer.contains("Enter") && footer.contains("Commit links"),
+        "{footer}"
+    );
+    assert!(
+        ts.hit_center_of(|t| *t == HitTarget::DetailsCommitHash { oid: oid(5) })
+            .is_some()
+    );
+    ts.send_key(KeyCode::Down, KeyModifiers::NONE);
+    let details_off = ts.state().log.details.details_scroll.offset();
+    assert!(details_off > 0);
+    ts.send_key(KeyCode::Enter, KeyModifiers::NONE);
+    assert!(matches!(
+        ts.state().modal_stack.last(),
+        Some(ModalLayer::CommitLinks { targets, selected: 0 }) if *targets == vec![oid(5), oid(3)]
+    ));
+    ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
+    assert!(ts.state().modal_stack.is_empty());
+    assert_eq!(ts.state().focused_pane, PaneId::LogDetailsDiff);
+    assert_eq!(ts.state().log.details.details_scroll.offset(), details_off);
+
+    ts.send_key(KeyCode::Char('e'), KeyModifiers::NONE);
+    let popup = screen_text(&ts.render(140, 36));
+    assert!(popup.contains("Enter Commit links"), "{popup}");
+    ts.send_key(KeyCode::PageDown, KeyModifiers::NONE);
+    let Some(ModalLayer::CommitMessage { scroll, .. }) = ts.state().modal_stack.last() else {
+        panic!("expected maximized message");
+    };
+    let off = scroll.offset();
+    assert!(off > 0);
+    ts.send_key(KeyCode::Enter, KeyModifiers::NONE);
+    assert!(matches!(
+        ts.state().modal_stack.last(),
+        Some(ModalLayer::CommitLinks { targets, selected: 0 }) if *targets == vec![oid(5), oid(3)]
+    ));
+    ts.send_key(KeyCode::Down, KeyModifiers::NONE);
+    ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
+    assert!(matches!(ts.state().modal_stack.last(),
+        Some(ModalLayer::CommitMessage { scroll, .. }) if scroll.offset() == off
+    ));
+    ts.send_key(KeyCode::Enter, KeyModifiers::NONE);
+    ts.send_key(KeyCode::Down, KeyModifiers::NONE);
+    ts.send_key(KeyCode::Down, KeyModifiers::NONE); // clamp to final target
+    ts.send_key(KeyCode::Enter, KeyModifiers::NONE);
+    assert!(ts.state().modal_stack.is_empty());
+    assert_eq!(ts.state().focused_pane, PaneId::LogCommitTable);
+    assert_eq!(ts.state().selected_commits_oldest_first(), vec![oid(3)]);
+    assert!(ts.take_git_ops().is_empty());
+}
+
+#[test]
+fn commit_links_obey_scoped_confirm_overrides_and_do_not_open_when_empty() {
+    let mut ts = message_links_session();
+    let overlay = toml::from_str(
+        r#"
+[global]
+prepend_keymap = [
+    { on = "<Enter>", run = "noop" },
+    { on = "<F6>", run = "confirm" },
+]
+[modal]
+prepend_keymap = [
+    { on = "<Enter>", run = "noop" },
+    { on = "<F6>", run = "confirm" },
+]
+"#,
+    )
+    .unwrap();
+    ts.state_mut().config.keymap.merge_overlay(&overlay);
+    ts.dispatch(Action::FocusPane(PaneId::LogDetailsDiff));
+    let popup = screen_text(&ts.render(140, 36));
+    assert!(
+        popup.contains("F6") && popup.contains("Commit links"),
+        "{popup}"
+    );
+    ts.send_key(KeyCode::Enter, KeyModifiers::NONE);
+    assert!(ts.state().modal_stack.is_empty());
+    ts.send_key(KeyCode::F(6), KeyModifiers::NONE);
+    assert!(matches!(
+        ts.state().modal_stack.last(),
+        Some(ModalLayer::CommitLinks { .. })
+    ));
+    ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
+    ts.send_key(KeyCode::Char('e'), KeyModifiers::NONE);
+    let popup = screen_text(&ts.render(140, 36));
+    assert!(popup.contains("F6 Commit links"), "{popup}");
+    ts.send_key(KeyCode::Enter, KeyModifiers::NONE);
+    assert!(matches!(
+        ts.state().modal_stack.last(),
+        Some(ModalLayer::CommitMessage { .. })
+    ));
+    ts.send_key(KeyCode::F(6), KeyModifiers::NONE);
+    assert!(matches!(
+        ts.state().modal_stack.last(),
+        Some(ModalLayer::CommitLinks { .. })
+    ));
+    ts.send_key(KeyCode::F(6), KeyModifiers::NONE);
+    assert_eq!(ts.state().selected_commits_oldest_first(), vec![oid(5)]);
+
+    // The selected target has no body links, and Enter in its message must
+    // not open an empty list.
+    ts.send_key(KeyCode::Char('e'), KeyModifiers::NONE);
+    let popup = screen_text(&ts.render(140, 36));
+    assert!(!popup.contains("Commit links"), "{popup}");
+    ts.send_key(KeyCode::F(6), KeyModifiers::NONE);
+    assert!(matches!(
+        ts.state().modal_stack.last(),
+        Some(ModalLayer::CommitMessage { .. })
+    ));
+}
+
+#[test]
+fn commit_links_keep_full_sha_identity_through_narrow_wrapping() {
+    let snap = snapshot();
+    let first = oid(5);
+    let text = format!("中文 {first} {}0", oid(7));
+    let rendered: Vec<_> = crate::log_view::wrapped_message_line(&text, 12, Some(&snap)).collect();
+    let pieces: Vec<_> = rendered
+        .iter()
+        .flat_map(|(chunk, spans)| {
+            spans
+                .iter()
+                .map(|&(start, end, oid)| (&chunk[start..end], oid))
+        })
+        .collect();
+    assert!(pieces.len() > 1);
+    assert!(pieces.iter().all(|&(_, oid)| oid == first));
+    assert_eq!(
+        pieces
+            .iter()
+            .map(|&(fragment, _)| fragment)
+            .collect::<String>(),
+        first.to_string()
+    );
+}

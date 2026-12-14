@@ -496,10 +496,12 @@ fn build_single_details(
             lines.push(Line::from(""));
             continue;
         }
-        for chunk in wrap_text(raw, width.saturating_sub(2).max(8)) {
+        for (chunk, links) in
+            crate::log_view::wrapped_message_line(raw, width.saturating_sub(2).max(8), snap)
+        {
             let line_idx = lines.len();
             let (spans, hash_hits) =
-                render_body_chunk_with_links(&chunk, width.saturating_sub(1), base, snap, theme);
+                render_body_chunk_with_links(&chunk, width.saturating_sub(1), base, &links, theme);
             for (hx, hw, target_oid) in hash_hits {
                 hits.push(LineHit {
                     line_idx,
@@ -513,42 +515,6 @@ fn build_single_details(
     }
 }
 
-/// Finds word-bounded 7..=40 hex commit hash tokens in `text` that resolve to a
-/// commit in `snap`, returning `(byte_start, byte_end, resolved_oid)`.
-pub(crate) fn commit_hash_ref_ranges(
-    text: &str,
-    snap: Option<&jbgit_core::RepoSnapshot>,
-) -> Vec<(usize, usize, jbgit_core::Oid)> {
-    let Some(snap) = snap else {
-        return Vec::new();
-    };
-    let bytes = text.as_bytes();
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i].is_ascii_hexdigit() {
-            let start = i;
-            while i < bytes.len() && bytes[i].is_ascii_hexdigit() {
-                i += 1;
-            }
-            let end = i;
-            let len = end - start;
-            let left_ok = start == 0 || !bytes[start - 1].is_ascii_alphanumeric();
-            let right_ok = end == bytes.len() || !bytes[end].is_ascii_alphanumeric();
-            if left_ok
-                && right_ok
-                && (7..=40).contains(&len)
-                && let Some(oid) = snap.resolve_revision(&text[start..end])
-            {
-                out.push((start, end, oid));
-            }
-        } else {
-            i += 1;
-        }
-    }
-    out
-}
-
 /// Renders one wrapped commit-message line with both issue refs (`#123`, `PROJ-4`)
 /// and clickable 7..=40 hex commit hash links highlighted, returning the spans
 /// (prefixed with `" "`) plus clickable `(x, width, oid)` hit regions.
@@ -556,16 +522,15 @@ pub(crate) fn render_body_chunk_with_links(
     chunk: &str,
     max_width: usize,
     base: Style,
-    snap: Option<&jbgit_core::RepoSnapshot>,
+    links: &[(usize, usize, jbgit_core::Oid)],
     theme: &crate::theme::ThemePalette,
 ) -> (Vec<Span<'static>>, Vec<(u16, u16, jbgit_core::Oid)>) {
     let link_style = Style::default()
         .fg(theme.fg_accent_link)
         .add_modifier(Modifier::UNDERLINED);
     let mut ranges = issue_ref_ranges(chunk);
-    let hash_refs = commit_hash_ref_ranges(chunk, snap);
-    let mut hits = Vec::with_capacity(hash_refs.len());
-    for &(s, e, oid) in &hash_refs {
+    let mut hits = Vec::with_capacity(links.len());
+    for &(s, e, oid) in links {
         ranges.push((s, e));
         let prefix_w = chunk[..s].width();
         let token_w = chunk[s..e].width();

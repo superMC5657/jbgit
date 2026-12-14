@@ -893,6 +893,22 @@ fn collect_footer_hints(state: &AppState, compact: bool) -> FooterHints {
         });
     }
 
+    if in_log_details_only {
+        seen_actions.push(KeyAction::Confirm);
+        if let Some(key) = routed_hint_key(km, &shadow_scopes, &[KeyAction::Confirm], |key| {
+            matches!(
+                crate::input::route_key(key, state).as_slice(),
+                [Action::OpenCommitLinks]
+            )
+        }) {
+            raw_pills.push(RawPill {
+                action: Some(KeyAction::Confirm),
+                key,
+                label: t("view.footer.pill.commit_links"),
+                emphasized: false,
+            });
+        }
+    }
     add_compare_hint(state, &mut seen_actions, &mut raw_pills);
     for (scope_idx, &scope) in shadow_scopes.iter().enumerate() {
         let bindings = km.bindings_for(scope);

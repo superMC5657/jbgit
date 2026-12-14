@@ -650,7 +650,7 @@ pub fn is_action_applicable(run: &KeyAction, state: &AppState) -> bool {
                 | PaneId::CommitChangesTree
                 | PaneId::StashList
                 | PaneId::ConsoleCommandList
-        ),
+        ) || state.has_details_commit_links(),
         KeyAction::Cancel => match state.focused_pane {
             PaneId::LogBranchesTree
             | PaneId::LogChangesTree
@@ -1124,6 +1124,9 @@ fn confirm_pane_actions(state: &AppState) -> Vec<Action> {
                 Some(_) => vec![Action::FocusPane(PaneId::CommitDiffPreview)],
                 None => Vec::new(),
             }
+        }
+        PaneId::LogDetailsDiff if state.has_details_commit_links() => {
+            vec![Action::OpenCommitLinks]
         }
         PaneId::StashList => vec![Action::FocusPane(PaneId::StashDiffPreview)],
         PaneId::ConsoleCommandList => vec![Action::FocusPane(PaneId::ConsoleOutputDetail)],

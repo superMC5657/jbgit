@@ -287,6 +287,7 @@ pub enum HitTarget {
     },
     /// `[⤢]` button in Commit Details pane header to open maximized commit message modal.
     DetailsMaximizeMessage,
+    CommitLinkRow(usize),
     DetailsArea,
     DiffToolbar(DiffToolbarButton),
     DiffArea,

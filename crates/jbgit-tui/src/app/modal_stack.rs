@@ -43,6 +43,11 @@ pub enum ModalLayer {
         message: String,
         scroll: ScrollViewport,
     },
+    /// Layer 2: snapshotted commit targets from the displayed Details or Message.
+    CommitLinks {
+        targets: Vec<jbgit_core::Oid>,
+        selected: usize,
+    },
     /// Layer 2: Git Reflog browser & recovery modal (`git reflog show` + synced diff).
     Reflog(Box<ReflogState>),
     /// Layer 2: commit message history picker (`Ctrl+M` / `[🕘]`).
@@ -220,6 +225,7 @@ impl ModalLayer {
             | Self::ChooseParent { .. }
             | Self::ChooseChild { .. }
             | Self::CommitMessage { .. }
+            | Self::CommitLinks { .. }
             | Self::Reflog(_)
             | Self::CommitHistory { .. }
             | Self::FileHistory(_)

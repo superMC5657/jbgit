@@ -96,6 +96,9 @@ fn render_modal_layer(
                 z,
             );
         }
+        ModalLayer::CommitLinks { targets, selected } => {
+            popups::render_commit_links(frame, screen, state, ctx, targets, *selected, z);
+        }
         ModalLayer::Reflog(rf) => {
             crate::views::reflog::render_reflog_modal(frame, screen, state, rf, ctx, z);
         }

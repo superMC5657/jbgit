@@ -772,11 +772,11 @@ pub(super) fn render_commit_message_modal(
             lines.push(Line::from(""));
             continue;
         }
-        for chunk in crate::views::wrap_text(raw, width) {
+        for (chunk, links) in crate::log_view::wrapped_message_line(raw, width, snap) {
             let line_idx = lines.len();
             let (spans, line_hits) =
                 crate::views::log_details::commit_details::render_body_chunk_with_links(
-                    &chunk, width, base, snap, ctx.theme,
+                    &chunk, width, base, &links, ctx.theme,
                 );
             for (hx, hw, target_oid) in line_hits {
                 hits.push((line_idx, hx, hw, target_oid));
@@ -808,40 +808,123 @@ pub(super) fn render_commit_message_modal(
         }
     }
 
+    use crate::keymap::KeyAction;
+    let mut footer = Vec::new();
+    if !hits.is_empty() {
+        if let Some(key) =
+            crate::input::keyboard::commit_link_hint_key(state, &KeyAction::Confirm, false)
+        {
+            footer.push(ctx.t_fmt("popup.commit_links_hint", &[("key", &key)]));
+        } else {
+            footer.push(ctx.t("popup.commit_message_click_sha").to_string());
+        }
+    }
+    footer.push(
+        ctx.t_hints(
+            "popup.commit_message_footer",
+            &ctx.hints(&[crate::config::KeymapScope::Modal])
+                .keys("scroll", &[KeyAction::CursorUp, KeyAction::CursorDown])
+                .keys("page", &[KeyAction::PageUp, KeyAction::PageDown])
+                .keys("close", &[KeyAction::Cancel, KeyAction::ModalClose]),
+        ),
+    );
+    render_commit_link_footer(frame, footer_rect, ctx, &footer.join(" · "));
+}
+
+pub(super) fn render_commit_links(
+    frame: &mut Frame<'_>,
+    screen: Rect,
+    state: &AppState,
+    ctx: &mut RenderContext<'_>,
+    targets: &[jbgit_core::Oid],
+    selected: usize,
+    z: u8,
+) {
+    use crate::input::keyboard::commit_link_hint_key;
+    use crate::keymap::KeyAction;
+
+    let inner = render_centered_popup_box(
+        frame,
+        screen,
+        ctx,
+        75,
+        targets.len().saturating_add(3).min(18) as u16,
+        ctx.t("popup.commit_links_title").to_string(),
+        z,
+    );
+    let visible = inner.height.saturating_sub(1) as usize;
+    let (selected, offset) = crate::views::list_viewport(targets.len(), selected, visible);
+    let snap = state.repo_snapshot.as_deref();
+    for (idx, oid) in targets.iter().enumerate().skip(offset).take(visible) {
+        let subject = snap
+            .and_then(|s| s.commit(oid))
+            .map(|c| c.subject.as_str())
+            .unwrap_or_else(|| ctx.t("popup.choose_parent_outside"));
+        let short = oid.short();
+        let hash = if targets
+            .iter()
+            .any(|other| other != oid && other.matches_hex_prefix(&short))
+        {
+            oid.to_string()
+        } else {
+            short
+        };
+        let text = format!(" {hash}  {subject}");
+        let rect = Rect::new(inner.x, inner.y + (idx - offset) as u16, inner.width, 1);
+        let background = if idx == selected {
+            ctx.theme.bg_selection_focused
+        } else {
+            ctx.theme.bg_elevated
+        };
+        frame.render_widget(
+            Paragraph::new(Span::styled(
+                truncate_to_width(&text, rect.width as usize),
+                Style::default().fg(ctx.theme.fg_bright),
+            ))
+            .style(Style::default().bg(background)),
+            rect,
+        );
+        ctx.hit_registry
+            .register(rect, z + 2, HitTarget::CommitLinkRow(idx));
+    }
+    let mut footer = Vec::new();
+    let up = commit_link_hint_key(state, &KeyAction::CursorUp, true);
+    let down = commit_link_hint_key(state, &KeyAction::CursorDown, true);
+    let movement = [up, down]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join("/");
+    if !movement.is_empty() {
+        footer.push(ctx.t_fmt("popup.commit_links_move", &[("key", &movement)]));
+    }
+    if let Some(key) = commit_link_hint_key(state, &KeyAction::Confirm, true) {
+        footer.push(ctx.t_fmt("popup.commit_links_open", &[("key", &key)]));
+    }
+    if let Some(key) = commit_link_hint_key(state, &KeyAction::Cancel, true)
+        .or_else(|| commit_link_hint_key(state, &KeyAction::ModalClose, true))
+    {
+        footer.push(ctx.t_fmt("popup.commit_links_close", &[("key", &key)]));
+    }
+    if inner.height > 0 {
+        let footer_rect = Rect::new(inner.x, inner.bottom() - 1, inner.width, 1);
+        render_commit_link_footer(frame, footer_rect, ctx, &footer.join(" · "));
+    }
+}
+
+fn render_commit_link_footer(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    ctx: &RenderContext<'_>,
+    text: &str,
+) {
     frame.render_widget(
         Paragraph::new(Span::styled(
-            truncate_to_width(
-                &ctx.t_hints(
-                    "popup.commit_message_footer",
-                    &ctx.hints(&[crate::config::KeymapScope::Modal])
-                        .keys(
-                            "scroll",
-                            &[
-                                crate::keymap::KeyAction::CursorUp,
-                                crate::keymap::KeyAction::CursorDown,
-                            ],
-                        )
-                        .keys(
-                            "page",
-                            &[
-                                crate::keymap::KeyAction::PageUp,
-                                crate::keymap::KeyAction::PageDown,
-                            ],
-                        )
-                        .keys(
-                            "close",
-                            &[
-                                crate::keymap::KeyAction::Cancel,
-                                crate::keymap::KeyAction::ModalClose,
-                            ],
-                        ),
-                ),
-                footer_rect.width as usize,
-            ),
+            truncate_to_width(&format!(" {text}"), area.width as usize),
             Style::default().fg(ctx.theme.fg_muted),
         ))
         .style(Style::default().bg(ctx.theme.bg_panel)),
-        footer_rect,
+        area,
     );
 }
 

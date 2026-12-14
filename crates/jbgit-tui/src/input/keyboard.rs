@@ -242,6 +242,50 @@ pub(super) fn popup_candidate_count(kind: PopupKind, query: &str, state: &AppSta
     }
 }
 
+fn commit_link_key<'a>(
+    key: &KeyEvent,
+    state: &'a AppState,
+    picker: bool,
+    can_confirm: impl Fn() -> bool,
+) -> Option<&'a KeyAction> {
+    state
+        .config
+        .keymap
+        .match_key_in_scopes(&[KeymapScope::Modal], key, |action| {
+            matches!(
+                action,
+                KeyAction::Cancel
+                    | KeyAction::ModalClose
+                    | KeyAction::CursorDown
+                    | KeyAction::CursorUp
+            ) || (matches!(action, KeyAction::Confirm) && can_confirm())
+                || (!picker
+                    && matches!(
+                        action,
+                        KeyAction::PageDown
+                            | KeyAction::PageUp
+                            | KeyAction::GotoTop
+                            | KeyAction::GotoBottom
+                    ))
+        })
+}
+
+pub(crate) fn commit_link_hint_key(
+    state: &AppState,
+    run: &KeyAction,
+    picker: bool,
+) -> Option<String> {
+    crate::keymap::resolve::routed_hint_key(
+        &state.config.keymap,
+        &[KeymapScope::Modal],
+        std::slice::from_ref(run),
+        |key| {
+            route_global_priority_key(&key, state).is_none()
+                && commit_link_key(&key, state, picker, || true) == Some(run)
+        },
+    )
+}
+
 fn route_modal_key(key: KeyEvent, state: &AppState) -> Vec<Action> {
     let Some(top) = state.modal_stack.last() else {
         return Vec::new();
@@ -251,25 +295,20 @@ fn route_modal_key(key: KeyEvent, state: &AppState) -> Vec<Action> {
         ModalLayer::Dialog(_) => vec![Action::DialogKey(key)],
         ModalLayer::FileHistory(_) => route_file_history_key(&key, state),
         ModalLayer::Reflog(_) => route_reflog_key(&key, state),
-        ModalLayer::CommitMessage { .. } => {
-            let matched =
-                state
-                    .config
-                    .keymap
-                    .match_key_in_scopes(&[KeymapScope::Modal], &key, |a| {
-                        matches!(
-                            a,
-                            KeyAction::Cancel
-                                | KeyAction::ModalClose
-                                | KeyAction::CursorDown
-                                | KeyAction::CursorUp
-                                | KeyAction::PageDown
-                                | KeyAction::PageUp
-                                | KeyAction::GotoTop
-                                | KeyAction::GotoBottom
-                        )
-                    });
-            match matched {
+        ModalLayer::CommitLinks { selected, .. } => {
+            match commit_link_key(&key, state, true, || true) {
+                Some(KeyAction::Cancel | KeyAction::ModalClose) => vec![Action::PopModal],
+                Some(KeyAction::CursorDown) => vec![Action::MoveCommitLink(1)],
+                Some(KeyAction::CursorUp) => vec![Action::MoveCommitLink(-1)],
+                Some(KeyAction::Confirm) => vec![Action::FollowCommitLink(*selected)],
+                _ => Vec::new(),
+            }
+        }
+        ModalLayer::CommitMessage { message, .. } => {
+            match commit_link_key(&key, state, false, || {
+                crate::log_view::has_message_links(message, state.repo_snapshot.as_deref())
+            }) {
+                Some(KeyAction::Confirm) => vec![Action::OpenCommitLinks],
                 Some(KeyAction::Cancel | KeyAction::ModalClose) => vec![Action::PopModal],
                 Some(KeyAction::CursorDown) => vec![Action::ScrollCommitMessageModal(1)],
                 Some(KeyAction::CursorUp) => vec![Action::ScrollCommitMessageModal(-1)],

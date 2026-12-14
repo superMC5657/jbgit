@@ -4,6 +4,7 @@
 
 mod annotate;
 mod branches_pane;
+mod commit_links;
 mod details_pane;
 mod file_history;
 mod filter_bar;
@@ -16,6 +17,7 @@ pub use annotate::{
     AnnotateColorMode, AnnotateError, AnnotateFocus, AnnotateNavFrame, AnnotateState,
 };
 pub use branches_pane::BranchesPaneState;
+pub(crate) use commit_links::{has_message_links, wrapped_message_line};
 #[cfg(test)]
 pub use details_pane::{ChangesExpandState, DETAILS_CACHE_CAPACITY};
 pub use details_pane::{

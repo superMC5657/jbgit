@@ -517,6 +517,7 @@ fn route_mouse_left_down(
                 vec![Action::JumpToCommit(oid)]
             }
         }
+        HitTarget::CommitLinkRow(idx) => vec![Action::FollowCommitLink(idx)],
         HitTarget::DetailsMaximizeMessage => vec![Action::OpenCommitMessageModal],
         HitTarget::DetailsArea | HitTarget::DiffArea => {
             vec![Action::FocusPane(PaneId::LogDetailsDiff)]
