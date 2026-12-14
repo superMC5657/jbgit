@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
@@ -4652,6 +4652,15 @@ async fn rejected_cli_commit_cannot_remove_a_replacement_index_lock() {
     }
 }
 
+#[track_caller]
+fn find_recovery_index(git_dir: &Path) -> PathBuf {
+    fs::read_dir(git_dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path().join("index"))
+        .find(|path| path.is_file())
+        .unwrap_or_else(|| panic!("no recovery index found under {}", git_dir.display()))
+}
+
 #[tokio::test]
 async fn commit_with_blocked_index_publish_keeps_oid_and_recovery_index() {
     for cli in [true, false] {
@@ -4690,8 +4699,9 @@ async fn commit_with_blocked_index_publish_keeps_oid_and_recovery_index() {
             .unwrap();
             fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
         }
-        let (handle, mut rx) =
-            EngineSupervisor::start(RepoLocation::discover(dir).unwrap(), false).unwrap();
+        let loc = RepoLocation::discover(dir).unwrap();
+        let git_dir = loc.git_dir.clone();
+        let (handle, mut rx) = EngineSupervisor::start(loc, false).unwrap();
         let out = exec_commit(
             &handle,
             &mut rx,
@@ -4709,12 +4719,7 @@ async fn commit_with_blocked_index_publish_keeps_oid_and_recovery_index() {
         assert_eq!(out.commit_oid, Some(rev(dir, "HEAD")), "{out:?}");
         assert!(out.success && !out.and_push && out.preserved_message.is_none());
         assert!(out.error_output.is_some());
-        let recovery = fs::read_dir(dir.join(".git"))
-            .unwrap()
-            .flatten()
-            .map(|e| e.path().join("index"))
-            .find(|p| p.is_file())
-            .unwrap();
+        let recovery = find_recovery_index(&git_dir);
         assert_eq!(
             git2::Index::open(&recovery)
                 .unwrap()
@@ -4857,8 +4862,9 @@ async fn post_commit_timeout_preserves_advanced_head_and_recovery_index() {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
     }
-    let (handle, mut rx) =
-        EngineSupervisor::start(RepoLocation::discover(dir).unwrap(), false).unwrap();
+    let loc = RepoLocation::discover(dir).unwrap();
+    let git_dir = loc.git_dir.clone();
+    let (handle, mut rx) = EngineSupervisor::start(loc, false).unwrap();
     handle.dispatch(TaskRequest::ExecuteCommit {
         id: 1,
         request: CommitRequest {
@@ -4889,12 +4895,7 @@ async fn post_commit_timeout_preserves_advanced_head_and_recovery_index() {
     assert!(out.success && !out.and_push);
     assert_eq!(git_output(dir, &["show", "HEAD:a"]).stdout, b"worktree");
     assert_eq!(git_output(dir, &["show", ":a"]).stdout, b"partial");
-    let recovery = fs::read_dir(dir.join(".git"))
-        .unwrap()
-        .flatten()
-        .map(|e| e.path().join("index"))
-        .find(|p| p.is_file())
-        .unwrap();
+    let recovery = find_recovery_index(&git_dir);
     assert!(
         out.error_output
             .unwrap()
@@ -5771,6 +5772,8 @@ async fn dirty_worktree_push_rejected_smart_rebase_retry_preserves_changes() {
     let clone_a = TempDir::new().unwrap();
     let dir_a = clone_a.path();
     git(dir_a, &["init", "-b", "main"]);
+    // Keep the byte-for-byte restore checks independent of the user's checkout settings.
+    git(dir_a, &["config", "core.autocrlf", "false"]);
     git(dir_a, &["config", "user.name", "Alice"]);
     git(dir_a, &["config", "user.email", "alice@example.com"]);
     git(

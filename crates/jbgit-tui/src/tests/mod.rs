@@ -301,11 +301,14 @@ impl TestSession {
     }
 
     pub(super) fn type_str(&mut self, text: &str) {
-        let events: Vec<Event> = text
+        let mut events = text
             .chars()
             .map(|c| Event::Key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE)))
-            .collect();
-        self.send_events(events);
+            .peekable();
+        // step_turn consumes at most MAX_COALESCE_EVENTS per turn.
+        while events.peek().is_some() {
+            self.send_events(events.by_ref().take(crate::session::MAX_COALESCE_EVENTS));
+        }
     }
 
     pub(super) fn send_mouse_event(&mut self, ev: MouseEvent) -> TurnReport {

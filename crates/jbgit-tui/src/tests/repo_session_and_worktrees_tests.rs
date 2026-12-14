@@ -490,12 +490,14 @@ fn repo_switcher_lists_recent_worktrees_and_submodules_and_switches() {
             .all(|e| e.name != "other-repo")
     );
 
-    // Ctrl+O asks for any path.
+    // Ctrl+O accepts paths that take multiple turns to type.
+    let long_path = other.join("a".repeat(crate::session::MAX_COALESCE_EVENTS));
+    std::fs::create_dir(&long_path).unwrap();
     ts.send_key(KeyCode::Char('o'), KeyModifiers::CONTROL);
     assert!(matches!(top_dialog(&ts), Dialog::Input(_)));
-    ts.type_str(&other.display().to_string());
+    ts.type_str(&long_path.display().to_string());
     ts.send_key(KeyCode::Enter, KeyModifiers::NONE);
-    assert_eq!(ts.session.take_repo_switch_request(), Some(other));
+    assert_eq!(ts.session.take_repo_switch_request(), Some(long_path));
 
     // Clicking the repository name in the header opens the switcher.
     ts.render(120, 30);

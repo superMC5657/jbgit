@@ -66,7 +66,9 @@ async fn non_git_dir_opens_welcome_init_and_rebinds_to_workbench() {
     let init_dir = session
         .take_init_repo_request()
         .expect("Enter on Welcome item 0 should queue init_repo request");
-    assert!(jbgit_core::same_path(&init_dir, &empty_dir));
+    // Welcome resolves symlinks such as /var -> /private/var on macOS.
+    let expected_dir = empty_dir.canonicalize().unwrap();
+    assert!(jbgit_core::same_path(&init_dir, &expected_dir));
 
     // Execute real git init and rebind the session into the new repository.
     let loc = jbgit_engine::init_repository_sync(&init_dir, None).expect("git init");
