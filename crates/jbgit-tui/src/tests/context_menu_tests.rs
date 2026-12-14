@@ -1709,6 +1709,96 @@ prepend_keymap = [{ on = "<F8>", run = "stash_drop" }]
     assert!(ts.take_git_ops().is_empty());
 }
 
+#[test]
+fn keyboard_menu_scope_noop_blocks_mnemonic_and_function_key_fallback() {
+    let mut snap = snapshot();
+    snap.stashes.push(StashEntry {
+        index: 0,
+        oid: oid(90),
+        message: "On main: wip".into(),
+        timestamp: 0,
+    });
+    let mut ts = TestSession::with_snapshot(snap);
+    let stash_binding = toml::from_str(
+        r#"[stash]
+prepend_keymap = [{ on = "<F8>", run = "stash_drop" }]
+"#,
+    )
+    .unwrap();
+    ts.state_mut().config.keymap.merge_overlay(&stash_binding);
+    ts.send_key(KeyCode::Char('3'), KeyModifiers::NONE);
+    ts.send_key(KeyCode::Enter, KeyModifiers::NONE);
+    ts.render(140, 40);
+    ts.send_key(KeyCode::Char('.'), KeyModifiers::NONE);
+
+    let pop_has_mnemonic = |ts: &mut TestSession| {
+        let buf = ts.render(140, 40);
+        (0..buf.area.height)
+            .find_map(|y| {
+                let line = row_text(&buf, y);
+                let (prefix, _) = line.split_once("Pop Stash")?;
+                let x = unicode_width::UnicodeWidthStr::width(prefix) as u16;
+                Some(buf[(x, y)].modifier.contains(Modifier::UNDERLINED))
+            })
+            .expect("visible Pop Stash row")
+    };
+
+    // Baseline fallback shortcuts really activate their own rows.
+    assert!(pop_has_mnemonic(&mut ts));
+    assert!(routed_key(ts.state(), 'p').iter().any(|action| matches!(
+        action,
+        Action::RunGitOp(GitOp::StashApply {
+            index: 0,
+            pop: true,
+            ..
+        })
+    )));
+    assert_eq!(
+        rendered_menu_shortcut(&ts.render(140, 40), "Drop Stash"),
+        "F8 / Del"
+    );
+    ts.send_key(KeyCode::F(8), KeyModifiers::NONE);
+    assert!(matches!(
+        ts.state().modal_stack.last(),
+        Some(ModalLayer::Dialog(_))
+    ));
+    ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
+
+    let menu_unbind = toml::from_str(
+        r#"[menu]
+prepend_keymap = [
+    { on = "p", run = "noop" },
+    { on = "<F8>", run = "noop" },
+]
+"#,
+    )
+    .unwrap();
+    ts.state_mut().config.keymap.merge_overlay(&menu_unbind);
+    ts.send_key(KeyCode::Char('.'), KeyModifiers::NONE);
+    assert!(!pop_has_mnemonic(&mut ts));
+    assert_eq!(
+        rendered_menu_shortcut(&ts.render(140, 40), "Drop Stash"),
+        "Del"
+    );
+    let selected = top_menu(ts.state()).1;
+    for key in [KeyCode::Char('p'), KeyCode::F(8)] {
+        ts.send_key(key, KeyModifiers::NONE);
+        assert_eq!(top_menu(ts.state()).1, selected);
+    }
+    assert!(ts.take_git_ops().is_empty());
+
+    // Unrelated menu bindings still work.
+    ts.send_key(KeyCode::Delete, KeyModifiers::NONE);
+    assert!(matches!(
+        ts.state().modal_stack.last(),
+        Some(ModalLayer::Dialog(_))
+    ));
+    ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
+    assert!(ts.state().modal_stack.is_empty());
+    assert_eq!(ts.state().focused_pane, PaneId::StashDiffPreview);
+    assert!(ts.take_git_ops().is_empty());
+}
+
 fn rendered_menu_shortcut(buf: &ratatui::buffer::Buffer, label: &str) -> String {
     (0..buf.area.height)
         .find_map(|y| {

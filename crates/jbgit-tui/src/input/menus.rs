@@ -182,39 +182,33 @@ fn context_menu_command(
         .modifiers
         .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
         && matches!(key.code, KeyCode::Char(_));
-    let matched = state.config.keymap.match_key_in_scopes(
+    state.config.keymap.dispatch_key_or_else(
         &[KeymapScope::Menu, KeymapScope::Modal],
         key,
-        |a| match a {
-            KeyAction::GotoTop | KeyAction::GotoBottom => !items.is_empty() && !is_plain_char,
-            KeyAction::CursorUp | KeyAction::CursorDown => !items.is_empty(),
-            KeyAction::Cancel
-            | KeyAction::NavLeft
-            | KeyAction::NavRight
-            | KeyAction::Confirm
-            | KeyAction::ModalToggle
-            | KeyAction::MenuDeleteShortcut => true,
-            _ => false,
+        |action| {
+            Some(match action {
+                KeyAction::Cancel | KeyAction::NavLeft => MenuKeyCommand::Close,
+                KeyAction::CursorUp if !items.is_empty() => MenuKeyCommand::Step(-1),
+                KeyAction::CursorDown if !items.is_empty() => MenuKeyCommand::Step(1),
+                KeyAction::GotoTop if !items.is_empty() && !is_plain_char => MenuKeyCommand::First,
+                KeyAction::GotoBottom if !items.is_empty() && !is_plain_char => {
+                    MenuKeyCommand::Last
+                }
+                KeyAction::NavRight
+                    if !items.get(selected).is_some_and(ContextMenuItem::is_submenu) =>
+                {
+                    MenuKeyCommand::Ignore
+                }
+                KeyAction::NavRight | KeyAction::Confirm | KeyAction::ModalToggle => {
+                    MenuKeyCommand::Choose
+                }
+                KeyAction::MenuDeleteShortcut => shortcut_label_idx(items, "Del")
+                    .map_or(MenuKeyCommand::Ignore, MenuKeyCommand::ActivateShortcut),
+                _ => return None,
+            })
         },
-    );
-    let Some(matched) = matched else {
-        return literal_menu_shortcut(key, items).map(MenuKeyCommand::ActivateShortcut);
-    };
-    Some(match matched {
-        KeyAction::Cancel | KeyAction::NavLeft => MenuKeyCommand::Close,
-        KeyAction::CursorUp => MenuKeyCommand::Step(-1),
-        KeyAction::CursorDown => MenuKeyCommand::Step(1),
-        KeyAction::GotoTop => MenuKeyCommand::First,
-        KeyAction::GotoBottom => MenuKeyCommand::Last,
-        KeyAction::NavRight if !items.get(selected).is_some_and(ContextMenuItem::is_submenu) => {
-            MenuKeyCommand::Ignore
-        }
-        KeyAction::NavRight | KeyAction::Confirm | KeyAction::ModalToggle => MenuKeyCommand::Choose,
-        KeyAction::MenuDeleteShortcut => {
-            MenuKeyCommand::ActivateShortcut(shortcut_label_idx(items, "Del")?)
-        }
-        _ => return None,
-    })
+        || literal_menu_shortcut(key, items).map(MenuKeyCommand::ActivateShortcut),
+    )
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

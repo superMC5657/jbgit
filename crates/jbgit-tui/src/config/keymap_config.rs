@@ -867,7 +867,19 @@ impl KeymapConfig {
         &'a self,
         scopes: &[KeymapScope],
         key: &crossterm::event::KeyEvent,
+        handle: impl FnMut(&'a KeyAction) -> Option<R>,
+    ) -> Option<R> {
+        self.dispatch_key_or_else(scopes, key, handle, || None)
+    }
+
+    /// Like [`Self::dispatch_key`], but runs the fallback only when lookup
+    /// misses. An explicit unbinding also blocks the fallback.
+    pub(crate) fn dispatch_key_or_else<'a, R>(
+        &'a self,
+        scopes: &[KeymapScope],
+        key: &crossterm::event::KeyEvent,
         mut handle: impl FnMut(&'a KeyAction) -> Option<R>,
+        fallback: impl FnOnce() -> Option<R>,
     ) -> Option<R> {
         if let Some(res) = self.scan_scopes_for_key(scopes, key, &mut handle) {
             return res;
@@ -881,7 +893,7 @@ impl KeymapConfig {
                 return res;
             }
         }
-        None
+        fallback()
     }
 
     /// Matches a single-stroke `KeyEvent` across `scopes` in priority order,
