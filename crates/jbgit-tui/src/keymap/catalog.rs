@@ -260,7 +260,10 @@ fn log_table_neighbor(state: &AppState, run: &KeyAction) -> Option<PaneId> {
         KeyAction::NavRight => PaneId::LogChangesTree,
         _ => return None,
     };
-    crate::views::log::log_column_is_visible(state, pane).then_some(pane)
+    // During footer planning the current frame body is not yet known.
+    // Branches and Changes still use the same split geometry as rendering.
+    let body = state.log_body.unwrap_or(state.terminal_area);
+    crate::views::log::log_pane_is_visible(state, pane, body).then_some(pane)
 }
 
 /// Advertise reachable single-stroke shortcuts. A chord could be interrupted
