@@ -8,7 +8,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use unicode_width::UnicodeWidthStr;
 
-use crate::app::{Action, AppState, ModalLayer, Notification, RenderContext};
+use crate::app::{Action, AppState, DiffScope, ModalLayer, Notification, RenderContext};
 use crate::config::KeymapScope;
 use crate::hit_test::{GraphHitKind, HitTarget};
 use crate::input::menus::{ContextMenuKeyHint, context_menu_key_hint};
@@ -115,7 +115,24 @@ pub fn plan_footer_bar(
         };
     }
     let cap = configured.min(max_height) as usize;
-    let hints = collect_footer_hints(state, cap == 1 && width < 110);
+    let mut hints = collect_footer_hints(state);
+    let help_w = hints
+        .help
+        .as_ref()
+        .map_or(0, FooterPill::help_display_width);
+    let needs_overflow = 1
+        + help_w
+        + hints
+            .pills
+            .iter()
+            .map(FooterPill::display_width)
+            .sum::<usize>()
+        > width as usize;
+    if cap == 1 && needs_overflow {
+        // Fit the real entry, return and operations menu ahead of secondary
+        // actions when one line cannot display everything. No column cutoff.
+        hints.pills.sort_by_key(|pill| pill.priority);
+    }
     let (rows, hidden) =
         layout_footer_pills(&hints.pills, hints.help.as_ref(), width as usize, cap);
     let height = (rows.len() as u16).max(1).min(max_height);
@@ -325,6 +342,7 @@ struct FooterPill {
     key: String,
     label: String,
     emphasized: bool,
+    priority: u8,
 }
 
 impl FooterPill {
@@ -333,14 +351,36 @@ impl FooterPill {
             key: key.into(),
             label: label.into(),
             emphasized: false,
+            priority: 2,
         }
     }
 
-    fn with_emphasized(key: impl Into<String>, label: impl Into<String>, emphasized: bool) -> Self {
+    fn from_raw(pill: RawPill) -> Self {
+        let priority = match pill.action {
+            Some(
+                KeyAction::Confirm
+                | KeyAction::Cancel
+                | KeyAction::NavLeft
+                | KeyAction::NavRight
+                | KeyAction::ZoomDiff,
+            ) => 0,
+            Some(KeyAction::ContextMenu) => 1,
+            Some(
+                KeyAction::DiscardChanges
+                | KeyAction::RollbackSelection
+                | KeyAction::ToggleAmend
+                | KeyAction::DeleteBranch
+                | KeyAction::StashDrop
+                | KeyAction::StashApply
+                | KeyAction::StashPop,
+            ) => 3,
+            _ => 2,
+        };
         Self {
-            key: key.into(),
-            label: label.into(),
-            emphasized,
+            key: pill.key,
+            label: pill.label,
+            emphasized: pill.emphasized,
+            priority,
         }
     }
 
@@ -473,9 +513,7 @@ fn merge_paired_pills(mut raw: Vec<RawPill>, state: &AppState) -> Vec<FooterPill
         KeyAction::GotoBottom,
         state.i18n.t("view.footer.pill.top_bottom").to_string(),
     );
-    raw.into_iter()
-        .map(|p| FooterPill::with_emphasized(p.key, p.label, p.emphasized))
-        .collect()
+    raw.into_iter().map(FooterPill::from_raw).collect()
 }
 
 fn should_display_scope_pill(state: &AppState, scope: KeymapScope, run: &KeyAction) -> bool {
@@ -704,13 +742,67 @@ fn foreground_footer_hints(state: &AppState) -> Option<FooterHints> {
 
 fn hint_pair(first: Option<String>, second: Option<String>) -> Option<String> {
     match (first, second) {
-        (Some(first), Some(second)) => Some(format!("{first}/{second}")),
+        (Some(first), Some(second)) if first != second => Some(format!("{first}/{second}")),
         (first, second) => first.or(second),
     }
 }
 
-fn collect_footer_hints(state: &AppState, compact: bool) -> FooterHints {
-    if let Some(hints) = foreground_footer_hints(state) {
+fn workspace_search_input_hints(state: &AppState) -> Option<FooterHints> {
+    use crate::input::keyboard::{log_speed_search_input_active, workspace_diff_search_input};
+    use KeyAction::*;
+    let diff = workspace_diff_search_input(state);
+    let log_editing =
+        catalog::context_mode(state) == ContextMode::Normal && log_speed_search_input_active(state);
+    if diff.is_none() && !log_editing {
+        return None;
+    }
+    let stroke = |action, accepts: fn(&Action, Option<DiffScope>) -> bool| {
+        routed_hint_key(
+            &state.config.keymap,
+            &[KeymapScope::TextInput],
+            &[action],
+            |key| matches!(crate::input::route_key(key, state).as_slice(), [routed] if accepts(routed, diff)),
+        )
+    };
+    let close = stroke(TextCancel, |action, diff| match action {
+        Action::LogSpeedSearchClose => diff.is_none(),
+        Action::DiffSearchClose(scope) => diff == Some(*scope),
+        _ => false,
+    });
+    let done = stroke(TextConfirm, |action, diff| match action {
+        Action::LogSpeedSearchConfirm => diff.is_none(),
+        Action::DiffSearchConfirm(scope) => diff == Some(*scope),
+        _ => false,
+    });
+    let prev = stroke(TextMoveUp, |action, diff| match action {
+        Action::LogSpeedSearchStep { forward: false, .. } => diff.is_none(),
+        Action::DiffSearchJump {
+            scope, delta: -1, ..
+        } => diff == Some(*scope),
+        _ => false,
+    });
+    let next = stroke(TextMoveDown, |action, diff| match action {
+        Action::LogSpeedSearchStep { forward: true, .. } => diff.is_none(),
+        Action::DiffSearchJump {
+            scope, delta: 1, ..
+        } => diff == Some(*scope),
+        _ => false,
+    });
+    let pills = [
+        (close, "view.footer.pill.cancel_search"),
+        (done, "view.footer.pill.search_done"),
+        (hint_pair(prev, next), "view.footer.pill.search_matches"),
+    ]
+    .into_iter()
+    .filter_map(|(key, label)| Some(FooterPill::new(key?, state.i18n.t(label))))
+    .collect();
+    Some(FooterHints { pills, help: None })
+}
+
+fn collect_footer_hints(state: &AppState) -> FooterHints {
+    if let Some(hints) =
+        foreground_footer_hints(state).or_else(|| workspace_search_input_hints(state))
+    {
         return hints;
     }
     let km = &state.config.keymap;
@@ -747,7 +839,7 @@ fn collect_footer_hints(state: &AppState, compact: bool) -> FooterHints {
         ContextMode::ZoomedDiff => {
             let diff_scopes = [KeymapScope::Diff];
             let mut claimed_keys = Vec::new();
-            let mut seen_actions = Vec::new();
+            let mut seen_actions = vec![KeyAction::Cancel];
             let mut raw_pills = Vec::new();
             add_compare_hint(state, &mut seen_actions, &mut raw_pills);
             let ctx = KeyResolveCtx {
@@ -771,19 +863,52 @@ fn collect_footer_hints(state: &AppState, compact: bool) -> FooterHints {
                 &KeyAction::ToggleDiffSoftWrap,
                 &mut seen_actions,
             ) {
-                if let Some(zoom_pos) = raw_pills
+                let zoom_pos = raw_pills
                     .iter()
-                    .position(|p| p.action.as_ref() == Some(&KeyAction::ZoomDiff))
-                {
-                    raw_pills.insert(zoom_pos, wrap_pill);
-                } else {
-                    raw_pills.push(wrap_pill);
-                }
+                    .position(|pill| pill.action == Some(KeyAction::ZoomDiff));
+                raw_pills.insert(zoom_pos.unwrap_or(raw_pills.len()), wrap_pill);
             }
-            for pill in &mut raw_pills {
-                if pill.action.as_ref() == Some(&KeyAction::ZoomDiff) && pill.key != "Esc" {
-                    pill.key = format!("{}/Esc", pill.key);
+            let scopes = [KeymapScope::Diff, KeymapScope::Global];
+            let exits_zoom = |run| {
+                routed_hint_key(km, &scopes, &[run], |key| {
+                    matches!(
+                        crate::input::route_key(key, state).as_slice(),
+                        [Action::ZoomDiff(false)]
+                    )
+                })
+            };
+            let zoom_pos = raw_pills
+                .iter()
+                .position(|pill| pill.action == Some(KeyAction::ZoomDiff));
+            let zoom_key = hint_pair(
+                exits_zoom(KeyAction::ZoomDiff),
+                exits_zoom(KeyAction::Cancel),
+            );
+            match (zoom_pos, zoom_key) {
+                (Some(pos), Some(key)) => raw_pills[pos].key = key,
+                (Some(pos), None) => {
+                    raw_pills.remove(pos);
                 }
+                (None, Some(key)) => raw_pills.push(RawPill {
+                    action: Some(KeyAction::ZoomDiff),
+                    key,
+                    label: t("view.footer.pill.exit_zoom"),
+                    emphasized: false,
+                }),
+                (None, None) => {}
+            }
+            if let Some(key) = routed_hint_key(km, &scopes, &[KeyAction::Cancel], |key| {
+                matches!(
+                    crate::input::route_key(key, state).as_slice(),
+                    [Action::DiffSearchClose(DiffScope::Log)]
+                )
+            }) {
+                raw_pills.push(RawPill {
+                    action: Some(KeyAction::Cancel),
+                    key,
+                    label: t("view.footer.pill.cancel_search"),
+                    emphasized: false,
+                });
             }
             collect_claimed_keys(
                 km.bindings_for(KeymapScope::Diff),
@@ -986,27 +1111,6 @@ fn collect_footer_hints(state: &AppState, compact: bool) -> FooterHints {
         collect_claimed_keys(bindings, state, filter_speed_search, &mut claimed_keys, ng);
     }
 
-    if compact {
-        // Protect the way in, the way back and the operations menu before
-        // optional or dangerous commands. Leave roomy/multiline order alone.
-        raw_pills.sort_by_key(|pill| match pill.action {
-            Some(
-                KeyAction::Confirm | KeyAction::Cancel | KeyAction::NavLeft | KeyAction::NavRight,
-            )
-            | None => 0,
-            Some(KeyAction::ContextMenu) => 1,
-            Some(
-                KeyAction::DiscardChanges
-                | KeyAction::RollbackSelection
-                | KeyAction::ToggleAmend
-                | KeyAction::DeleteBranch
-                | KeyAction::StashDrop
-                | KeyAction::StashApply
-                | KeyAction::StashPop,
-            ) => 3,
-            _ => 2,
-        });
-    }
     FooterHints {
         pills: merge_paired_pills(raw_pills, state),
         help: resolve_help_pill(state, filter_speed_search, &non_global_claimed_keys),

@@ -97,7 +97,7 @@ pub(crate) fn route_commit_priority_key(key: &KeyEvent, state: &AppState) -> Opt
     }
 
     if state.focused_pane == PaneId::CommitDiffPreview {
-        if state.stage_workbench.diff_search().editing {
+        if crate::input::keyboard::workspace_diff_search_input(state) == Some(DiffScope::Stage) {
             return Some(crate::input::keyboard::route_diff_search_editing_key(
                 key,
                 DiffScope::Stage,

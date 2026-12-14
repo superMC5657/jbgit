@@ -3940,16 +3940,25 @@ fn compact_footer_retains_confirm_back_and_real_menu_bindings() {
         .position(|r| !r.is_container())
         .unwrap();
     ts.dispatch(Action::SelectCommitStageRow(file));
-    let footer = row_text(&ts.render(80, 24), 23);
+    for width in [80, 109, 110, 120] {
+        let footer = row_text(&ts.render(width, 24), 23);
+        assert!(
+            footer.contains("Enter  Diff")
+                && footer.contains(".  Menu")
+                && footer.trim_end().ends_with("?  Help"),
+            "{footer}"
+        );
+        if footer.contains(" +")
+            && let Some(pos) = footer.find("Discard")
+        {
+            assert!(footer.find("Menu").unwrap() < pos, "{footer}");
+        }
+    }
+    let footer = row_text(&ts.render(200, 24), 23);
     assert!(
-        footer.contains("Enter  Diff")
-            && footer.contains(".  Menu")
-            && footer.trim_end().ends_with("?  Help"),
+        footer.find("d  Discard").unwrap() < footer.find("Enter  Diff").unwrap(),
         "{footer}"
     );
-    if let Some(pos) = footer.find("Discard") {
-        assert!(footer.find("Menu").unwrap() < pos, "{footer}");
-    }
 
     let ov: KeymapConfigOverlay = toml::from_str(
         r#"
@@ -3969,23 +3978,27 @@ prepend_keymap = [
     )
     .unwrap();
     ts.state_mut().config.keymap.merge_overlay(&ov);
-    let footer = row_text(&ts.render(80, 24), 23);
-    assert!(
-        footer.contains("F6  Diff") && footer.contains("Shift+F10  Menu"),
-        "{footer}"
-    );
-    assert!(
-        !footer.contains("Enter  Diff") && !footer.contains(".  Menu"),
-        "{footer}"
-    );
+    for width in [80, 109, 110, 120] {
+        let footer = row_text(&ts.render(width, 24), 23);
+        assert!(
+            footer.contains("F6  Diff") && footer.contains("Shift+F10  Menu"),
+            "{footer}"
+        );
+        assert!(
+            !footer.contains("Enter  Diff") && !footer.contains(".  Menu"),
+            "{footer}"
+        );
+    }
     ts.send_key(KeyCode::F(6), KeyModifiers::NONE);
     assert_eq!(ts.state().focused_pane, PaneId::CommitDiffPreview);
-    let footer = row_text(&ts.render(80, 24), 23);
-    assert!(
-        footer.contains("F7  Back") && footer.contains("Shift+F10  Menu"),
-        "{footer}"
-    );
-    assert!(!footer.contains("Esc  Back"), "{footer}");
+    for width in [80, 109, 110, 120] {
+        let footer = row_text(&ts.render(width, 24), 23);
+        assert!(
+            footer.contains("F7  Back") && footer.contains("Shift+F10  Menu"),
+            "{footer}"
+        );
+        assert!(!footer.contains("Esc  Back"), "{footer}");
+    }
     ts.send_key(KeyCode::F(10), KeyModifiers::SHIFT);
     assert!(matches!(
         ts.state().modal_stack.last(),
@@ -4073,4 +4086,120 @@ prepend_keymap = [
         [Action::Notice(reason)] if reason == ts.state().i18n.t("menu.log.ref_changed")
     ));
     assert!(ts.take_git_ops().is_empty());
+}
+
+#[test]
+fn search_input_footer_hides_workspace_bindings_and_checks_remapped_cancel() {
+    let mut ts = TestSession::with_snapshot(snapshot());
+    let bindings: KeymapConfigOverlay = toml::from_str(
+        r#"
+[text_input]
+prepend_keymap = [
+    { on = "<Esc>", run = "noop" },
+    { on = "<F7>", run = "text_cancel" },
+]
+
+[global]
+prepend_keymap = [
+    { on = "<Esc>", run = "noop" },
+    { on = "<F6>", run = "cancel" },
+]
+"#,
+    )
+    .unwrap();
+    ts.state_mut().config.keymap.merge_overlay(&bindings);
+    ts.render(142, 34);
+    ts.send_key(KeyCode::Char('s'), KeyModifiers::NONE);
+    let footer = row_text(&ts.render(142, 34), 33);
+    assert!(
+        footer.contains("F7  Close search") && footer.contains("Enter  Done"),
+        "{footer}"
+    );
+    assert!(
+        !footer.contains("Checkout") && !footer.contains("Esc"),
+        "{footer}"
+    );
+    ts.send_key(KeyCode::Char('c'), KeyModifiers::NONE);
+    assert_eq!(ts.state().log.speed_search.query, "c");
+    ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
+    assert!(ts.state().log.speed_search.editing);
+    ts.send_key(KeyCode::F(7), KeyModifiers::NONE);
+    assert!(!ts.state().log.speed_search.active);
+
+    ts.state_mut().log.details.diff_preview = true;
+    ts.dispatch(Action::FocusPane(PaneId::LogDetailsDiff));
+    ts.render(142, 34);
+    ts.send_key(KeyCode::Char('/'), KeyModifiers::NONE);
+    assert!(ts.state().log.details.diff.search.editing);
+    let footer = row_text(&ts.render(142, 34), 33);
+    assert!(
+        footer.contains("F7  Close search") && footer.contains("Enter  Done"),
+        "{footer}"
+    );
+    assert!(
+        !footer.contains("Split") && !footer.contains("Zoom") && !footer.contains("Esc"),
+        "{footer}"
+    );
+    ts.send_key(KeyCode::F(7), KeyModifiers::NONE);
+    assert!(!ts.state().log.details.diff.search.active);
+}
+
+#[test]
+fn zoom_footer_pairs_only_real_exit_keys_and_labels_search_capture() {
+    let mut ts = TestSession::with_snapshot(snapshot());
+    ts.state_mut().log.details.diff.zoomed = true;
+    let default = row_text(&ts.render(142, 34), 33);
+    assert!(default.contains("f/Esc  Exit zoom"), "{default}");
+
+    let no_esc: KeymapConfigOverlay = toml::from_str(
+        r#"
+[global]
+prepend_keymap = [{ on = "<Esc>", run = "noop" }]
+"#,
+    )
+    .unwrap();
+    ts.state_mut().config.keymap.merge_overlay(&no_esc);
+    let footer = row_text(&ts.render(142, 34), 33);
+    assert!(
+        footer.contains("f  Exit zoom") && !footer.contains("Esc"),
+        "{footer}"
+    );
+    ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
+    assert!(ts.state().log.details.diff.zoomed);
+
+    let alias: KeymapConfigOverlay = toml::from_str(
+        r#"
+[global]
+append_keymap = [{ on = "<F6>", run = "cancel" }]
+"#,
+    )
+    .unwrap();
+    ts.state_mut().config.keymap.merge_overlay(&alias);
+    let footer = row_text(&ts.render(142, 34), 33);
+    assert!(footer.contains("f/F6  Exit zoom"), "{footer}");
+
+    ts.send_key(KeyCode::Char('/'), KeyModifiers::NONE);
+    let typing = row_text(&ts.render(142, 34), 33);
+    assert!(
+        typing.contains("Esc  Close search")
+            && !typing.contains("Exit zoom")
+            && !typing.contains("Split"),
+        "{typing}"
+    );
+    ts.send_key(KeyCode::Char('s'), KeyModifiers::NONE);
+    assert_eq!(ts.state().log.details.diff.search.query, "s");
+    ts.send_key(KeyCode::Enter, KeyModifiers::NONE);
+    assert!(
+        ts.state().log.details.diff.search.active && !ts.state().log.details.diff.search.editing
+    );
+    let footer = row_text(&ts.render(142, 34), 33);
+    assert!(
+        footer.contains("F6  Close search") && footer.contains("f  Exit zoom"),
+        "{footer}"
+    );
+    assert!(!footer.contains("f/F6"), "{footer}");
+    ts.send_key(KeyCode::F(6), KeyModifiers::NONE);
+    assert!(!ts.state().log.details.diff.search.active && ts.state().log.details.diff.zoomed);
+    ts.send_key(KeyCode::F(6), KeyModifiers::NONE);
+    assert!(!ts.state().log.details.diff.zoomed);
 }

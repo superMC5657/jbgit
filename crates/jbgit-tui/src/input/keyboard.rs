@@ -65,6 +65,40 @@ pub(crate) fn plain_char(key: &KeyEvent) -> Option<char> {
     }
 }
 
+/// Active workspace Diff input, shared by routing and contextual hints.
+pub(crate) fn workspace_diff_search_input(state: &AppState) -> Option<DiffScope> {
+    use jbgit_core::WorkspaceTab;
+    match state.active_tab {
+        WorkspaceTab::Log
+            if state.log.details.diff.search.editing
+                && (state.log.details.diff.zoomed
+                    || (state.focused_pane == PaneId::LogDetailsDiff
+                        && state.log_diff_is_visible())) =>
+        {
+            Some(DiffScope::Log)
+        }
+        WorkspaceTab::Commit
+            if state.focused_pane == PaneId::CommitDiffPreview
+                && state.stage_workbench.diff_search().editing =>
+        {
+            Some(DiffScope::Stage)
+        }
+        WorkspaceTab::Stash
+            if state.focused_pane == PaneId::StashDiffPreview
+                && state.stash.diff().search.editing =>
+        {
+            Some(DiffScope::Stash)
+        }
+        _ => None,
+    }
+}
+
+pub(crate) fn log_speed_search_input_active(state: &AppState) -> bool {
+    state.active_tab == jbgit_core::WorkspaceTab::Log
+        && state.log.speed_search.active
+        && state.log.speed_search.editing
+}
+
 pub(crate) fn route_diff_search_editing_key(
     key: &KeyEvent,
     scope: DiffScope,
@@ -150,9 +184,7 @@ pub(crate) fn workspace_key_reaches_keymap(key: &KeyEvent, state: &AppState) -> 
     match state.active_tab {
         WorkspaceTab::Log => route_log_priority_key(key, state).is_none(),
         WorkspaceTab::Commit => route_commit_priority_key(key, state).is_none(),
-        WorkspaceTab::Stash => {
-            !(state.focused_pane == PaneId::StashDiffPreview && state.stash.diff().search.editing)
-        }
+        WorkspaceTab::Stash => workspace_diff_search_input(state).is_none(),
         WorkspaceTab::Console => true,
     }
 }
@@ -179,10 +211,7 @@ pub(crate) fn route_key(key: KeyEvent, state: &AppState) -> Vec<Action> {
         return actions;
     }
 
-    if state.active_tab == jbgit_core::WorkspaceTab::Stash
-        && state.focused_pane == PaneId::StashDiffPreview
-        && state.stash.diff().search.editing
-    {
+    if workspace_diff_search_input(state) == Some(DiffScope::Stash) {
         return route_diff_search_editing_key(&key, DiffScope::Stash, km);
     }
 
@@ -675,10 +704,7 @@ fn route_shortcuts_help_key(key: &KeyEvent, state: &AppState) -> Vec<Action> {
 fn route_log_priority_key(key: &KeyEvent, state: &AppState) -> Option<Vec<Action>> {
     let km = &state.config.keymap;
 
-    if state.log.details.diff.search.editing
-        && (state.log.details.diff.zoomed
-            || (state.focused_pane == PaneId::LogDetailsDiff && state.log_diff_is_visible()))
-    {
+    if workspace_diff_search_input(state) == Some(DiffScope::Log) {
         return Some(route_diff_search_editing_key(key, DiffScope::Log, km));
     }
 
@@ -753,7 +779,7 @@ fn route_log_priority_key(key: &KeyEvent, state: &AppState) -> Option<Vec<Action
     }
 
     if state.log.speed_search.active {
-        if state.log.speed_search.editing {
+        if log_speed_search_input_active(state) {
             let matched = km.match_key_in_scopes(&[KeymapScope::TextInput], key, |a| {
                 matches!(
                     a,
