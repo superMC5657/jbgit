@@ -218,6 +218,13 @@ fn hover_opens_submenu_after_delay_and_keyboard_trigger_anchors_on_selection() {
         |t| matches!(t, HitTarget::MenuItem { menu_depth: 0, item_idx } if *item_idx == idx),
     );
     ts.send_mouse(MouseEventKind::Moved, r.x + 2, r.y);
+    // Wheel navigation must disarm the old hover, even if the pointer did not move.
+    assert!(ts.state().menu_hover.is_some());
+    ts.send_mouse(MouseEventKind::ScrollUp, r.x + 2, r.y);
+    assert!(ts.state().menu_hover.is_none());
+    ts.advance_by(Duration::from_millis(200));
+    assert_eq!(ts.state().modal_stack.len(), 1);
+    ts.send_mouse(MouseEventKind::Moved, r.x + 1, r.y);
     let hover = ts.state().menu_hover.expect("hover timer armed");
     assert!(hover.due > ts.now());
     assert_eq!(
@@ -1406,4 +1413,34 @@ fn stage_context_menu_scopes_actions_to_the_clicked_selection() {
             .collect();
         assert_eq!(paths, expected);
     }
+}
+
+#[test]
+fn context_menu_wheel_reaches_clipped_actions_without_running_them() {
+    let mut ts = TestSession::with_snapshot(snapshot());
+    ts.dispatch(Action::SelectLogRow(2));
+    ts.render(94, 18);
+    ts.send_key(KeyCode::Char('.'), KeyModifiers::NONE);
+    ts.render(94, 18);
+    let (items, first, _) = top_menu(ts.state());
+    let last = items.iter().rposition(|item| !item.is_separator()).unwrap();
+    let last_item = |t: &HitTarget| matches!(t, HitTarget::MenuItem { menu_depth: 0, item_idx } if *item_idx == last);
+    assert!(ts.hit_center_of(last_item).is_none());
+    let r = ts.region_of(|t| matches!(t, HitTarget::MenuItem { .. }));
+    for _ in 0..last {
+        ts.send_mouse(MouseEventKind::ScrollDown, r.x, r.y);
+    }
+    assert_eq!(top_menu(ts.state()).1, last);
+    ts.render(94, 18);
+    assert!(ts.hit_center_of(last_item).is_some());
+    // The border and separators should accept the wheel too.
+    let body = ts.region_of(|t| matches!(t, HitTarget::MenuBody { menu_depth: 0 }));
+    for _ in 0..last {
+        ts.send_mouse(MouseEventKind::ScrollUp, body.x, body.y);
+    }
+    assert_eq!(top_menu(ts.state()).1, first);
+    ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
+    assert!(ts.state().modal_stack.is_empty());
+    assert_eq!(ts.state().log.graph.selected_idx, 2);
+    assert!(ts.take_git_ops().is_empty());
 }

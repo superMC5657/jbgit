@@ -67,6 +67,25 @@ fn route_mouse_scroll(col: u16, row: u16, delta: isize, state: &AppState) -> Vec
     // Route wheel to panel under cursor, NOT necessarily keyboard-focused pane!
     if let Some(region) = state.hit_registry.hit_test(col, row) {
         match &region.target {
+            HitTarget::MenuItem { menu_depth, .. } | HitTarget::MenuBody { menu_depth } => {
+                let Some(crate::app::ModalLayer::ContextMenu {
+                    items,
+                    selected,
+                    depth,
+                    ..
+                }) = state.modal_stack.last()
+                else {
+                    return Vec::new();
+                };
+                // Scrolling a parent must not activate or dismiss a submenu.
+                if depth != menu_depth {
+                    return Vec::new();
+                }
+                let idx = crate::nav::step_selectable(items, *selected, delta, false, |i| {
+                    !i.is_separator()
+                });
+                return vec![Action::ContextMenuSetSelected { depth: *depth, idx }];
+            }
             HitTarget::TreeBrowserRow(_) => {
                 return vec![Action::TreeBrowser(
                     crate::tree_browser::TreeBrowserAction::Move(delta / 3),

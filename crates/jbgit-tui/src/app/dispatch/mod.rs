@@ -796,6 +796,7 @@ impl AppState {
                     && *d == depth
                     && idx < items.len()
                 {
+                    self.menu_hover = None;
                     *selected = idx;
                 }
             }
