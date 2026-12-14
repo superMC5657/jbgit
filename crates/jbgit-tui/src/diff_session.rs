@@ -274,6 +274,13 @@ impl Default for ChangesTreeSession {
     }
 }
 
+fn is_change_ancestor(dir: &ChangeTreeRow, path: &str) -> bool {
+    matches!(dir.kind, ChangeRowKind::Dir { .. })
+        && path
+            .strip_prefix(&dir.key)
+            .is_some_and(|tail| tail.starts_with('/'))
+}
+
 impl ChangesTreeSession {
     pub fn current_bundle<'a>(
         &self,
@@ -554,7 +561,10 @@ impl ChangesTreeSession {
         }
     }
 
-    pub fn expand_all(&mut self, expand: bool, store: &DiffCacheStore) {
+    /// Keep the selected row, or its closest visible parent when hidden.
+    /// Returns true when collapsing hid the selected file.
+    pub fn expand_all(&mut self, expand: bool, store: &DiffCacheStore) -> bool {
+        let before = self.change_rows(store);
         self.pending_select_first_file = false;
         if expand {
             self.collapsed.clear();
@@ -565,9 +575,40 @@ impl ChangesTreeSession {
                 }
             }
         }
-        let len = self.change_rows(store).len();
-        if self.selected >= len {
-            self.selected = len.saturating_sub(1);
+        let rows = self.change_rows(store);
+        let Some(selected) = before.get(self.selected) else {
+            self.selected = self.selected.min(rows.len().saturating_sub(1));
+            return false;
+        };
+        if let Some(idx) = rows
+            .iter()
+            .position(|r| r.kind == selected.kind && r.key == selected.key)
+        {
+            self.selected = idx;
+            return false;
+        }
+
+        // Parents precede descendants in tree order. Match full directory
+        // components, including compacted chains, not just a string prefix.
+        self.selected = rows
+            .iter()
+            .rposition(|r| is_change_ancestor(r, &selected.key))
+            .unwrap_or(0);
+        matches!(selected.kind, ChangeRowKind::File { .. })
+    }
+
+    /// Zoom from a directory must stay inside that directory, even if the
+    /// only visible files belong to another subtree.
+    pub fn select_first_descendant(&mut self, store: &DiffCacheStore) {
+        let rows = self.change_rows(store);
+        if let Some(dir) = rows.get(self.selected)
+            && matches!(dir.kind, ChangeRowKind::Dir { .. })
+            && let Some(all) = self.all_expanded_change_rows(store)
+            && let Some(file) = all.iter().find(|row| {
+                matches!(row.kind, ChangeRowKind::File { .. }) && is_change_ancestor(dir, &row.key)
+            })
+        {
+            self.select_path(&file.key, store);
         }
     }
 
@@ -595,9 +636,7 @@ impl ChangesTreeSession {
             }
             if let Some(all) = self.all_expanded_change_rows(store) {
                 for r in all.iter() {
-                    if matches!(r.kind, ChangeRowKind::Dir { .. })
-                        && path.starts_with(&format!("{}/", r.key))
-                    {
+                    if is_change_ancestor(r, path) {
                         self.collapsed.remove(&r.key);
                     }
                 }

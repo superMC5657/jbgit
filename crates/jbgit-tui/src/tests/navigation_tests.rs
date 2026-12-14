@@ -971,3 +971,103 @@ fn reflog_and_push_dialog_braces_switch_commits_in_changes_pane() {
         0
     );
 }
+
+#[test]
+fn changes_expand_all_tracks_visible_file_or_collapsed_parent_in_log_and_stash() {
+    use crate::app::ChangesHost;
+
+    for (host, slot, head, pane) in [
+        (
+            ChangesHost::Log,
+            RequestSlotId::LogCommitDetails,
+            oid(12),
+            PaneId::LogDetailsDiff,
+        ),
+        (
+            ChangesHost::Stash,
+            RequestSlotId::StashCommitDetails,
+            oid(90),
+            PaneId::StashDiffPreview,
+        ),
+    ] {
+        let mut snap = snapshot();
+        snap.stashes = vec![StashEntry {
+            index: 0,
+            oid: oid(90),
+            message: "WIP".into(),
+            timestamp: 0,
+        }];
+        let mut ts = TestSession::with_snapshot(snap);
+        if host == ChangesHost::Stash {
+            ts.dispatch(Action::SwitchTab(WorkspaceTab::Stash));
+        } else if !ts.state().log.details.diff_preview {
+            ts.dispatch(Action::ToggleDiffPreview);
+        }
+        ts.deliver_engine_event(EngineEvent::CommitDetailsLoaded {
+            slot,
+            bundle: Arc::new(CommitChangesBundle {
+                key: DetailsKey::single(head),
+                details: vec![make_details(head, vec![], "commit")],
+                changes: vec![
+                    mk_change("a/first.rs"),
+                    mk_change("src/组件/auth.rs"),
+                    mk_change("README.md"),
+                ],
+            }),
+            epoch: ts.state().request_slots.latest(slot).max(1),
+        });
+        let selected = |ts: &TestSession| {
+            let state = ts.state();
+            let tree = match host {
+                ChangesHost::Log => &state.log.details.changes,
+                ChangesHost::Stash => state.stash.changes(),
+            };
+            tree.change_rows(&state.diff_caches)[tree.selected]
+                .key
+                .clone()
+        };
+
+        ts.dispatch(Action::ChangesSelect(host, 4));
+        ts.dispatch(Action::FocusPane(pane));
+        for expand in [false, true] {
+            ts.dispatch(Action::ChangesExpandAll(host, expand));
+            assert_eq!(selected(&ts), "README.md");
+            assert_eq!(ts.state().focused_pane, pane);
+        }
+
+        ts.dispatch(Action::ChangesSelect(host, 3));
+        assert_eq!(selected(&ts), "src/组件/auth.rs");
+        if host == ChangesHost::Log {
+            ts.dispatch(Action::ZoomDiff(true));
+        }
+        for expand in [false, true] {
+            ts.dispatch(Action::ChangesExpandAll(host, expand));
+            assert_eq!(selected(&ts), "src/组件");
+            let state = ts.state();
+            match host {
+                ChangesHost::Log => {
+                    assert_eq!(state.focused_pane, PaneId::LogChangesTree);
+                    assert!(!state.log.details.diff.zoomed);
+                    assert!(
+                        state
+                            .log
+                            .details
+                            .selected_change(&state.diff_caches)
+                            .is_none()
+                    );
+                }
+                ChangesHost::Stash => {
+                    assert_eq!(state.focused_pane, pane);
+                    assert!(state.stash.diff_key(&state.diff_caches).is_none());
+                }
+            }
+        }
+
+        if host == ChangesHost::Log {
+            ts.dispatch(Action::ChangesExpandAll(host, false));
+            ts.dispatch(Action::ZoomDiff(true));
+            assert!(ts.state().log.details.diff.zoomed);
+            assert_eq!(selected(&ts), "src/组件/auth.rs");
+        }
+    }
+}

@@ -174,7 +174,10 @@ impl StashWorkbench {
                 }
             }
             Action::ChangesExpandAll(ChangesHost::Stash, expand) => {
-                self.changes.expand_all(*expand, store);
+                if self.changes.expand_all(*expand, store) {
+                    self.diff.reset_view_offsets();
+                    self.diff.search.close();
+                }
             }
             Action::DiffNextFile(DiffScope::Stash, delta) => {
                 if self.changes.select_next_file(*delta, store) {

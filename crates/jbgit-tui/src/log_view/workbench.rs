@@ -1511,7 +1511,14 @@ impl LogWorkbench {
                 }
             }
             Action::ChangesExpandAll(ChangesHost::Log, expand) => {
-                self.details.changes.expand_all(*expand, ctx.diff_caches);
+                if self.details.changes.expand_all(*expand, ctx.diff_caches) {
+                    if self.details.diff_visible() && *ctx.focused_pane == PaneId::LogDetailsDiff {
+                        *ctx.focused_pane = PaneId::LogChangesTree;
+                    }
+                    self.details.diff.zoomed = false;
+                    self.details.diff.reset_view_offsets();
+                    self.details.diff.search.close();
+                }
             }
             Action::ConfirmLoadManyChanges => {
                 if let Some(key) = self.details.many_changes_blocked.take() {
@@ -1600,22 +1607,9 @@ impl LogWorkbench {
                         .as_ref()
                         .is_some_and(|b| Some(b) == self.details.changes.current_key.as_ref());
                     if !many_blocked && self.details.selected_change(ctx.diff_caches).is_none() {
-                        if let Some(&first_file) =
-                            self.details.file_row_positions(ctx.diff_caches).first()
-                        {
-                            self.details.changes.selected = first_file;
-                            self.details.changes.pending_select_first_file = false;
-                        } else if let Some(first_path) = self
-                            .details
+                        self.details
                             .changes
-                            .current_bundle(ctx.diff_caches)
-                            .and_then(|b| b.changes.first())
-                            .map(|c| c.path.clone())
-                        {
-                            self.details
-                                .changes
-                                .select_path(&first_path, ctx.diff_caches);
-                        }
+                            .select_first_descendant(ctx.diff_caches);
                     }
                     self.details.diff.zoomed =
                         self.details.selected_change(ctx.diff_caches).is_some();
