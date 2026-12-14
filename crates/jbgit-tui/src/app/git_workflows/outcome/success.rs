@@ -1,5 +1,6 @@
-use jbgit_core::{GitOp, GitOpOutcome, OngoingStep, is_protected_branch};
+use jbgit_core::{GitOp, OngoingStep, is_protected_branch};
 
+use super::GitOutcomeContext;
 use crate::app::{Action, AppState, Effect, Notification};
 use crate::dialogs::{ChoiceDialog, ChoiceOption, Dialog};
 
@@ -7,12 +8,11 @@ impl AppState {
     /// Success half of [`Self::apply_git_outcome`]: per-op toasts and follow-ups.
     pub(super) fn apply_git_success(
         &mut self,
-        op: GitOp,
-        outcome: GitOpOutcome,
-        op_label: String,
+        context: GitOutcomeContext,
         effects: &mut Vec<Effect>,
     ) {
-        self.status_notice = Some(self.i18n.t_fmt("toast.op_done", &[("label", &op_label)]));
+        let GitOutcomeContext { op, outcome, label } = context;
+        self.status_notice = Some(self.i18n.t_fmt("toast.op_done", &[("label", &label)]));
         match &op {
             GitOp::DeleteBranch { name, tip, .. } => {
                 let short_s = tip.short();

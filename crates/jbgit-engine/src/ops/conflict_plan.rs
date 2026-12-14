@@ -57,7 +57,7 @@ fn compile_accept_side_steps_with_gitlinks(
     steps
 }
 
-pub(super) struct AcceptSidePlan {
+struct AcceptSidePlan {
     git_ours: bool,
     to_checkout_add: Vec<String>,
     to_update_gitlinks: Vec<(String, String)>,
@@ -129,7 +129,7 @@ fn plan_accept_side(git_dir: &Path, paths: &[String], ours: bool) -> AcceptSideP
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct ConflictTreeEntry {
+struct ConflictTreeEntry {
     mode: u32,
     oid_hex: String,
 }
@@ -143,7 +143,7 @@ struct UnresolveIndexRecord {
 }
 
 #[derive(Debug, Default)]
-pub(super) struct UnresolveConflictPlan {
+struct UnresolveConflictPlan {
     /// Standard `UU` paths currently resolved at stage 0 (or non-ongoing fallback)
     /// that can run `git checkout -m -- <paths>` directly.
     direct_checkout_m: Vec<String>,

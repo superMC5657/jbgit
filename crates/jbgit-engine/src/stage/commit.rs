@@ -288,7 +288,7 @@ pub(crate) fn append_signoff_if_needed(message: &str, name: &str, email: &str) -
     }
 }
 
-pub(super) struct CommitInputs<'repo> {
+struct CommitInputs<'repo> {
     committer: Signature<'repo>,
     author: Signature<'repo>,
     msg: String,

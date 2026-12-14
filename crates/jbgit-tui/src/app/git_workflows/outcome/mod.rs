@@ -6,6 +6,13 @@ use jbgit_core::{GitOp, GitOpOutcome, Oid, WorkspaceTab, parse_push_porcelain};
 use crate::app::{Action, AppState, Effect, ModalLayer, Notification};
 use crate::dialogs::Dialog;
 
+struct GitOutcomeContext {
+    outcome: GitOpOutcome,
+    /// The underlying operation, unwrapped from GitOp::Smart.
+    op: GitOp,
+    label: String,
+}
+
 impl AppState {
     /// Reacts to a finished [`GitOp`]: notices, Smart Operation dialog,
     /// merged-branch cleanup, `[Restore Branch]`, clipboard patches.
@@ -23,13 +30,16 @@ impl AppState {
                 }
             }
         }
-        let is_smart = matches!(outcome.op, GitOp::Smart(_));
-        let op_label = self.i18n.git_op_label(&outcome.op);
-        if outcome.success {
-            self.apply_git_success(op, outcome, op_label, effects);
-            return;
+        let context = GitOutcomeContext {
+            label: self.i18n.git_op_label(&outcome.op),
+            outcome,
+            op,
+        };
+        if context.outcome.success {
+            self.apply_git_success(context, effects);
+        } else {
+            self.apply_git_failure(context, effects);
         }
-        self.apply_git_failure(op, outcome, is_smart, op_label, effects);
     }
 
     fn notify_deleted_tag(&mut self, name: &str, tip: Oid) {

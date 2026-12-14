@@ -81,7 +81,7 @@ fn index_has_path(repo: &Repository, path: &str) -> bool {
     (0..=3).any(|stage| index.get_path(rel, stage).is_some())
 }
 
-pub(super) struct ThreeDocPaths {
+struct ThreeDocPaths {
     head_path: String,
     staged_path: String,
     local_path: String,

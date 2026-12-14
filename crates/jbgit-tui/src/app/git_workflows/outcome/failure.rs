@@ -1,8 +1,9 @@
 use jbgit_core::{
-    FastForward, GitFailure, GitOp, GitOpOutcome, MergeOptions, OngoingKind, OngoingStep,
-    PushForce, RebaseOptions, WorkspaceTab, matches_protected_branch_patterns,
+    FastForward, GitFailure, GitOp, MergeOptions, OngoingKind, OngoingStep, PushForce,
+    RebaseOptions, WorkspaceTab, matches_protected_branch_patterns,
 };
 
+use super::GitOutcomeContext;
 use crate::app::{Action, AppState, Effect, Notification};
 use crate::dialogs::{ChoiceDialog, ChoiceOption, Dialog};
 
@@ -10,13 +11,11 @@ impl AppState {
     /// Failure half of [`Self::apply_git_outcome`]: classified [`GitFailure`] handling.
     pub(super) fn apply_git_failure(
         &mut self,
-        op: GitOp,
-        outcome: GitOpOutcome,
-        is_smart: bool,
-        op_label: String,
+        context: GitOutcomeContext,
         effects: &mut Vec<Effect>,
     ) {
-        let label = op_label;
+        let GitOutcomeContext { op, outcome, label } = context;
+        let is_smart = matches!(outcome.op, GitOp::Smart(_));
         if matches!(op, GitOp::SetIdentity { .. }) {
             self.pending_commit_after_identity = None;
         }
