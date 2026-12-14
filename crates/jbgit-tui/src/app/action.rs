@@ -282,6 +282,7 @@ pub enum Action {
     ScrollConsoleList(isize),
     ScrollConsoleOutput(isize),
     SelectCommitStageRow(usize),
+    SelectCommitStageContextRow(usize),
     ScrollCommitStage(isize),
     StageExpand(bool),
     StageToggleRow(usize),

@@ -895,6 +895,24 @@ impl CommitWorkbench {
                 self.multi_selected.insert(key);
             }
             self.selected_idx = idx;
+            self.align_cursor_to_marked_row();
+        }
+    }
+
+    // Keep keyboard actions and the preview on an actual target after a
+    // Ctrl-click removes the lead row, or Ctrl+A starts on a group header.
+    fn align_cursor_to_marked_row(&mut self) {
+        if !self.multi_selected.is_empty()
+            && !self
+                .rows
+                .get(self.selected_idx)
+                .is_some_and(|row| self.multi_selected.contains(&row.key))
+            && let Some(idx) = self
+                .rows
+                .iter()
+                .position(|row| self.multi_selected.contains(&row.key))
+        {
+            self.selected_idx = idx;
         }
     }
 
@@ -905,6 +923,7 @@ impl CommitWorkbench {
             .filter(|r| r.is_file())
             .map(|r| r.key.clone())
             .collect();
+        self.align_cursor_to_marked_row();
     }
 
     pub fn set_amend_flag(&mut self, amend: bool) {
@@ -2198,10 +2217,16 @@ impl CommitWorkbench {
 
     fn dispatch_tree_action(&mut self, action: &Action, ctx: &mut CommitContext<'_>) -> bool {
         match action {
-            Action::SelectCommitStageRow(idx) => {
-                if !self.rows.is_empty() {
+            Action::SelectCommitStageRow(idx) | Action::SelectCommitStageContextRow(idx) => {
+                if let Some(row) = self.rows.get(*idx) {
+                    // Context-click inside a selection changes only its lead;
+                    // outside, the menu must act on the clicked row alone.
+                    if matches!(action, Action::SelectCommitStageRow(_))
+                        || !self.multi_selected.contains(&row.key)
+                    {
+                        self.multi_selected.clear();
+                    }
                     self.select_row(*idx);
-                    self.multi_selected.clear();
                     self.pending_select_immediate = true;
                 }
             }

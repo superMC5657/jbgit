@@ -851,17 +851,10 @@ pub(crate) fn preselect_actions_for_menu_target(
                 Vec::new()
             }
         }
-        HitTarget::ChangesTreeNode { node_id, .. } => {
-            let idx = node_id.0 as usize;
-            if state.stage_workbench.selected_idx() != idx {
-                vec![
-                    Action::FocusPane(PaneId::CommitChangesTree),
-                    Action::SelectCommitStageRow(idx),
-                ]
-            } else {
-                Vec::new()
-            }
-        }
+        HitTarget::ChangesTreeNode { node_id, .. } => vec![
+            Action::FocusPane(PaneId::CommitChangesTree),
+            Action::SelectCommitStageContextRow(node_id.0 as usize),
+        ],
         HitTarget::ConsoleCommandRow { idx } => {
             if state.console.selected_idx() != *idx {
                 vec![

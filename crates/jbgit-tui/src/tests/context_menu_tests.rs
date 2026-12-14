@@ -1345,3 +1345,65 @@ fn context_menu_navigation_clamps_without_wrapping() {
     ts.send_key(KeyCode::Down, KeyModifiers::NONE);
     assert_eq!(top_menu(ts.state()).1, file_last);
 }
+
+#[test]
+fn stage_context_menu_scopes_actions_to_the_clicked_selection() {
+    use super::{left_click, right_click};
+
+    // The first two files are selected in order. Right-click inside the set,
+    // outside it, and on the cursor row immediately after unmarking it.
+    for (target, unmark, expected) in [
+        (1, false, vec!["a.rs", "b.rs"]),
+        (2, false, vec!["a.rs", "b.rs"]),
+        (3, false, vec!["c.rs"]),
+        (2, true, vec!["b.rs"]),
+    ] {
+        let mut ts = TestSession::with_snapshot(snapshot());
+        ts.dispatch(Action::SwitchTab(WorkspaceTab::Commit));
+        ts.deliver_engine_event(EngineEvent::StageStatusLoaded {
+            status: Arc::new(StageStatusSnapshot {
+                unstaged: ["a.rs", "b.rs", "c.rs"]
+                    .into_iter()
+                    .map(|path| StageEntry {
+                        path: path.into(),
+                        old_path: None,
+                        kind: FileStatusKind::Modified,
+                    })
+                    .collect(),
+                ..Default::default()
+            }),
+            epoch: 1,
+        });
+        ts.render(140, 40);
+        let row = |idx| {
+            ts.region_of(|t| {
+                matches!(t, HitTarget::ChangesTreeNode { node_id, on_hover_action_icon: false, .. }
+                if node_id.0 == idx)
+            })
+        };
+        let (a, b, clicked) = (row(1), row(2), row(target));
+        ts.send_mouse_event(left_click(a.x + 5, a.y, KeyModifiers::NONE));
+        ts.send_mouse_event(left_click(b.x + 5, b.y, KeyModifiers::CONTROL));
+        if unmark {
+            ts.send_mouse_event(left_click(b.x + 5, b.y, KeyModifiers::CONTROL));
+            assert_eq!(ts.state().stage_workbench.selected_idx(), 1);
+        }
+        ts.dispatch(Action::FocusPane(PaneId::CommitDiffPreview));
+        ts.send_mouse_event(right_click(clicked.x + 5, clicked.y));
+        assert_eq!(ts.state().stage_workbench.selected_idx(), target as usize);
+        assert_eq!(ts.state().focused_pane, PaneId::CommitChangesTree);
+        let _ = ts.take_requests();
+        ts.send_key(KeyCode::Char('s'), KeyModifiers::NONE);
+        let paths: Vec<_> = ts
+            .take_requests()
+            .into_iter()
+            .filter_map(|(req, _)| match req {
+                TaskRequest::StageTargets { targets } => Some(targets),
+                _ => None,
+            })
+            .flatten()
+            .map(|t| t.path)
+            .collect();
+        assert_eq!(paths, expected);
+    }
+}
