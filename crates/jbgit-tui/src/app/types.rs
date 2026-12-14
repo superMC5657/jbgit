@@ -252,6 +252,13 @@ impl<'a> RenderContext<'a> {
 pub enum ContextMenuEntryKind {
     Action(Vec<Action>),
     Submenu(Vec<ContextMenuItem>),
+    /// Delay building per-ref dialogs (which include all local names) until
+    /// this overflow row is opened, keeping initial menu construction linear.
+    RefSubmenu {
+        name: String,
+        kind: jbgit_core::RefKind,
+        target: Oid,
+    },
     /// `├─────┤` group divider (never selectable).
     Separator,
 }
@@ -345,6 +352,13 @@ impl ContextMenuItem {
             Ok(()) => self,
             Err(reason) => self.enabled_if(false, reason),
         }
+    }
+
+    pub fn is_submenu(&self) -> bool {
+        matches!(
+            self.kind,
+            ContextMenuEntryKind::Submenu(_) | ContextMenuEntryKind::RefSubmenu { .. }
+        )
     }
 
     pub fn is_separator(&self) -> bool {

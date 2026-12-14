@@ -472,12 +472,6 @@ fn stage_diff_common_items(
     path: Option<String>,
 ) -> Vec<ContextMenuItem> {
     let i18n = &state.i18n;
-    let sbs_sc =
-        catalog::shortcut_for_action(state, &[KeymapScope::Diff], &KeyAction::ToggleSideBySide);
-    let ws_sc =
-        catalog::shortcut_for_action(state, &[KeymapScope::Diff], &KeyAction::CycleDiffWhitespace);
-    let wrap_sc =
-        catalog::shortcut_for_action(state, &[KeymapScope::Diff], &KeyAction::ToggleDiffSoftWrap);
     let three_sc =
         catalog::shortcut_for_action(state, &[KeymapScope::Diff], &KeyAction::ThreeWayInspector);
     let edit_sc = catalog::shortcut_for_action(state, &[KeymapScope::Commit], &KeyAction::EditFile);
@@ -521,7 +515,7 @@ fn stage_diff_common_items(
             untracked: Vec::new(),
         }
     };
-    vec![
+    let mut items = vec![
         ContextMenuItem::from_command(
             i18n.t("menu.stage.annotate"),
             Some('b'),
@@ -551,24 +545,41 @@ fn stage_diff_common_items(
         )
         .enabled_if(path.is_some(), i18n.t("menu.stage.no_file_selected"))
         .enabled_if(!is_amend, i18n.t("menu.stage.not_for_amend")),
-        run(
-            i18n.t("menu.stage.toggle_side_by_side"),
-            Some('t'),
-            sbs_sc.as_deref(),
-            vec![Action::DiffToggleSideBySide(DiffScope::Stage)],
-        ),
-        run(
-            i18n.t("menu.log.cycle_whitespace"),
-            None,
-            ws_sc.as_deref(),
-            vec![Action::DiffCycleWhitespace(DiffScope::Stage)],
-        ),
-        run(
-            i18n.t("menu.log.toggle_soft_wrap"),
-            Some('w'),
-            wrap_sc.as_deref(),
-            vec![Action::DiffToggleSoftWrap(DiffScope::Stage)],
-        ),
+    ];
+    let sw = &state.stage_workbench;
+    if sw.can_switch_diff_side() && sw.other_diff_side_row().is_some() {
+        items.push(super::view_item(
+            state,
+            "help.action.switch_diff_side",
+            Some('x'),
+            KeyAction::SwitchDiffSide,
+            Action::StageDiffSwitchSide,
+        ));
+    }
+    items.extend(super::diff_view_items(state, DiffScope::Stage));
+    let headers = sw.hunk_header_rows();
+    for (direction, label, key) in [
+        (-1, "help.action.prev_hunk", KeyAction::PrevHunk),
+        (1, "help.action.next_hunk", KeyAction::NextHunk),
+    ] {
+        if crate::nav::jump_sorted_anchor(&headers, sw.diff_cursor_row(), direction).is_some() {
+            items.push(super::view_item(
+                state,
+                label,
+                None,
+                key,
+                Action::DiffJumpHunk(DiffScope::Stage, direction),
+            ));
+        }
+    }
+    items.push(super::view_item(
+        state,
+        "menu.log.hide_preview",
+        None,
+        KeyAction::ToggleCommitDiff,
+        Action::StageToggleDiffCollapsed,
+    ));
+    items.extend([
         run(
             i18n.t("menu.stage.inspect_three_way"),
             Some('i'),
@@ -588,7 +599,8 @@ fn stage_diff_common_items(
             edit_sc.as_deref(),
             vec![Action::OpenExternalEditorFile(None)],
         ),
-    ]
+    ]);
+    items
 }
 
 /// Right-click on the Commit tab's diff (hunk / line) view.

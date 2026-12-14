@@ -1,6 +1,6 @@
 use jbgit_core::GitOp;
 
-use crate::app::{Action, AppState, ContextMenuItem};
+use crate::app::{Action, AppState, ChangesHost, ContextMenuItem, DiffScope};
 use crate::config::KeymapScope;
 use crate::dialogs::{
     ChoiceDialog, Dialog, InputDialog, InputIntent, InputValidation, stash_label,
@@ -241,6 +241,11 @@ pub fn stash_file_menu_items(state: &AppState) -> Vec<ContextMenuItem> {
                 paths: vec![path],
             }),
         ));
+        items.push(ContextMenuItem::separator());
+    }
+    if entry.is_some() {
+        items.extend(super::changes_view_items(state, ChangesHost::Stash));
+        items.extend(super::diff_view_items(state, DiffScope::Stash));
         items.push(ContextMenuItem::separator());
     }
     items.extend(stash_menu_items(state));

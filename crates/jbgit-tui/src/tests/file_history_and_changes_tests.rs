@@ -302,6 +302,12 @@ fn log_changes_context_menu_right_click_keyboard_dot_and_enablement() {
         Some(ModalLayer::ContextMenu { items, .. }) => items.clone(),
         _ => panic!("expected menu"),
     };
+    assert!(
+        menu_item_by_label(&items, "Toggle Diff Preview")
+            .shortcut
+            .is_none(),
+        "two selections route CompareOrDiff to comparison, not preview"
+    );
     for single_only in ["Compare with Local", "Get Version", "Copy Patch of File"] {
         let item = menu_item_by_label(&items, single_only);
         assert!(

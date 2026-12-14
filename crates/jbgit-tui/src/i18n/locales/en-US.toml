@@ -129,6 +129,11 @@ cleanup_branches = "Cleanup Branches…"
 toggle_multi = "Toggle Multi-Select"
 
 [menu.log]
+ref_changed = "Reference changed. Reopen the menu."
+show_stat = "Show Stats (git show --stat {short})"
+more_refs = "More Branches and Tags (+{count})"
+hide_preview = "Hide Diff Preview"
+exit_zoom = "Exit Full Screen"
 new_worktree_here = "New Worktree from Here…"
 cherry_pick_record_origin = "Cherry-Pick (-x Record Origin)"
 bisect_mark_bad = "Mark Bad (Bisect)"

@@ -567,6 +567,24 @@ fn non_contiguous_squash_rejected_compare_views_stash_reuse_and_conflict_modal()
     assert!(txt.contains("ctx 3"), "{txt}");
     assert!(txt.contains("src"), "{txt}");
 
+    ts.dispatch(Action::FocusPane(PaneId::StashDiffPreview));
+    ts.send_key(KeyCode::Char('.'), KeyModifiers::NONE);
+    let (items, _, _) = top_menu(ts.state());
+    assert!(matches!(
+        super::item_run_actions(find_item(items, "Collapse All")).as_slice(),
+        [Action::ChangesExpandAll(
+            crate::app::ChangesHost::Stash,
+            false
+        )]
+    ));
+    let idx = menu_item_idx(items, "Cycle Context Lines");
+    let before = ts.state().stash.diff().context;
+    ts.dispatch(Action::ContextMenuSetSelected { depth: 0, idx });
+    ts.send_key(KeyCode::Enter, KeyModifiers::NONE);
+    assert_ne!(ts.state().stash.diff().context, before);
+    assert_eq!(ts.state().focused_pane, PaneId::StashDiffPreview);
+    assert!(ts.take_git_ops().is_empty());
+
     // 4. Built-in three-pane conflict merge modal resolves & emits SaveConflictResolution.
     let _ = ts.take_requests();
     ts.dispatch(Action::OpenConflictResolver("src/c.rs".into()));
@@ -1502,4 +1520,132 @@ fn stage_menu_rejects_an_action_if_a_refresh_replaces_its_target() {
             Some(ts.state().i18n.t("toast.stage_selection_changed"))
         );
     }
+}
+
+#[test]
+fn keyboard_menu_empty_panes_have_only_applicable_actions() {
+    use crate::config::{KeymapConfig, KeymapPreset};
+    for preset in [
+        KeymapPreset::Default,
+        KeymapPreset::Jetbrains,
+        KeymapPreset::Vim,
+    ] {
+        let mut ts = TestSession::with_snapshot(snapshot());
+        ts.state_mut().config.keymap = KeymapConfig::for_preset(preset);
+        ts.dispatch(Action::FocusPane(PaneId::LogChangesTree));
+        let grouped = ts.state().log.details.changes.group_by_dir;
+        ts.render(140, 40);
+        ts.send_key(KeyCode::Char('.'), KeyModifiers::NONE);
+        let (items, _, _) = top_menu(ts.state());
+        assert_eq!(items.len(), 1);
+        assert!(items[0].label.contains("Group by Directory"));
+        ts.send_key(KeyCode::Enter, KeyModifiers::NONE);
+        assert_ne!(ts.state().log.details.changes.group_by_dir, grouped);
+        assert_eq!(ts.state().focused_pane, PaneId::LogChangesTree);
+
+        ts.dispatch(Action::SwitchTab(WorkspaceTab::Console));
+        assert_eq!(ts.state().console.len(), 0);
+        // No repaint between switching tabs and pressing the menu key.
+        ts.send_key(KeyCode::Char('.'), KeyModifiers::NONE);
+        let (items, _, _) = top_menu(ts.state());
+        assert_eq!(items.len(), 3);
+        assert!(items.iter().all(|i| matches!(
+            &i.kind,
+            ContextMenuEntryKind::Action(a) if matches!(a.as_slice(), [Action::RunCliProbe(_)])
+        )));
+        assert!(screen_text(&ts.render(80, 24)).contains("git status"));
+        ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
+        assert_eq!(ts.state().focused_pane, PaneId::ConsoleCommandList);
+        assert!(ts.state().modal_stack.is_empty());
+        ts.render(80, 24);
+        ts.send_key(KeyCode::F(10), KeyModifiers::SHIFT);
+        ts.send_key(KeyCode::Enter, KeyModifiers::NONE);
+        assert!(ts.take_requests().iter().any(|(r, _)| matches!(
+            r,
+            TaskRequest::RunGitCli { args, is_read_only: true, refresh_after: jbgit_core::RefreshScope::None, .. }
+                if args == &["status", "--short", "--branch"]
+        )));
+    }
+}
+
+#[test]
+fn keyboard_menu_stats_are_read_only_and_never_reset_marks() {
+    let mut ts = TestSession::with_snapshot(snapshot());
+    ts.dispatch(Action::SelectLogRow(3));
+    ts.render(140, 40);
+    ts.send_key(KeyCode::Char('.'), KeyModifiers::NONE);
+    let (items, _, _) = top_menu(ts.state());
+    assert!(find_item(items, "Compare Versions").shortcut.is_none());
+    let idx = menu_item_idx(items, "Show Stats");
+    assert!(screen_text(&ts.render(140, 40)).contains("git show --stat"));
+    ts.dispatch(Action::ContextMenuSetSelected { depth: 0, idx });
+    ts.send_key(KeyCode::Enter, KeyModifiers::NONE);
+    let reqs = ts.take_requests();
+    assert!(reqs.iter().any(|(r, _)| matches!(
+        r,
+        TaskRequest::RunGitCli { args, is_read_only: true, refresh_after: jbgit_core::RefreshScope::None, .. }
+            if args == &["show", "--stat", &oid(9).to_string()]
+    )));
+    assert_eq!(ts.state().focused_pane, PaneId::LogCommitTable);
+
+    ts.dispatch(Action::ExtendLogSelectionTo(4));
+    ts.state_mut().log.graph.move_cursor_only(1);
+    ts.render(140, 40);
+    ts.send_key(KeyCode::Char('.'), KeyModifiers::NONE);
+    let (items, _, _) = top_menu(ts.state());
+    assert!(!items.iter().any(|i| i.label.contains("show --stat")));
+    assert!(find_item(items, "Compare Versions").shortcut.is_some());
+    ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
+    assert_eq!(ts.state().log.graph.selected_idx, 5);
+    assert_eq!(ts.state().log.graph.selected_rows_vec(), vec![3, 4]);
+    assert!(ts.take_git_ops().is_empty());
+}
+
+#[test]
+fn keyboard_menu_diff_controls_track_the_active_scope_and_overrides() {
+    let mut ts = TestSession::with_snapshot(snapshot());
+    let ov: crate::config::keymap_config::KeymapConfigOverlay = toml::from_str(
+        r#"
+[diff]
+prepend_keymap = [
+    { on = "<F8>", run = "cycle_diff_context" },
+    { on = "f", run = "toggle_diff_soft_wrap" },
+]
+"#,
+    )
+    .unwrap();
+    ts.state_mut().config.keymap.merge_overlay(&ov);
+    ts.dispatch(Action::SwitchTab(WorkspaceTab::Commit));
+    ts.dispatch(Action::FocusPane(PaneId::CommitDiffPreview));
+    ts.render(140, 40);
+    ts.send_key(KeyCode::Char('.'), KeyModifiers::NONE);
+    let (items, _, _) = top_menu(ts.state());
+    assert_eq!(
+        find_item(items, "Cycle Context Lines").shortcut.as_deref(),
+        Some("F8")
+    );
+    assert!(!items.iter().any(|i| i.label.contains("Switch between")));
+    assert_ne!(
+        find_item(items, "Hide Diff Preview").shortcut.as_deref(),
+        Some("f")
+    );
+    let old = ts.state().stage_workbench.diff_context();
+    ts.send_key(KeyCode::F(8), KeyModifiers::NONE);
+    assert_ne!(ts.state().stage_workbench.diff_context(), old);
+    assert_eq!(ts.state().focused_pane, PaneId::CommitDiffPreview);
+    ts.send_key(KeyCode::Char('.'), KeyModifiers::NONE);
+    let idx = menu_item_idx(top_menu(ts.state()).0, "Hide Diff Preview");
+    ts.dispatch(Action::ContextMenuSetSelected { depth: 0, idx });
+    ts.send_key(KeyCode::Enter, KeyModifiers::NONE);
+    assert!(ts.state().stage_workbench.diff_collapsed());
+    assert_eq!(ts.state().focused_pane, PaneId::CommitChangesTree);
+    assert!(ts.take_git_ops().is_empty());
+}
+
+#[test]
+fn keyboard_menu_sizes_clamp_before_narrowing_large_ref_counts() {
+    let items = vec![crate::app::ContextMenuItem::separator(); u16::MAX as usize];
+    let rect = context_menu_rect(Rect::new(0, 0, 80, 24), (70, 15), None, &items);
+    assert_eq!(rect.height, 23);
+    assert!(rect.right() < 80 && rect.bottom() < 24);
 }

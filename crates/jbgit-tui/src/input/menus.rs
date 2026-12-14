@@ -77,20 +77,34 @@ pub fn activate_top_menu_item(state: &AppState, idx: usize) -> Vec<Action> {
     if let Some(reason) = &item.disabled_reason {
         return vec![Action::Notice(format!("{}: {reason}", item.label))];
     }
+    let open = |children| {
+        let screen = state.terminal_area;
+        let rect = context_menu_rect(screen, *anchor, *parent, items);
+        vec![Action::OpenSubmenu {
+            parent: MenuParent {
+                rect,
+                row_y: menu_item_row_y(screen, rect, items, idx),
+                item_idx: idx,
+            },
+            items: children,
+            depth: depth.saturating_add(1),
+        }]
+    };
     match &item.kind {
         ContextMenuEntryKind::Separator => Vec::new(),
-        ContextMenuEntryKind::Submenu(children) => {
-            let screen = state.terminal_area;
-            let rect = context_menu_rect(screen, *anchor, *parent, items);
-            vec![Action::OpenSubmenu {
-                parent: MenuParent {
-                    rect,
-                    row_y: menu_item_row_y(screen, rect, items, idx),
-                    item_idx: idx,
-                },
-                items: children.clone(),
-                depth: depth.saturating_add(1),
-            }]
+        ContextMenuEntryKind::Submenu(children) => open(children.clone()),
+        ContextMenuEntryKind::RefSubmenu { name, kind, target } => {
+            if state.repo_snapshot.as_ref().is_some_and(|snap| {
+                snap.refs
+                    .iter()
+                    .any(|r| r.kind == *kind && r.target_oid == *target && r.name == *name)
+            }) {
+                open(menus::branch_menu_items(state, name, *kind))
+            } else {
+                vec![Action::Notice(
+                    state.i18n.t("menu.log.ref_changed").to_owned(),
+                )]
+            }
         }
         ContextMenuEntryKind::Action(actions) => {
             let mut out = vec![Action::PopContextMenus];
@@ -189,10 +203,7 @@ pub fn route_context_menu_key(key: KeyEvent, state: &AppState) -> Vec<Action> {
             vec![Action::ContextMenuSetSelected { depth, idx }]
         }
         Some(crate::keymap::KeyAction::NavRight) => {
-            if items
-                .get(selected)
-                .is_some_and(|i| matches!(i.kind, ContextMenuEntryKind::Submenu(_)))
-            {
+            if items.get(selected).is_some_and(ContextMenuItem::is_submenu) {
                 activate_top_menu_item(state, selected)
             } else {
                 Vec::new()
@@ -792,6 +803,9 @@ pub(crate) fn preselect_actions_for_menu_target(
             },
         ],
         HitTarget::DiffHunkAction { .. } => vec![Action::FocusPane(PaneId::CommitDiffPreview)],
+        HitTarget::DiffArea if state.active_tab == jbgit_core::WorkspaceTab::Commit => {
+            vec![Action::FocusPane(PaneId::CommitDiffPreview)]
+        }
         HitTarget::DiffArea => vec![Action::FocusPane(PaneId::LogDetailsDiff)],
         HitTarget::StashRow(i) => vec![
             Action::FocusPane(PaneId::StashList),
@@ -879,7 +893,7 @@ pub(crate) fn build_menu_items_for_target(
         | HitTarget::CommitSignatureCell { .. }
         | HitTarget::GraphPrintElement { .. } => menus::log_commit_menu_items(state),
         HitTarget::Pane(PaneId::LogCommitTable) => {
-            if state.log_commit_at(state.log.graph.selected_idx).is_some() {
+            if state.log_commit_at(menus::log_menu_row(state)).is_some() {
                 menus::log_commit_menu_items(state)
             } else {
                 menus::log_empty_menu_items(state)
@@ -938,7 +952,13 @@ pub(crate) fn build_menu_items_for_target(
         HitTarget::DiffHunkAction { hunk_idx, .. } => {
             menus::stage_hunk_menu_items(state, *hunk_idx)
         }
+        HitTarget::DiffArea if state.active_tab == jbgit_core::WorkspaceTab::Commit => {
+            menus::stage_diff_menu_items(state)
+        }
         HitTarget::DiffArea => menus::log_diff_menu_items(state),
+        HitTarget::Pane(PaneId::LogDetailsDiff) if state.log_diff_is_visible() => {
+            menus::log_diff_menu_items(state)
+        }
         HitTarget::StashRow(_) | HitTarget::Pane(PaneId::StashList) => {
             menus::stash_menu_items(state)
         }
@@ -1111,23 +1131,22 @@ pub(crate) fn build_menu_items_for_target(
             stage_tree_context_menu_items(state, node_id.0 as usize)
         }
         HitTarget::Pane(PaneId::CommitChangesTree) => stage_empty_tree_context_menu_items(state),
-        HitTarget::ConsoleCommandRow { .. } => probe_submenu_items(&state.i18n),
+        HitTarget::ConsoleCommandRow { .. } | HitTarget::Pane(PaneId::ConsoleCommandList) => {
+            probe_submenu_items(state)
+        }
         _ => return None,
     };
     Some(items)
 }
 
-pub(crate) fn probe_submenu_items(i18n: &crate::i18n::I18n) -> Vec<ContextMenuItem> {
+pub(crate) fn probe_submenu_items(state: &AppState) -> Vec<ContextMenuItem> {
+    let i18n = &state.i18n;
     vec![
         ContextMenuItem::run(
             i18n.t("menu.stage.probe_status"),
             Some('s'),
-            None,
-            vec![Action::RunCliProbe(vec![
-                "status".into(),
-                "--short".into(),
-                "--branch".into(),
-            ])],
+            menus::active_shortcut(state, &KeyAction::GitStatusProbe).as_deref(),
+            vec![crate::keymap::actions::git_status_probe_action()],
         ),
         ContextMenuItem::run(
             i18n.t("menu.stage.probe_branch"),
@@ -1167,7 +1186,7 @@ pub fn keyboard_menu_target(state: &AppState) -> Option<(HitTarget, (u16, u16))>
     };
     let found = match state.focused_pane {
         PaneId::LogCommitTable => {
-            let sel = state.log.graph.selected_idx;
+            let sel = menus::log_menu_row(state);
             pick(
                 &|t| matches!(t, HitTarget::CommitTableRow { visible_row, .. } if *visible_row == sel),
             )
@@ -1192,7 +1211,8 @@ pub fn keyboard_menu_target(state: &AppState) -> Option<(HitTarget, (u16, u16))>
             pick(&|t| matches!(t, HitTarget::LogChangeRow { idx } if *idx == sel))
                 .or_else(|| pick(&|t| matches!(t, HitTarget::Pane(PaneId::LogChangesTree))))
         }
-        PaneId::LogDetailsDiff => pick(&|t| matches!(t, HitTarget::DiffArea)),
+        PaneId::LogDetailsDiff => pick(&|t| matches!(t, HitTarget::DiffArea))
+            .or_else(|| pick(&|t| matches!(t, HitTarget::Pane(PaneId::LogDetailsDiff)))),
         PaneId::StashList => {
             let sel = state.stash.selected();
             pick(&|t| matches!(t, HitTarget::StashRow(i) if *i == sel))
@@ -1204,11 +1224,20 @@ pub fn keyboard_menu_target(state: &AppState) -> Option<(HitTarget, (u16, u16))>
         PaneId::ConsoleCommandList => {
             let sel = state.console.selected_idx();
             pick(&|t| matches!(t, HitTarget::ConsoleCommandRow { idx } if *idx == sel))
+                .or_else(|| pick(&|t| matches!(t, HitTarget::Pane(PaneId::ConsoleCommandList))))
         }
         _ => None,
     };
-    let (target, rect) = found?;
-    let x = rect.x + (rect.width * 2 / 3).min(rect.width.saturating_sub(1));
+    // A tab switch and menu key can arrive in one input batch before the new
+    // tab has painted. The two permanent list panes have model-backed menus;
+    // use the terminal for placement only, never a stale row from another tab.
+    let (target, rect) = found.or_else(|| match state.focused_pane {
+        pane @ (PaneId::ConsoleCommandList | PaneId::LogCommitTable) => {
+            Some((HitTarget::Pane(pane), state.terminal_area))
+        }
+        _ => None,
+    })?;
+    let x = rect.x + ((u32::from(rect.width) * 2 / 3) as u16).min(rect.width.saturating_sub(1));
     Some((target, (x, rect.y)))
 }
 

@@ -286,7 +286,7 @@ fn append_stage_common_tail(state: &AppState, items: &mut Vec<ContextMenuItem>) 
     items.push(ContextMenuItem::submenu(
         state.i18n.t("menu.stage.git_probes"),
         Some('p'),
-        crate::input::menus::probe_submenu_items(&state.i18n),
+        crate::input::menus::probe_submenu_items(state),
     ));
 }
 

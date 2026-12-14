@@ -1016,3 +1016,58 @@ fn push_dialog_ctrl_enter_and_alt_enter_both_confirm_push() {
         );
     }
 }
+
+#[test]
+fn keyboard_menu_overflow_keeps_ref_identity_and_enters_real_submenus_lazily() {
+    use super::top_menu;
+    let mut snap = snapshot();
+    // main + three locals, four tags inline; remaining refs share a short name.
+    snap.refs
+        .extend((0..3).map(|i| local(&format!("branch-{i}"), 12)));
+    snap.refs
+        .extend((0..4).map(|i| tag_ref(&format!("tag-{i}"), 12)));
+    snap.refs
+        .extend([local("shared", 12), tag_ref("shared", 12)]);
+    let mut ts = TestSession::with_snapshot(snap);
+    ts.render(80, 24);
+    ts.send_key(KeyCode::Char('.'), KeyModifiers::NONE);
+    ts.send_key(KeyCode::Char('+'), KeyModifiers::NONE);
+    let (items, _, depth) = top_menu(ts.state());
+    assert_eq!(depth, 1);
+    assert_eq!(items.len(), 2);
+    assert!(matches!(
+        &items[0].kind,
+        ContextMenuEntryKind::RefSubmenu {
+            kind: RefKind::LocalBranch,
+            ..
+        }
+    ));
+    assert!(matches!(
+        &items[1].kind,
+        ContextMenuEntryKind::RefSubmenu {
+            kind: RefKind::Tag,
+            ..
+        }
+    ));
+    let text = screen_text(&ts.render(80, 24));
+    assert!(
+        text.contains("Branch 'shared'") && text.contains("Tag 'shared'"),
+        "{text}"
+    );
+    ts.send_key(KeyCode::Right, KeyModifiers::NONE);
+    assert!(find_item(top_menu(ts.state()).0, "Rename").is_enabled());
+    ts.send_key(KeyCode::Left, KeyModifiers::NONE);
+    ts.send_key(KeyCode::Down, KeyModifiers::NONE);
+    ts.send_key(KeyCode::Enter, KeyModifiers::NONE);
+    let (items, _, depth) = top_menu(ts.state());
+    assert_eq!(depth, 2);
+    assert!(find_item(items, "Copy Tag Name").is_enabled());
+    for depth in [1, 0] {
+        ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
+        assert_eq!(top_menu(ts.state()).2, depth);
+    }
+    ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
+    assert!(ts.state().modal_stack.is_empty());
+    assert_eq!(ts.state().focused_pane, jbgit_core::PaneId::LogCommitTable);
+    assert!(ts.take_git_ops().is_empty());
+}

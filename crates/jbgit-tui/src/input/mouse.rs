@@ -639,11 +639,7 @@ fn route_mouse_left_down(
                     // After selecting: the selection survives the re-projection.
                     actions.extend(expand_edge);
                     if is_double {
-                        actions.push(Action::RunCliProbe(vec![
-                            "show".into(),
-                            "--stat".into(),
-                            commit_oid.to_string(),
-                        ]));
+                        actions.push(crate::menus::commit_stat_probe(commit_oid));
                     }
                     actions
                 }
@@ -679,11 +675,7 @@ fn route_mouse_left_down(
                     Action::SelectLogRow(visible_row),
                 ];
                 if is_double {
-                    actions.push(Action::RunCliProbe(vec![
-                        "show".into(),
-                        "--stat".into(),
-                        commit_oid.to_string(),
-                    ]));
+                    actions.push(crate::menus::commit_stat_probe(commit_oid));
                 }
                 actions
             }

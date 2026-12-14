@@ -5,15 +5,12 @@
 
 use std::time::Instant;
 
-use ratatui::layout::Rect;
-
 use crate::dialogs::Dialog;
 use crate::log_view::{AnnotateState, FileHistoryState, FilterField, PushDialogState, ReflogState};
-use crate::views::overlays::{context_menu_rect, menu_item_row_y};
 
 use super::{
-    Action, ConflictMergeState, ConflictQueueState, ContextMenuEntryKind, ContextMenuItem,
-    MENU_HOVER_DELAY, MenuHover, MenuParent, PopupKind, ScrollViewport,
+    ConflictMergeState, ConflictQueueState, ContextMenuItem, MENU_HOVER_DELAY, MenuHover,
+    MenuParent, PopupKind, ScrollViewport,
 };
 
 #[derive(Debug)]
@@ -596,10 +593,7 @@ impl ModalStack {
                 }
                 let changed = *selected != item_idx;
                 *selected = item_idx;
-                (
-                    matches!(item.kind, ContextMenuEntryKind::Submenu(_)) && item.is_enabled(),
-                    changed,
-                )
+                (item.is_submenu() && item.is_enabled(), changed)
             }
             _ => return false,
         };
@@ -628,13 +622,12 @@ impl ModalStack {
     }
 
     /// Checks a due hover timer, truncates deeper submenus, and returns
-    /// `(needs_redraw, Option<Action::OpenSubmenu>)`.
-    pub(crate) fn take_due_menu_hover_action(
+    /// the index of the submenu to open through the normal activation route.
+    pub(crate) fn take_due_menu_hover(
         &mut self,
         now: Instant,
-        screen: Rect,
         menu_hover: &mut Option<MenuHover>,
-    ) -> (bool, Option<Action>) {
+    ) -> (bool, Option<usize>) {
         let Some(h) = *menu_hover else {
             return (false, None);
         };
@@ -666,30 +659,12 @@ impl ModalStack {
             return (false, None);
         }
         self.layers.truncate(pos + 1);
-        if let Some(ModalLayer::ContextMenu {
-            anchor,
-            items,
-            parent,
-            ..
-        }) = self.layers.get(pos)
+        if let Some(ModalLayer::ContextMenu { items, .. }) = self.layers.get(pos)
             && let Some(item) = items.get(h.item_idx)
             && item.is_enabled()
-            && let ContextMenuEntryKind::Submenu(children) = &item.kind
+            && item.is_submenu()
         {
-            let rect = context_menu_rect(screen, *anchor, *parent, items);
-            let row_y = menu_item_row_y(screen, rect, items, h.item_idx);
-            return (
-                true,
-                Some(Action::OpenSubmenu {
-                    parent: MenuParent {
-                        rect,
-                        row_y,
-                        item_idx: h.item_idx,
-                    },
-                    items: children.clone(),
-                    depth: h.depth + 1,
-                }),
-            );
+            return (true, Some(h.item_idx));
         }
         (true, None)
     }

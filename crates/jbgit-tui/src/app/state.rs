@@ -822,16 +822,16 @@ impl AppState {
             self.pending_keys.clear();
             self.pending_key_at = None;
         }
-        let now_hover = now;
-        let screen = self.terminal_area;
-        let (hover_redraw, hover_action) =
-            self.modal_stack
-                .take_due_menu_hover_action(now_hover, screen, &mut self.menu_hover);
+        let (hover_redraw, submenu) = self
+            .modal_stack
+            .take_due_menu_hover(now, &mut self.menu_hover);
         if hover_redraw {
             self.needs_redraw = true;
         }
-        if let Some(action) = hover_action {
-            effects.extend(self.dispatch(action));
+        if let Some(idx) = submenu {
+            for action in crate::input::activate_top_menu_item(self, idx) {
+                effects.extend(self.dispatch(action));
+            }
         }
         let restore_filter_key = self.log_restore_filter_key();
         let mut log_ctx = crate::log_view::LogDispatchCtx {

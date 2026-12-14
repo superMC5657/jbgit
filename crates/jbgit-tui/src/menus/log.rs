@@ -1,9 +1,9 @@
 use jbgit_core::{
     ChangeRowKind, DetailsMode, FileStatusKind, FixupKind, GitOp, Oid, PatchSource, RebaseOptions,
-    RefKind, plan_squash_todo,
+    RefInfo, RefKind, plan_squash_todo,
 };
 
-use crate::app::{Action, AppState, ContextMenuItem, DiffScope, PopupKind};
+use crate::app::{Action, AppState, ChangesHost, ContextMenuItem, DiffScope, PopupKind};
 use crate::config::KeymapScope;
 use crate::dialogs::{
     ChoiceDialog, Dialog, InputDialog, InputIntent, InputValidation, MessageDialog, MessageIntent,
@@ -13,12 +13,87 @@ use crate::keymap::{KeyAction, catalog};
 
 use super::{branch_menu_items, dialog, ellipsize, local_names, op, run};
 
+/// A moved cursor need not be marked. Opening the menu must not replace
+/// the marked set or take single-commit actions against an unmarked row.
+pub(crate) fn log_menu_row(state: &AppState) -> usize {
+    let graph = &state.log.graph;
+    if graph.is_row_selected(graph.selected_idx) {
+        graph.selected_idx
+    } else {
+        graph
+            .selected_rows_vec()
+            .first()
+            .copied()
+            .unwrap_or(graph.selected_idx)
+    }
+}
+
+pub(crate) fn commit_stat_probe(oid: Oid) -> Action {
+    Action::RunCliProbe(vec!["show".into(), "--stat".into(), oid.to_string()])
+}
+
+/// Inline the usual handful of refs. A repo may have thousands of tags on a
+/// single commit; keep the overflow rows lightweight and identity-preserving.
+fn commit_ref_items(state: &AppState, target: Oid, refs: &[RefInfo]) -> Vec<ContextMenuItem> {
+    const INLINE_PER_KIND: usize = 4;
+    let mut inline = Vec::new();
+    let mut more = Vec::new();
+    for tags in [false, true] {
+        for (i, r) in refs
+            .iter()
+            .filter(|r| r.target_oid == target && (r.kind == RefKind::Tag) == tags)
+            .enumerate()
+        {
+            let label_key = if tags {
+                "menu.log.tag_sub"
+            } else {
+                "menu.log.branch_sub"
+            };
+            let icon = match r.kind {
+                RefKind::Tag => "🏷",
+                RefKind::RemoteBranch => "☁",
+                _ => "⎇",
+            };
+            if i < INLINE_PER_KIND {
+                let label = state
+                    .i18n
+                    .t_fmt(label_key, &[("name", &ellipsize(&r.name, 28))]);
+                inline.push(
+                    ContextMenuItem::submenu(
+                        label,
+                        (!tags && i == 0).then_some('b'),
+                        branch_menu_items(state, &r.name, r.kind),
+                    )
+                    .icon(icon),
+                );
+            } else {
+                let label = state.i18n.t_fmt(label_key, &[("name", &r.name)]);
+                more.push(ContextMenuItem {
+                    kind: crate::app::ContextMenuEntryKind::RefSubmenu {
+                        name: r.name.clone(),
+                        kind: r.kind,
+                        target,
+                    },
+                    ..ContextMenuItem::submenu(label, None, Vec::new()).icon(icon)
+                });
+            }
+        }
+    }
+    if !more.is_empty() {
+        let label = state
+            .i18n
+            .t_fmt("menu.log.more_refs", &[("count", &more.len().to_string())]);
+        inline.push(ContextMenuItem::submenu(label, Some('+'), more));
+    }
+    inline
+}
+
 /// Full Log commit-row menu for the current selection (§3.1).
 pub fn log_commit_menu_items(state: &AppState) -> Vec<ContextMenuItem> {
     let Some(snap) = state.repo_snapshot.as_deref() else {
         return Vec::new();
     };
-    let Some(primary) = state.log_commit_at(state.log.graph.selected_idx).cloned() else {
+    let Some(primary) = state.log_commit_at(log_menu_row(state)).cloned() else {
         return Vec::new();
     };
     let oids = state.selected_commits_oldest_first();
@@ -33,8 +108,7 @@ pub fn log_commit_menu_items(state: &AppState) -> Vec<ContextMenuItem> {
     let i18n = &state.i18n;
     let checkout_sc =
         catalog::shortcut_for_action(state, &[KeymapScope::Log], &KeyAction::Checkout);
-    let compare_sc =
-        catalog::shortcut_for_action(state, &[KeymapScope::Log], &KeyAction::CompareOrDiff);
+    let compare_sc = super::active_shortcut(state, &KeyAction::CompareOrDiff);
     let uncommit_sc =
         catalog::shortcut_for_action(state, &[KeymapScope::Log], &KeyAction::Uncommit);
     let reword_sc =
@@ -121,11 +195,19 @@ pub fn log_commit_menu_items(state: &AppState) -> Vec<ContextMenuItem> {
         run(
             i18n.t("menu.log.compare_versions"),
             None,
-            compare_sc.as_deref(),
+            compare_sc.as_deref().filter(|_| n == 2),
             compare_versions,
         )
         .enabled_if(n == 2, i18n.t("menu.log.compare_need_two")),
     );
+    if single {
+        items.push(run(
+            i18n.t_fmt("menu.log.show_stat", &[("short", &short)]),
+            None,
+            None,
+            vec![commit_stat_probe(primary.oid)],
+        ));
+    }
     items.push(ContextMenuItem::separator());
 
     // ── Cherry-pick & revert ──
@@ -458,42 +540,7 @@ pub fn log_commit_menu_items(state: &AppState) -> Vec<ContextMenuItem> {
     items.push(ContextMenuItem::separator());
 
     // ── Branches & tags ──
-    let pill_refs: Vec<(String, RefKind)> = snap
-        .refs
-        .iter()
-        .filter(|r| r.target_oid == primary.oid && r.kind != RefKind::Tag)
-        .map(|r| (r.name.clone(), r.kind))
-        .collect();
-    for (i, (name, kind)) in pill_refs.iter().take(4).enumerate() {
-        items.push(
-            ContextMenuItem::submenu(
-                i18n.t_fmt("menu.log.branch_sub", &[("name", &ellipsize(name, 28))]),
-                (i == 0).then_some('b'),
-                branch_menu_items(state, name, *kind),
-            )
-            .icon(if *kind == RefKind::RemoteBranch {
-                "☁"
-            } else {
-                "⎇"
-            }),
-        );
-    }
-    let pill_tags: Vec<String> = snap
-        .refs
-        .iter()
-        .filter(|r| r.target_oid == primary.oid && r.kind == RefKind::Tag)
-        .map(|r| r.name.clone())
-        .collect();
-    for tag_name in pill_tags.iter().take(4) {
-        items.push(
-            ContextMenuItem::submenu(
-                i18n.t_fmt("menu.log.tag_sub", &[("name", &ellipsize(tag_name, 28))]),
-                None,
-                branch_menu_items(state, tag_name, RefKind::Tag),
-            )
-            .icon("🏷"),
-        );
-    }
+    items.extend(commit_ref_items(state, primary.oid, &snap.refs));
     let new_branch_lbl = i18n.t("menu.log.new_branch_here");
     items.push(
         run(
@@ -976,14 +1023,6 @@ fn drop_item(state: &AppState, oids: &[Oid]) -> ContextMenuItem {
 /// Right-click on the Log diff preview.
 pub fn log_diff_menu_items(state: &AppState) -> Vec<ContextMenuItem> {
     let i18n = &state.i18n;
-    let sbs_sc =
-        catalog::shortcut_for_action(state, &[KeymapScope::Diff], &KeyAction::ToggleSideBySide);
-    let ctx_sc =
-        catalog::shortcut_for_action(state, &[KeymapScope::Diff], &KeyAction::CycleDiffContext);
-    let ws_sc =
-        catalog::shortcut_for_action(state, &[KeymapScope::Diff], &KeyAction::CycleDiffWhitespace);
-    let wrap_sc =
-        catalog::shortcut_for_action(state, &[KeymapScope::Diff], &KeyAction::ToggleDiffSoftWrap);
     let zoom_sc = catalog::shortcut_for_action(state, &[KeymapScope::Diff], &KeyAction::ZoomDiff);
     let ann_sc = catalog::shortcut_for_action(state, &[KeymapScope::Log], &KeyAction::Annotate);
     let selected_change = state.log.details.selected_change(&state.diff_caches);
@@ -1031,30 +1070,9 @@ pub fn log_diff_menu_items(state: &AppState) -> Vec<ContextMenuItem> {
             !is_deleted,
             i18n.t("menu.log_change.cannot_annotate_deleted"),
         ),
-        run(
-            i18n.t("menu.log.toggle_side_by_side"),
-            Some('s'),
-            sbs_sc.as_deref(),
-            vec![Action::DiffToggleSideBySide(DiffScope::Log)],
-        ),
-        run(
-            i18n.t("menu.log.cycle_context"),
-            Some('c'),
-            ctx_sc.as_deref(),
-            vec![Action::DiffCycleContext(DiffScope::Log)],
-        ),
-        run(
-            i18n.t("menu.log.cycle_whitespace"),
-            Some('b'),
-            ws_sc.as_deref(),
-            vec![Action::DiffCycleWhitespace(DiffScope::Log)],
-        ),
-        run(
-            i18n.t("menu.log.toggle_soft_wrap"),
-            Some('w'),
-            wrap_sc.as_deref(),
-            vec![Action::DiffToggleSoftWrap(DiffScope::Log)],
-        ),
+    ];
+    items.extend(super::diff_view_items(state, DiffScope::Log));
+    items.extend([
         run(
             i18n.t("menu.log.copy_patch_file"),
             Some('p'),
@@ -1074,12 +1092,26 @@ pub fn log_diff_menu_items(state: &AppState) -> Vec<ContextMenuItem> {
             i18n.t("menu.log.copy_patch_need_file"),
         ),
         run(
-            i18n.t("menu.log.fullscreen_diff"),
+            i18n.t(if state.log.details.diff.zoomed {
+                "menu.log.exit_zoom"
+            } else {
+                "menu.log.fullscreen_diff"
+            }),
             Some('z'),
             zoom_sc.as_deref(),
             vec![Action::ZoomDiff(!state.log.details.diff.zoomed)],
         ),
-    ];
+    ]);
+    if !state.log.details.diff.zoomed {
+        items.push(super::view_item(
+            state,
+            "help.action.cycle_diff_dock",
+            None,
+            KeyAction::CycleDiffDock,
+            Action::DiffCycleDock,
+        ));
+        items.push(preview_item(state, "menu.log.hide_preview"));
+    }
     if state.log.details.is_comparing_versions() {
         let swap_sc = catalog::shortcut_for_action(
             state,
@@ -1098,6 +1130,21 @@ pub fn log_diff_menu_items(state: &AppState) -> Vec<ContextMenuItem> {
         ));
     }
     items
+}
+
+fn preview_item(state: &AppState, label: &str) -> ContextMenuItem {
+    // CompareOrDiff runs CompareVersions instead for a two-commit selection.
+    let shortcut = if state.log.graph.selection_count() == 2 {
+        None
+    } else {
+        super::active_shortcut(state, &KeyAction::CompareOrDiff)
+    };
+    run(
+        state.i18n.t(label),
+        Some('d'),
+        shortcut.as_deref(),
+        vec![Action::ToggleDiffPreview],
+    )
 }
 
 /// Right-click / keyboard menu for `[2 Log]` Changes tree (`PaneId::LogChangesTree`).
@@ -1146,37 +1193,54 @@ pub fn log_change_menu_items(state: &AppState) -> Vec<ContextMenuItem> {
         )
     };
 
+    let mut views = super::changes_view_items(state, ChangesHost::Log);
+    if path_filter_active {
+        views.push(only_affected_item());
+    }
+    if state.log.details.is_comparing_versions() {
+        views.push(swap_item());
+    }
     let Some(bundle) = state.log.details.current_bundle(&state.diff_caches) else {
-        return if state.log.details.many_changes_blocked.is_some() {
-            vec![run(
-                i18n.t("menu.log_change.load_many_changes"),
-                Some('l'),
-                catalog::shortcut_for_action(
-                    state,
-                    &[
-                        KeymapScope::LogChanges,
-                        KeymapScope::Log,
-                        KeymapScope::Global,
-                    ],
-                    &KeyAction::Confirm,
-                )
-                .as_deref(),
-                vec![Action::ConfirmLoadManyChanges],
-            )]
-        } else {
-            Vec::new()
-        };
+        if state.log.details.many_changes_blocked.is_some() {
+            views.insert(
+                0,
+                run(
+                    i18n.t("menu.log_change.load_many_changes"),
+                    Some('l'),
+                    catalog::shortcut_for_action(
+                        state,
+                        &[
+                            KeymapScope::LogChanges,
+                            KeymapScope::Log,
+                            KeymapScope::Global,
+                        ],
+                        &KeyAction::Confirm,
+                    )
+                    .as_deref(),
+                    vec![Action::ConfirmLoadManyChanges],
+                ),
+            );
+        }
+        return views;
     };
+    if bundle.key.mode == DetailsMode::Commits
+        && bundle.key.oids.len() == 1
+        && bundle
+            .details
+            .first()
+            .is_some_and(|detail| detail.parents.len() >= 2)
+    {
+        views.push(super::view_item(
+            state,
+            "help.action.choose_parent",
+            Some('m'),
+            KeyAction::ChooseParent,
+            Action::SwitchMergeParent,
+        ));
+    }
     let rows = state.log.details.change_rows(&state.diff_caches);
     let Some(row) = rows.get(state.log.details.changes.selected) else {
-        let mut fallback = Vec::new();
-        if path_filter_active {
-            fallback.push(only_affected_item());
-        }
-        if state.log.details.is_comparing_versions() {
-            fallback.push(swap_item());
-        }
-        return fallback;
+        return views;
     };
 
     let file_change = match row.kind {
@@ -1205,11 +1269,6 @@ pub fn log_change_menu_items(state: &AppState) -> Vec<ContextMenuItem> {
         };
 
     let i18n = &state.i18n;
-    let diff_sc = catalog::shortcut_for_action(
-        state,
-        &[KeymapScope::LogChanges, KeymapScope::Log],
-        &KeyAction::CompareOrDiff,
-    );
     let zoom_sc = catalog::shortcut_for_action(
         state,
         &[KeymapScope::LogChanges, KeymapScope::Log, KeymapScope::Diff],
@@ -1251,12 +1310,7 @@ pub fn log_change_menu_items(state: &AppState) -> Vec<ContextMenuItem> {
 
     // ── View & compare (file-only) ──
     if is_file {
-        items.push(run(
-            i18n.t("menu.log_change.toggle_diff"),
-            Some('d'),
-            diff_sc.as_deref(),
-            vec![Action::ToggleDiffPreview],
-        ));
+        items.push(preview_item(state, "menu.log_change.toggle_diff"));
         items.push(run(
             i18n.t("menu.log_change.fullscreen_diff"),
             Some('z'),
@@ -1316,12 +1370,7 @@ pub fn log_change_menu_items(state: &AppState) -> Vec<ContextMenuItem> {
         None,
         vec![Action::FilterLogByPath(row_path.clone())],
     ));
-    if path_filter_active {
-        items.push(only_affected_item());
-    }
-    if state.log.details.is_comparing_versions() {
-        items.push(swap_item());
-    }
+    items.extend(views);
     items.push(ContextMenuItem::separator());
 
     // ── Restore & edit (file-only) ──

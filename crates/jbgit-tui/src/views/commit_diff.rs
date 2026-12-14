@@ -945,7 +945,7 @@ fn render_stage_diff_toolbar(
     ];
 
     if let Some(diff) = sw.current_diff()
-        && (!diff.tracker.staged_blocks.is_empty() && !diff.tracker.unstaged_blocks.is_empty())
+        && sw.can_switch_diff_side()
     {
         let label = if diff.key.side == StageDiffSide::Staged {
             state.i18n.t("view.commit.diff_view_unstaged_btn")

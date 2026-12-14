@@ -481,6 +481,33 @@ impl CommitWorkbench {
         self.current_diff_key.as_ref()
     }
 
+    /// Toolbar and context menu share the same eligibility for partially staged files.
+    pub fn can_switch_diff_side(&self) -> bool {
+        self.current_diff().is_some_and(|diff| {
+            self.current_diff_key() == Some(&diff.key)
+                && diff.key.side != StageDiffSide::AmendCommit
+                && !diff.tracker.staged_blocks.is_empty()
+                && !diff.tracker.unstaged_blocks.is_empty()
+        })
+    }
+
+    // Lookup only on demand; do not scan the tree on every toolbar paint.
+    pub(crate) fn other_diff_side_row(&self) -> Option<usize> {
+        let key = self.current_diff_key()?;
+        let target_group = match key.side {
+            StageDiffSide::Staged => StageNodeKind::Unstaged,
+            StageDiffSide::Unstaged => StageNodeKind::Staged,
+            StageDiffSide::AmendCommit => return None,
+        };
+        self.rows.iter().position(|r| {
+            matches!(
+                &r.kind,
+                StageTreeRowKind::File { group_kind, path, .. }
+                if *group_kind == target_group && *path == key.path
+            )
+        })
+    }
+
     pub fn current_diff(&self) -> Option<&Arc<ThreeDocStageDiff>> {
         self.current_diff.as_ref()
     }
@@ -2577,23 +2604,9 @@ impl CommitWorkbench {
                 }
             }
             Action::StageDiffSwitchSide => {
-                if let Some(key) = &self.current_diff_key {
-                    let target_group = match key.side {
-                        StageDiffSide::Staged => StageNodeKind::Unstaged,
-                        StageDiffSide::Unstaged => StageNodeKind::Staged,
-                        StageDiffSide::AmendCommit => return true,
-                    };
-                    let target_path = key.path.clone();
-                    if let Some(pos) = self.rows.iter().position(|r| {
-                        matches!(
-                            &r.kind,
-                            StageTreeRowKind::File { group_kind, path, .. }
-                            if *group_kind == target_group && *path == target_path
-                        )
-                    }) {
-                        self.select_row(pos);
-                        self.pending_select_immediate = true;
-                    }
+                if let Some(pos) = self.other_diff_side_row() {
+                    self.select_row(pos);
+                    self.pending_select_immediate = true;
                 }
             }
             Action::StageDiffStageSelection => {

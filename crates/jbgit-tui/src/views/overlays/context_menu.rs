@@ -50,7 +50,7 @@ pub fn context_menu_rect(
         .iter()
         .map(|i| {
             let suffix_w = match &i.kind {
-                ContextMenuEntryKind::Submenu(_) => 3,
+                ContextMenuEntryKind::Submenu(_) | ContextMenuEntryKind::RefSubmenu { .. } => 3,
                 ContextMenuEntryKind::Action(_) => i.shortcut.as_ref().map_or(0, |s| s.width() + 3),
                 ContextMenuEntryKind::Separator => 0,
             };
@@ -62,8 +62,11 @@ pub fn context_menu_rect(
     // One extra column / row is reserved for the drop shadow.
     let max_w = screen.width.saturating_sub(1).max(1);
     let max_h = screen.height.saturating_sub(1).max(1);
-    let width = (max_label as u16).clamp(22.min(max_w), max_w);
-    let height = (items.len() as u16 + 2).clamp(3.min(max_h), max_h);
+    let width = max_label.clamp(22.min(max_w) as usize, max_w as usize) as u16;
+    let height = items
+        .len()
+        .saturating_add(2)
+        .clamp(3.min(max_h) as usize, max_h as usize) as u16;
     let right_edge = screen.right();
     let bottom_edge = screen.bottom();
     let fits_right = |x: u16| x.saturating_add(width).saturating_add(1) <= right_edge;
@@ -201,9 +204,10 @@ pub(super) fn render_context_menu(
             ctx.theme.fg_primary
         };
 
-        let right_label = match &item.kind {
-            ContextMenuEntryKind::Submenu(_) => "▸",
-            _ => item.shortcut.as_deref().unwrap_or(""),
+        let right_label = if item.is_submenu() {
+            "▸"
+        } else {
+            item.shortcut.as_deref().unwrap_or("")
         };
         let icon_w = if has_icons { 2 } else { 0 };
         let avail = (inner.width as usize).saturating_sub(right_label.width() + 3 + icon_w);

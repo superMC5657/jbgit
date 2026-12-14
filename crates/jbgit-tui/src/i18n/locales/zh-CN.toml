@@ -129,6 +129,11 @@ cleanup_branches = "清理已合并分支…"
 toggle_multi = "勾选 / 取消多选"
 
 [menu.log]
+ref_changed = "引用已变更，请重新打开菜单。"
+show_stat = "查看提交统计 (git show --stat {short})"
+more_refs = "更多分支和标签 (+{count})"
+hide_preview = "收起差异预览"
+exit_zoom = "退出全屏"
 new_worktree_here = "从此处新建 Worktree…"
 cherry_pick_record_origin = "拣选 (-x 记录来源提交)"
 bisect_mark_bad = "标记为 Bad (Bisect)"
