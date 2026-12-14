@@ -557,6 +557,20 @@ fn collect_scope_pills(
     }
 }
 
+fn add_compare_hint(state: &AppState, seen: &mut Vec<KeyAction>, pills: &mut Vec<RawPill>) {
+    if state.active_tab == WorkspaceTab::Log {
+        seen.push(KeyAction::SwapCompareDirection);
+        if let Some(hint) = catalog::compare_direction_hint(state) {
+            pills.push(RawPill {
+                action: hint.action,
+                key: hint.key,
+                label: hint.label,
+                emphasized: false,
+            });
+        }
+    }
+}
+
 fn collect_footer_hints(state: &AppState) -> FooterHints {
     let km = &state.config.keymap;
     let t = |k: &str| state.i18n.t(k).to_string();
@@ -594,6 +608,7 @@ fn collect_footer_hints(state: &AppState) -> FooterHints {
             let mut claimed_keys = Vec::new();
             let mut seen_actions = Vec::new();
             let mut raw_pills = Vec::new();
+            add_compare_hint(state, &mut seen_actions, &mut raw_pills);
             let ctx = KeyResolveCtx {
                 state,
                 filter_speed_search: false,
@@ -730,6 +745,7 @@ fn collect_footer_hints(state: &AppState) -> FooterHints {
         });
     }
 
+    add_compare_hint(state, &mut seen_actions, &mut raw_pills);
     for (scope_idx, &scope) in shadow_scopes.iter().enumerate() {
         let bindings = km.bindings_for(scope);
         let suppress_parent_scope = (scope == KeymapScope::Log

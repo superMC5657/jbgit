@@ -1087,7 +1087,11 @@ pub fn log_diff_menu_items(state: &AppState) -> Vec<ContextMenuItem> {
             &KeyAction::SwapCompareDirection,
         );
         items.push(run(
-            i18n.t("menu.log.swap_compare_direction"),
+            i18n.t(if state.log.cycles_branch_direction() {
+                "menu.log.cycle_branch_direction"
+            } else {
+                "menu.log.swap_compare_direction"
+            }),
             Some('x'),
             swap_sc.as_deref(),
             vec![Action::SwapCompareDirection],
@@ -1131,7 +1135,11 @@ pub fn log_change_menu_items(state: &AppState) -> Vec<ContextMenuItem> {
             &KeyAction::SwapCompareDirection,
         );
         run(
-            i18n.t("menu.log.swap_compare_direction"),
+            i18n.t(if state.log.cycles_branch_direction() {
+                "menu.log.cycle_branch_direction"
+            } else {
+                "menu.log.swap_compare_direction"
+            }),
             Some('x'),
             swap_sc.as_deref(),
             vec![Action::SwapCompareDirection],

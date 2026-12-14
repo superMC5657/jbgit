@@ -506,3 +506,146 @@ fn stash_dialog_keep_index_reinstate_index_and_stash_single_file_actions() {
         })
     ));
 }
+
+#[test]
+fn branch_compare_key_cycles_the_banner_range_and_tree_endpoints() {
+    use super::{left_click, row_text};
+    use crate::config::{KeymapConfig, KeymapPreset};
+    use crate::hit_test::HitTarget;
+
+    for preset in [
+        KeymapPreset::Default,
+        KeymapPreset::Jetbrains,
+        KeymapPreset::Vim,
+    ] {
+        let session = || {
+            let mut ts = TestSession::with_snapshot(issue_06_snapshot());
+            ts.state_mut().config.keymap = KeymapConfig::for_preset(preset.clone());
+            ts.dispatch(Action::CompareWithCurrent {
+                branch: "feat/wip".into(),
+            });
+            ts
+        };
+        let mut keys = session();
+        let mut mouse = session();
+        let initial = keys
+            .state()
+            .log
+            .details
+            .changes
+            .current_key
+            .as_ref()
+            .unwrap();
+        assert_eq!(initial.mode, DetailsMode::Commits);
+        assert_eq!(initial.oids.len(), 1);
+        let footer = row_text(&keys.render(140, 36), 35);
+        assert!(
+            footer.contains(" x ") && footer.contains("Range"),
+            "{footer}"
+        );
+
+        for tree in [false, true] {
+            if tree {
+                for ts in [&mut keys, &mut mouse] {
+                    ts.render(140, 36);
+                    let (x, y) = ts
+                        .hit_center_of(|t| *t == HitTarget::BranchCompareTreeDiff)
+                        .unwrap();
+                    ts.send_mouse_event(left_click(x, y, KeyModifiers::NONE));
+                }
+            }
+            for dir in [
+                BranchCompareDirection::OnlyRight,
+                BranchCompareDirection::OnlyLeft,
+                BranchCompareDirection::Symmetric,
+            ] {
+                keys.send_key(KeyCode::Char('x'), KeyModifiers::NONE);
+                mouse.render(140, 36);
+                let (x, y) = mouse
+                    .hit_center_of(|t| *t == HitTarget::BranchCompareCycle)
+                    .unwrap();
+                mouse.send_mouse_event(left_click(x, y, KeyModifiers::NONE));
+                let log = &keys.state().log;
+                let bc = log.branch_compare.as_ref().unwrap();
+                assert_eq!(bc.direction, dir, "{preset:?}");
+                assert_eq!(bc.tree_diff, tree);
+                assert_eq!(log.branch_compare, mouse.state().log.branch_compare);
+                assert_eq!(log.filter.spec.range, mouse.state().log.filter.spec.range);
+                let range = log.filter.spec.range.as_ref().unwrap();
+                assert_eq!(
+                    range.contains(&bc.right_oid),
+                    dir != BranchCompareDirection::OnlyLeft
+                );
+                assert_eq!(
+                    range.contains(&bc.left_oid),
+                    dir != BranchCompareDirection::OnlyRight
+                );
+                let expected = tree.then(|| {
+                    if dir == BranchCompareDirection::OnlyLeft {
+                        DetailsKey::compare_versions(bc.right_oid, bc.left_oid)
+                    } else {
+                        DetailsKey::compare_versions(bc.left_oid, bc.right_oid)
+                    }
+                });
+                assert_eq!(log.details.compare_override, expected);
+                assert_eq!(
+                    log.details.changes.current_key,
+                    mouse.state().log.details.changes.current_key
+                );
+            }
+        }
+        assert!(keys.take_git_ops().is_empty());
+    }
+}
+
+#[test]
+fn branch_compare_key_swaps_an_explicit_pair_without_changing_the_range() {
+    use super::row_text;
+    let mut ts = TestSession::with_snapshot(issue_06_snapshot());
+    ts.dispatch(Action::CompareWithCurrent {
+        branch: "feat/wip".into(),
+    });
+    let range = ts.state().log.filter.spec.range.clone();
+    ts.send_key(KeyCode::Home, KeyModifiers::NONE);
+    ts.send_key(KeyCode::Down, KeyModifiers::SHIFT);
+    ts.send_key(KeyCode::Char('d'), KeyModifiers::CONTROL);
+    let key = ts.state().log.details.compare_override.clone().unwrap();
+    assert_eq!(key.mode, DetailsMode::CompareVersions);
+    let [base, target] = key.oids.as_slice() else {
+        panic!("expected a pair")
+    };
+    let footer = row_text(&ts.render(140, 36), 35);
+    assert!(
+        footer.contains(" x ") && footer.contains("Swap"),
+        "{footer}"
+    );
+    ts.send_key(KeyCode::Char('x'), KeyModifiers::NONE);
+    assert_eq!(
+        ts.state().log.details.compare_override,
+        Some(DetailsKey::compare_versions(*target, *base))
+    );
+    assert_eq!(ts.state().log.filter.spec.range, range);
+
+    // Starting another comparison must not reuse the preceding commit pair.
+    ts.dispatch(Action::CompareWithCurrent {
+        branch: "feat/done-local".into(),
+    });
+    ts.send_key(KeyCode::Char('x'), KeyModifiers::NONE);
+    assert!(
+        ts.state()
+            .log
+            .filter
+            .spec
+            .range
+            .as_ref()
+            .unwrap()
+            .is_empty()
+    );
+    assert!(ts.state().log.details.compare_override.is_none());
+    ts.send_key(KeyCode::Char('x'), KeyModifiers::NONE);
+    assert_eq!(
+        ts.state().log.branch_compare.as_ref().unwrap().direction,
+        BranchCompareDirection::OnlyLeft
+    );
+    assert!(ts.take_git_ops().is_empty());
+}

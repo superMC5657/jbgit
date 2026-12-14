@@ -426,6 +426,9 @@ impl LogWorkbench {
         i18n: &I18n,
         status_notice: &mut Option<String>,
     ) {
+        if let Some(bc) = &mut self.branch_compare {
+            bc.tree_diff = false;
+        }
         self.details.diff_preview = true;
         self.details.pending_select_path = select_path;
         let key = DetailsKey::compare_with_local_path(target, path_prefix);
@@ -447,6 +450,9 @@ impl LogWorkbench {
         i18n: &I18n,
         status_notice: &mut Option<String>,
     ) {
+        if let Some(bc) = &mut self.branch_compare {
+            bc.tree_diff = false;
+        }
         self.details.diff_preview = true;
         self.details.pending_select_path = None;
         self.details.compare_override = Some(DetailsKey::compare_versions(base, target));
@@ -525,6 +531,8 @@ impl LogWorkbench {
         };
         let oids = snap_ref.compare_branch_oids(left_oid, right_oid, state.direction);
         let label = state.range_label();
+        self.details.compare_override = None;
+        self.details.pending_select_path = None;
         self.branch_compare = Some(state);
         self.filter.spec.branch = BranchFilter::default();
         self.filter.spec.range = Some(RangeFilter::new(label, oids));
@@ -544,6 +552,14 @@ impl LogWorkbench {
             ],
         ));
         true
+    }
+
+    /// Tree Diff uses a CompareVersions key too, but its endpoints are
+    /// governed by the branch range, not an independent pair of commits.
+    pub(crate) fn cycles_branch_direction(&self) -> bool {
+        self.branch_compare
+            .as_ref()
+            .is_some_and(|bc| bc.tree_diff || !self.details.is_comparing_versions())
     }
 
     pub fn cycle_branch_compare_direction(
@@ -1541,23 +1557,7 @@ impl LogWorkbench {
                 }
             }
             Action::SwapCompareDirection => {
-                let swapped = self
-                    .details
-                    .compare_override
-                    .as_ref()
-                    .or(self.details.changes.current_key.as_ref())
-                    .and_then(|k| {
-                        (k.mode == DetailsMode::CompareVersions && k.oids.len() >= 2)
-                            .then_some((k.oids[1], k.oids[0]))
-                    });
-                if let Some((new_base, new_target)) = swapped {
-                    let keep_path = self
-                        .details
-                        .selected_change(ctx.diff_caches)
-                        .map(|c| c.path.clone());
-                    self.start_compare_versions(new_base, new_target, ctx.i18n, ctx.status_notice);
-                    self.details.pending_select_path = keep_path;
-                } else if self.branch_compare.is_some() {
+                if self.cycles_branch_direction() {
                     let _ = self.cycle_branch_compare_direction(
                         ctx.snap,
                         ctx.branch_colors,
@@ -1565,6 +1565,13 @@ impl LogWorkbench {
                         ctx.i18n,
                         ctx.status_notice,
                     );
+                } else if let Some((base, target)) = self.details.version_pair() {
+                    let keep_path = self
+                        .details
+                        .selected_change(ctx.diff_caches)
+                        .map(|c| c.path.clone());
+                    self.start_compare_versions(target, base, ctx.i18n, ctx.status_notice);
+                    self.details.pending_select_path = keep_path;
                 }
             }
             Action::SwitchMergeParent => {

@@ -269,6 +269,43 @@ fn log_table_neighbor(state: &AppState, run: &KeyAction) -> Option<PaneId> {
 /// Advertise reachable single-stroke shortcuts. A chord could be interrupted
 /// by priority keys between strokes (e.g. Esc cancels its pending prefix).
 pub(crate) fn log_table_shortcut(state: &AppState, action: &KeyAction) -> Option<String> {
+    log_single_key(
+        state,
+        action,
+        &[KeymapScope::Log, KeymapScope::Global],
+        |key| crate::input::keyboard::log_table_key_reaches_keymap(&key, state),
+    )
+}
+
+pub(crate) fn compare_direction_hint(state: &AppState) -> Option<StructuralHint> {
+    let run = KeyAction::SwapCompareDirection;
+    if !state.modal_stack.is_empty() || !is_action_applicable(&run, state) {
+        return None;
+    }
+    let mut scopes = super::actions::scopes_for_context(state);
+    if is_log_diff_zoomed(state) {
+        // Zoomed Diff also accepts this one Log action.
+        scopes.push(KeymapScope::Log);
+    }
+    let key = log_single_key(state, &run, &scopes, |key| {
+        matches!(
+            crate::input::keyboard::route_key(key, state).as_slice(),
+            [Action::SwapCompareDirection]
+        )
+    })?;
+    Some(StructuralHint {
+        key,
+        label: footer_pill_label(state, &run, None),
+        action: Some(run),
+    })
+}
+
+fn log_single_key(
+    state: &AppState,
+    action: &KeyAction,
+    scopes: &[KeymapScope],
+    reaches: impl Fn(crossterm::event::KeyEvent) -> bool,
+) -> Option<String> {
     if !is_action_applicable(action, state) {
         return None;
     }
@@ -276,8 +313,9 @@ pub(crate) fn log_table_shortcut(state: &AppState, action: &KeyAction) -> Option
     // Explicit footer opt-ins outrank implicit defaults, including aliases
     // appended after a built-in key.
     [Some(true), None].into_iter().find_map(|visibility| {
-        [KeymapScope::Log, KeymapScope::Global]
-            .into_iter()
+        scopes
+            .iter()
+            .copied()
             .flat_map(|scope| state.config.keymap.bindings_for(scope))
             .filter(|b| b.run == *action && b.show_hint == visibility)
             .find_map(|b| {
@@ -285,7 +323,7 @@ pub(crate) fn log_table_shortcut(state: &AppState, action: &KeyAction) -> Option
                     return None;
                 };
                 let key = stroke.as_event();
-                if !crate::input::keyboard::log_table_key_reaches_keymap(&key, state) {
+                if !reaches(key) {
                     return None;
                 }
                 match super::check_scopes(&[key], state) {
@@ -440,6 +478,9 @@ pub fn footer_pill_label(state: &AppState, run: &KeyAction, fallback_desc: Optio
         {
             Some("view.footer.pill.diff_toggle")
         }
+        KeyAction::SwapCompareDirection if state.log.cycles_branch_direction() => {
+            Some("view.footer.pill.cycle_range")
+        }
         KeyAction::ZoomDiff if is_log_diff_zoomed(state) => Some("view.footer.pill.exit_zoom"),
         _ => run.footer_pill_key(),
     };
@@ -455,6 +496,9 @@ pub fn localized_action_desc(
     run: &KeyAction,
     fallback_desc: Option<&str>,
 ) -> String {
+    if *run == KeyAction::SwapCompareDirection && state.log.cycles_branch_direction() {
+        return state.i18n.t("menu.log.cycle_branch_direction").to_string();
+    }
     let i18n_key = format!("help.action.{}", run.as_str());
     let loc = state.i18n.t(&i18n_key);
     if loc != i18n_key {

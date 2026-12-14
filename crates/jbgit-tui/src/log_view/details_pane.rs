@@ -102,10 +102,18 @@ impl Default for DetailsPaneState {
 
 impl DetailsPaneState {
     pub fn is_comparing_versions(&self) -> bool {
-        self.compare_override
+        self.version_pair().is_some()
+    }
+
+    pub(super) fn version_pair(&self) -> Option<(Oid, Oid)> {
+        let key = self
+            .compare_override
             .as_ref()
-            .or(self.changes.current_key.as_ref())
-            .is_some_and(|k| k.mode == DetailsMode::CompareVersions && k.oids.len() >= 2)
+            .or(self.changes.current_key.as_ref())?;
+        match (key.mode, key.oids.as_slice()) {
+            (DetailsMode::CompareVersions, [base, target]) => Some((*base, *target)),
+            _ => None,
+        }
     }
 
     pub fn current_bundle<'a>(
