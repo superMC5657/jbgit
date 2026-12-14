@@ -80,13 +80,6 @@ fn is_candidate_usable(
     seq: &KeySequence,
     target_run: &KeyAction,
 ) -> bool {
-    if (ctx.editor_only && !seq.starts_with_editor_chord())
-        || is_speed_search_captured(seq, ctx.filter_speed_search)
-        || ctx.claimed_keys.iter().any(|c| seqs_conflict(c, seq))
-    {
-        return false;
-    }
-
     if super::catalog::captures_log_direction(ctx.state, target_run) {
         // Unlike generic hint conflicts, a noop consumes exactly its key
         // (but does not hide longer chords in the same scope). Ask the
@@ -95,27 +88,31 @@ fn is_candidate_usable(
         let reaches = events
             .iter()
             .all(|key| crate::input::keyboard::workspace_key_reaches_keymap(key, ctx.state));
-        if !reaches
-            || events.iter().skip(1).any(|key| {
+        return reaches
+            && !events.iter().skip(1).any(|key| {
                 ctx.state.config.keymap.matches_action_in_scopes(
                     &[KeymapScope::Global],
                     key,
                     &KeyAction::Cancel,
                 )
             })
-            || (1..events.len()).any(|n| {
-                !matches!(
+            && (1..events.len()).all(|n| {
+                matches!(
                     super::check_scopes(&events[..n], ctx.state),
                     super::MatchResult::Prefix
                 )
             })
-            || !matches!(
+            && matches!(
                 super::check_scopes(&events, ctx.state),
                 super::MatchResult::Exact(b) if &b.run == target_run && b.show_hint != Some(false)
-            )
-        {
-            return false;
-        }
+            );
+    }
+
+    if (ctx.editor_only && !seq.starts_with_editor_chord())
+        || is_speed_search_captured(seq, ctx.filter_speed_search)
+        || ctx.claimed_keys.iter().any(|c| seqs_conflict(c, seq))
+    {
+        return false;
     }
 
     let km = &ctx.state.config.keymap;

@@ -317,11 +317,14 @@ async fn switch_repository(
         session.report_repo_already_open(target);
         return;
     }
+    if !session.flush_branch_settings().await {
+        session.report_branch_settings_switch_timeout();
+        return;
+    }
     if let Some(handle) = active_clone_task.take() {
         handle.abort();
     }
     let recent_repos = session.recent_repos_clone();
-    session.flush_branch_settings().await;
     let release = session.prepare_unbind();
     if !release.is_empty() {
         let _ = std::io::stdout().write_all(&release);
@@ -734,13 +737,14 @@ async fn run_tui(target_path: PathBuf) -> Result<()> {
         handle.abort();
     }
 
-    session.flush_branch_settings().await;
     let _ = repo.unbind().await;
     let release = session.shutdown();
     if !release.is_empty() {
         let _ = std::io::stdout().write_all(&release);
     }
     drop(host.term_guard);
+    // Restore the terminal even if the settings worker is stuck in disk IO.
+    let _ = session.flush_branch_settings().await;
     Ok(())
 }
 

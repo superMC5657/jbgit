@@ -715,12 +715,23 @@ impl TuiSession {
         self.state.needs_redraw = true;
     }
 
-    /// Wait for queued Branches preferences before reopening a related
-    /// worktree (which shares the same file) or exiting the process.
-    pub async fn flush_branch_settings(&self) {
-        if let Some(done) = self.state.log.branches.settings_flush_barrier() {
-            let _ = done.await;
+    /// Return false if Branches settings have not drained by the normal
+    /// unbind deadline. A switch must not re-read a possibly stale file.
+    pub async fn flush_branch_settings(&self) -> bool {
+        match self.state.log.branches.settings_flush_barrier() {
+            Some(done) => wait_for_branch_settings(done, UNBIND_WRITE_TIMEOUT).await,
+            None => true,
         }
+    }
+
+    pub fn report_branch_settings_switch_timeout(&mut self) {
+        let message = self
+            .state
+            .i18n
+            .t("toast.repo_switch_branch_settings_timeout")
+            .to_owned();
+        self.state.set_error_notice(message);
+        self.state.needs_redraw = true;
     }
 
     /// First half of a repository rebind: cancels local single-flight jobs,
@@ -789,6 +800,25 @@ pub struct RepoSession {
 
 /// How long an unbind waits for in-flight write operations.
 pub const UNBIND_WRITE_TIMEOUT: Duration = Duration::from_secs(5);
+
+async fn wait_for_branch_settings(
+    done: tokio::sync::oneshot::Receiver<()>,
+    timeout: Duration,
+) -> bool {
+    matches!(tokio::time::timeout(timeout, done).await, Ok(Ok(())))
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn branch_settings_flush_has_a_deadline() {
+    let (done, pending) = tokio::sync::oneshot::channel();
+    assert!(!wait_for_branch_settings(pending, Duration::ZERO).await);
+    // Timeout drops only the barrier receiver, not the worker or its queue.
+    assert!(done.send(()).is_err());
+    let (done, ready) = tokio::sync::oneshot::channel();
+    done.send(()).unwrap();
+    assert!(wait_for_branch_settings(ready, Duration::ZERO).await);
+}
 
 impl RepoSession {
     /// No engine (repository discovery or engine start failed).

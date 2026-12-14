@@ -884,7 +884,10 @@ prepend_keymap = [{ on = "<Left>", run = "noop" }]
         r#"
 [diff]
 prepend_keymap = [{ on = "<Left>", run = "noop" }]
-append_keymap = [{ on = ["<Left>", "<F6>"], run = "nav_left", desc = "Cycle backward", show_hint = true }]
+append_keymap = [
+    { on = ["<Left>", "<F6>", "<F7>"], run = "cursor_up" },
+    { on = ["<Left>", "<F6>"], run = "nav_left", desc = "Cycle backward", show_hint = true },
+]
 "#,
     )
     .unwrap();

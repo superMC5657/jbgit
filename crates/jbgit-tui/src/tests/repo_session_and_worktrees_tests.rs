@@ -990,7 +990,7 @@ async fn branch_settings_writer_keeps_the_latest_menu_mouse_and_options_snapshot
     });
 
     // The switch/exit barrier completes after the last snapshot is on disk.
-    ts.session.flush_branch_settings().await;
+    assert!(ts.session.flush_branch_settings().await);
     let saved = std::fs::read_to_string(path).unwrap();
     let branches = &ts.state().log.branches;
     assert_eq!(saved, branches.settings.serialize());
