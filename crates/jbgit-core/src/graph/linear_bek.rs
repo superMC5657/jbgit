@@ -197,7 +197,6 @@ pub fn apply_linear_bek(
             continue;
         }
 
-        // Apply fragment collapse to mutable `down_adj`.
         for (&up, downs) in &fragment.tail_edges {
             down_adj[up as usize].retain(|&(d, _)| !downs.contains(&d));
         }
@@ -232,7 +231,6 @@ pub fn apply_linear_bek(
         return (linear, folded);
     }
 
-    // Rebuild CSR `down_edges` & `up_edges` from `down_adj`.
     let mut down_offsets = Vec::with_capacity(m + 1);
     let mut down_edges_data = Vec::with_capacity(m.saturating_mul(2));
     let mut up_counts = vec![0u32; m];
@@ -304,7 +302,6 @@ fn find_fragment(
     let mut rows_count: u32 = 1;
     let mut block_size: usize = 1;
 
-    // Min-heap ordered by `(down_row, up_row)`.
     let mut queue: BinaryHeap<Reverse<(VisibleRowIdx, VisibleRowIdx)>> =
         BinaryHeap::with_capacity(LINEAR_BEK_MAX_BLOCK_SIZE);
     for &(down, _) in &down_adj[right_child as usize] {

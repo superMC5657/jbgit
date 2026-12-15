@@ -61,7 +61,6 @@ pub fn render_commit_tab(
         left_split.container,
     );
 
-    // Left-top: GitStageTree
     let total_changes = state
         .stage_workbench
         .status()
@@ -79,7 +78,6 @@ pub fn render_commit_tab(
     );
     render_stage_tree_pane(frame, changes_body, state, ctx);
 
-    // Left-bottom: CommitPanel
     if !left_split.collapsed {
         render_splitter_divider(
             frame,
@@ -108,7 +106,6 @@ pub fn render_commit_tab(
         render_commit_panel(frame, msg_body, state, ctx);
     }
 
-    // Right: Interactive StageDiffWorkbench
     if !main_collapsed {
         render_splitter_divider(
             frame,
@@ -555,21 +552,18 @@ fn render_commit_panel(
         .saturating_sub(y)
         .saturating_sub(reserve_btns + reserve_banner);
 
-    // Editor area
     if editor_h > 0 {
         let ed_rect = Rect::new(area.x, y, area.width, editor_h);
         render_commit_message_editor(frame, ed_rect, state, ctx);
         y += editor_h;
     }
 
-    // Action buttons row
     if reserve_btns > 0 && y < bottom {
         let btn_rect = Rect::new(area.x, y, area.width, 1);
         render_commit_buttons_row(frame, btn_rect, state, ctx);
         y += 1;
     }
 
-    // Bottom status/undo banner
     if reserve_banner > 0 && y < bottom {
         let banner_rect = Rect::new(area.x, y, area.width, 1);
         if sw.commit_in_progress() {

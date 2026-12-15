@@ -1567,7 +1567,6 @@ fn render_commits_table(
             } else if is_sel || is_head || is_my_commit {
                 ctx.theme.fg_bright
             } else if is_merge && presentation.highlight_merges {
-                // MergeCommitsHighlighter
                 ctx.theme.fg_muted
             } else {
                 ctx.theme.fg_primary
@@ -1599,7 +1598,6 @@ fn render_commits_table(
         );
         frame.render_widget(Paragraph::new(Line::from(spans)), subject_area);
 
-        // Right columns.
         let mut col_x = main_rect.right();
         let muted = Style::default().fg(ctx.theme.fg_muted).bg(bg);
         if author_w > 0 {

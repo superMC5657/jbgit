@@ -405,15 +405,12 @@ Signed-off-by: Very Long Developer Name With Long Domain <developer.name@very-lo
         let out = reformat_commit_message(input, 72, '#');
         let lines: Vec<&str> = out.lines().collect();
 
-        // Subject untouched
         assert_eq!(
             lines[0],
             "feat: a subject line that intentionally stays intact even if it is longer than seventy two characters"
         );
-        // Wrapped paragraph lines <= 72
         assert!(lines[2].len() <= 72, "line[2]: {}", lines[2]);
         assert!(lines[3].len() <= 72, "line[3]: {}", lines[3]);
-        // Bullet item wrapped with 2-space hanging indent
         let bullet_idx = lines
             .iter()
             .position(|l| l.starts_with("- This is a bullet"))
@@ -425,7 +422,6 @@ Signed-off-by: Very Long Developer Name With Long Domain <developer.name@very-lo
             lines[bullet_idx + 1]
         );
         assert!(lines[bullet_idx + 1].len() <= 72);
-        // Code block, indented code, trailer, and comment preserved verbatim
         assert!(out.contains("let untouched_code_line_that_is_intentionally_much_longer_than_seventy_two_columns = 42;"));
         assert!(out.contains("    indented_code_line_that_is_also_longer_than_seventy_two_columns_should_stay_intact();"));
         assert!(out.contains("Signed-off-by: Very Long Developer Name With Long Domain <developer.name@very-long-organization-domain.example.com>"));

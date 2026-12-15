@@ -74,7 +74,6 @@ fn append_signoff_handles_plain_body_existing_trailers_and_duplicates() {
 
 #[test]
 fn crlf_pure_helpers_respect_autocrlf_binary_lfs_and_gitattributes() {
-    // core.autocrlf handling
     assert!(autocrlf_prevents_crlf_warning(Some("true")));
     assert!(autocrlf_prevents_crlf_warning(Some("TRUE")));
     assert!(autocrlf_prevents_crlf_warning(Some("input")));
@@ -82,14 +81,12 @@ fn crlf_pure_helpers_respect_autocrlf_binary_lfs_and_gitattributes() {
     assert!(!autocrlf_prevents_crlf_warning(Some("")));
     assert!(!autocrlf_prevents_crlf_warning(None));
 
-    // bytes_contain_crlf_text detects CRLF text, skips LF-only, binary, and LFS pointers
     assert!(bytes_contain_crlf_text(b"hello\r\nworld\r\n"));
     assert!(!bytes_contain_crlf_text(b"hello\nworld\n"));
     assert!(!bytes_contain_crlf_text(b"binary\0payload\r\n"));
     let lfs_ptr = b"version https://git-lfs.github.com/spec/v1\r\noid sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\r\nsize 42\r\n";
     assert!(!bytes_contain_crlf_text(lfs_ptr));
 
-    // gitattributes_handles_crlf skips files with explicit text/crlf/eol attributes
     assert!(gitattributes_handles_crlf(Some("auto"), None, None));
     assert!(gitattributes_handles_crlf(Some("set"), None, None));
     assert!(gitattributes_handles_crlf(Some("unset"), None, None));
@@ -247,7 +244,6 @@ fn whole_file_and_commit_staging_invoke_external_clean_filter() {
     );
     fs::write(dir.path().join("doc.clean"), "hello\n").unwrap();
 
-    // 1. stage_targets_sync on file with clean filter.
     stage_targets_sync(
         &loc,
         &[StageTarget {
@@ -264,7 +260,6 @@ fn whole_file_and_commit_staging_invoke_external_clean_filter() {
     assert!(staged_1.status.success());
     assert_eq!(staged_1.stdout, b"HELLO\n");
 
-    // Commit initial version, then test `stage_all_tracked_sync`.
     assert!(
         run_git_in(dir.path(), &["commit", "-m", "initial"])
             .status
@@ -276,7 +271,6 @@ fn whole_file_and_commit_staging_invoke_external_clean_filter() {
     assert!(staged_2.status.success());
     assert_eq!(staged_2.stdout, b"WORLD\n");
 
-    // 3. Test `execute_commit_git2_sync` with `stage_all_tracked: true`.
     fs::write(dir.path().join("doc.clean"), "committed\n").unwrap();
     let outcome = execute_commit_git2_sync(
         &loc,
@@ -301,7 +295,6 @@ fn glob_metacharacter_paths_stage_unstage_and_discard_cleanly() {
     let route_file = route_dir.join("page.tsx");
     fs::write(&route_file, "export const v = 1;\n").unwrap();
 
-    // 1. Stage untracked directory `app/[id]` containing `[id]` glob metacharacters.
     stage_targets_sync(
         &loc,
         &[StageTarget {
@@ -322,7 +315,6 @@ fn glob_metacharacter_paths_stage_unstage_and_discard_cleanly() {
         "app/[id]/page.tsx must be staged when staging dir `app/[id]`"
     );
 
-    // Commit v1, modify to v2, stage v2, then unstage via `unstage_targets_sync`.
     assert!(
         run_git_in(dir.path(), &["commit", "-m", "v1"])
             .status
@@ -362,7 +354,6 @@ fn glob_metacharacter_paths_stage_unstage_and_discard_cleanly() {
         "unstage must restore HEAD blob in index for `[id]` path"
     );
 
-    // 3. Discard worktree change on `app/[id]/page.tsx`.
     discard_targets_sync(
         &loc,
         &[StageTarget {

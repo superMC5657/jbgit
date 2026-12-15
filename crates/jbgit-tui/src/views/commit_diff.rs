@@ -82,7 +82,6 @@ pub fn render_stage_diff_workbench(
         return;
     }
 
-    // Toolbar row
     let toolbar_rect = Rect::new(body.x, body.y, body.width, 1);
     render_stage_diff_toolbar(frame, toolbar_rect, state, ctx);
 
@@ -649,7 +648,6 @@ pub fn render_stage_diff_workbench(
         return;
     }
 
-    // Soft-wrap mode
     let heights: Vec<usize> = rows
         .iter()
         .map(|&r| {

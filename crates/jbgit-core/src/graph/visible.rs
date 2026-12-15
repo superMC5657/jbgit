@@ -509,7 +509,6 @@ fn build_visible_linear(
             })
             .collect();
 
-        // Keep down edges sorted by (down, edge_type) deterministically, preserving parent[0] if desired.
         for e in &row_edges {
             up_counts[e.down as usize] += 1;
         }
@@ -1148,11 +1147,6 @@ mod tests {
     #[test]
     fn linear_bek_preserves_collapsed_edges_without_orphaning_hidden_commits() {
         use crate::graph::collapse::{CollapseState, LinearSegments};
-        // Merge 0 -> [1, 4]
-        // Right arm: 1 -> 5 (1 commit)
-        // Left arm: 4 -> 3 -> 2 -> 5 (3-node linear segment collapsible into 0 --Collapsed--> 5,
-        // or 4 -> 3 -> 2 -> 5 where 0 -> 4 and 4 --Collapsed--> 5)
-        // Make 0 -> [1, 2] where arm 2 -> 3 -> 4 -> 5 is collapsed between 0 and 5:
         // 0 has parents [2, 1]; 2 -> 3 -> 4 -> 5 (middle nodes 2,3,4 form a collapsible segment 0 -> 5);
         // 1 -> 5 (1 commit, timestamp between 0 and 5).
         let commits = vec![

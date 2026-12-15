@@ -736,7 +736,6 @@ mod tests {
             ..Default::default()
         };
         let mut rows = build_stage_tree_rows(&snap0, None, opts, &collapsed);
-        // Select f0.rs (index 1, after group:Unstaged at 0)
         let mut sel = rows
             .iter()
             .position(|r| r.key == "file:Unstaged:f0.rs")

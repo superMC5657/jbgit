@@ -88,7 +88,6 @@ pub fn render_app(frame: &mut Frame<'_>, state: &mut AppState) {
     state.splitter_containers.clear();
     state.ensure_graph_cache();
 
-    // Paint canvas background
     frame.render_widget(
         Block::default().style(Style::default().bg(state.theme.bg_canvas)),
         area,

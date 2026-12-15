@@ -309,10 +309,8 @@ impl ApplyPatchState {
             return false;
         }
         if self.unchecked.is_empty() {
-            // All checked -> uncheck all.
             self.unchecked = self.known_files.iter().map(|f| f.path.clone()).collect();
         } else {
-            // Some or all unchecked -> check all.
             self.unchecked.clear();
         }
         self.sync_include_paths();
@@ -1097,7 +1095,6 @@ fn render_patch_preview_pane(
         return;
     };
 
-    // Header row inside preview pane.
     let hdr_bg = if s.focus == ApplyPatchFocus::Preview {
         ctx.theme.bg_selection_focused
     } else {

@@ -59,7 +59,6 @@ pub fn render_top_header(
     );
     spans.push(Span::styled(" ", Style::default().bg(bg)));
 
-    // Branch widget pill
     let branch_start_x = area.x.saturating_add(span_width(&spans));
     // (offset within the pill, width) of the `↓N` behind counter.
     let mut behind_badge: Option<(u16, u16)> = None;
@@ -204,7 +203,6 @@ pub fn render_top_header(
         }
     }
 
-    // Ongoing state banner (Merge / Rebase progress / Cherry-Pick)
     if let Some(snap) = &state.repo_snapshot
         && let Some(banner) = localized_state_banner(&snap.state, &state.i18n)
     {

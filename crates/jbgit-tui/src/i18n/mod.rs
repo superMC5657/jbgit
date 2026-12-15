@@ -35,7 +35,6 @@ impl I18n {
             normalize_lang_code(lang_pref)
         };
 
-        // Fallback is always en-US
         let fallback = parse_and_flatten_toml(EMBEDDED_EN_US);
 
         let mut messages = if resolved_lang == "zh-CN" {
@@ -44,7 +43,6 @@ impl I18n {
             parse_and_flatten_toml(EMBEDDED_EN_US)
         };
 
-        // Check user custom locales directory: <config_dir>/locales/<lang>.toml
         if let Some(dir) = custom_locales_dir
             && let Some(filename) = crate::config::safe_preset_filename(&resolved_lang)
         {
@@ -85,7 +83,6 @@ impl I18n {
         template
     }
 
-    // Common UI convenience accessors
     pub fn ok(&self) -> &str {
         self.t("common.ok")
     }

@@ -151,7 +151,6 @@ pub fn build_popup_rows(state: &AppState, query: &str) -> Vec<PopupRow> {
         }
     };
 
-    // Recent (reflog).
     let recent: Vec<PopupBranch> = snap
         .recent_branches
         .iter()
@@ -618,7 +617,6 @@ pub fn render_branches_popup(
     }
 
     let inner_w = rect.width.saturating_sub(2) as usize;
-    // Search line.
     let search = Line::from(vec![
         Span::styled(" 🔍 ", Style::default().fg(ctx.theme.fg_muted)),
         Span::styled(
@@ -977,7 +975,6 @@ fn branch_spans(
     let hl = Style::default()
         .fg(ctx.theme.fg_accent_link)
         .add_modifier(Modifier::BOLD);
-    // Highlight matched chars (char indices → spans).
     let mut cur = String::new();
     let mut cur_hl = false;
     for (i, ch) in b.name.chars().enumerate() {

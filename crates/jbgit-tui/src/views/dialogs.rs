@@ -2282,7 +2282,6 @@ fn render_rebase_preview(
         return;
     }
 
-    // Full unified diff mode for the selected file.
     let change = &bundle.changes[sel_file];
     let diff_key = FileDiffKey {
         details: details_key,

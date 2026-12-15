@@ -47,7 +47,6 @@ pub fn global_config_dir() -> PathBuf {
 /// 2. `<workdir>/.jbgit/<filename>` (or `<workdir>/.jbgit/config.toml` when `filename == "jbgit.toml"`)
 /// 3. `<global_config_dir>/<filename>`
 pub fn find_config_file(filename: &str, workdir: Option<&Path>) -> Option<PathBuf> {
-    // 1. Check JBGIT_CONFIG_DIR
     if let Some(dir) = std::env::var_os(JBGIT_CONFIG_DIR_ENV) {
         let p = PathBuf::from(dir).join(filename);
         if p.exists() {
@@ -55,7 +54,6 @@ pub fn find_config_file(filename: &str, workdir: Option<&Path>) -> Option<PathBu
         }
     }
 
-    // 2. Check repo-level .jbgit directory
     if let Some(wd) = workdir {
         let jbgit_dir = wd.join(".jbgit");
         let p = jbgit_dir.join(filename);
@@ -70,7 +68,6 @@ pub fn find_config_file(filename: &str, workdir: Option<&Path>) -> Option<PathBu
         }
     }
 
-    // 3. Check global user config directory
     let global_p = global_config_dir().join(filename);
     if global_p.exists() {
         return Some(global_p);
