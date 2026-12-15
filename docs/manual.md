@@ -19,28 +19,28 @@
   - [文件历史与冲突合并 (File History & Conflict Merge)](#文件历史与冲突合并-file-history--conflict-merge)
   - [菜单、命令面板与交互对话框 (Menus, Command Palette & Dialogs)](#菜单命令面板与交互对话框-menus-command-palette--dialogs)
 - [三、配置体系指南 (Configuration)](#三配置体系指南-configuration)
-  - [1. 配置文件生成](#1-配置文件生成)
+  - [1. 配置文件生成与升级](#1-配置文件生成与升级)
   - [2. 配置文件路径与 4 级覆盖优先级](#2-配置文件路径与-4-级覆盖优先级)
   - [3. `jbgit.toml`：通用行为、图谱与布局比例](#3-jbgittoml通用行为图谱与布局比例)
-  - [4. `theme.toml`：主题预设与语义配色](#4-themetoml主题预设与语义配色)
+  - [4. `themes/<flavor>.toml`：主题预设与语义配色](#4-themesflavortoml主题预设与语义配色)
   - [5. `keymaps/<preset>.toml`：快捷键预设与增量覆盖](#5-keymapspresettoml快捷键预设与增量覆盖)
   - [6. 常用 `run` 动作标识符参考](#6-常用-run-动作标识符参考)
 - [四、远端与凭据 (Remotes & Credentials)](#四远端与凭据-remotes--credentials)
 - [五、切换仓库与 Worktree (Repositories & Working Trees)](#五切换仓库与-worktree-repositories--working-trees)
 - [六、提交图谱：折叠线性分支 (Collapse Linear Branches)](#六提交图谱折叠线性分支-collapse-linear-branches)
-- [七、应用 Patch 与按版本浏览 (Apply Patch & Browse at Revision)](#七应用-patch-与按版本浏览-apply-patch--browse-at-revision)
+- [七、应用/创建 Patch 与按版本浏览 (Apply/Create Patch & Browse at Revision)](#七应用创建-patch-与按版本浏览-applycreate-patch--browse-at-revision)
+- [八、仓库扩展能力（签名验证、子模块、Git LFS 与浅克隆）](#八仓库扩展能力签名验证子模块git-lfs-与浅克隆)
+- [九、VCS Log 高亮器、增强筛选、表内速查与 Git Reflog 恢复视图](#九vcs-log-高亮器增强筛选表内速查与-git-reflog-恢复视图)
 
 ---
 
 ## 一、交互设计概览
 
-jbgit 默认采用**三层零冲突单键体系（`preset = "default"`）**：**骨架通用键**（`q`/`?`/`/`/`.`/`1`–`4`/`Tab`/`Enter`/`Esc`/`j`/`k`/`g`/`G`）全界面恒定；**大写单键**保留给**全局仓库级动作**（`B/F/L/P/U/R/O/W/C`），不与任何面板冲突；**小写单键**专注当前面板局部操作（默认预设零多键和弦、无局部大写单键，低频高级操作收口至 `.` 上下文菜单、`p` 展示菜单与 `?` 命令面板），并通过以下机制降低记忆门槛：
+默认预设 `default` 的主工作区使用单键或组合键，无需连续输入多个键。大写字母 `B/F/L/P/U/R/O/W/C` 用于仓库操作，小写字母通常作用于当前面板。例如在提交表按 `p` 打开展示菜单，在变更树按 `p` 复制补丁。输入框、搜索栏和弹窗会优先处理自己的按键，按 `Esc` 逐级返回主工作区。
 
-> 上述三层约束（零和弦、无局部大写单键、不使用 `Ctrl+Shift` / `Alt+字母` / `Ctrl+Enter` 等终端高危组合）作用于 8 个**主工作区作用域**。弹窗、输入框与工具视图作用域只在自身打开时生效，不会遮蔽全局键，因此允许少量大写单键与编辑器式修饰键，例如冲突合并器 `B`/`Y`/`T`/`M`/`E`、交互式变基 `K`/`J`/`V`、版本树浏览 `Y`/`H`、应用 Patch `A`/`D`/`<Ctrl-Enter>`、推送对话框 `S`/`<Alt-Enter>`、文本输入 `<Ctrl-Enter>`/`<Alt-Enter>`/`<Ctrl-Shift-z>`。
-
-- **动态快捷键胶囊栏**：屏幕底部根据当前聚焦面板实时展示最常用快捷键（默认单行 4–8 项精简罗盘）。
+- **底部快捷键提示**：随焦点、可用空间和自定义键位变化。在普通 Log 中，左右方向提示指向下一个可见面板。解绑后若没有其他可用按键，对应提示会隐藏。
 - **自定义连续按键与 Which-Key 前缀提示卡**：底层仍支持在自定义 `keymaps/*.toml` 中绑定多键序列，按下序列前缀后会自动弹出可用后续按键提示。
-- **可搜索命令与快捷键面板 (`?`)**：在任意界面按 `?` 打开，支持模糊检索，按 `Enter` 可直接执行高亮命令。
+- **可搜索命令与快捷键面板 (`?`)**：在主工作区按 `?` 打开，支持模糊检索，按 `Enter` 可直接执行高亮命令。
 - **上下文操作菜单 (`.`)**：按 `.`、`<Shift-F10>` 或点击**鼠标右键**，随时打开当前选中提交、分支、文件或贮藏的完整操作菜单。菜单过长时可用滚轮浏览隐藏项，滚动不会执行命令。
 - **鼠标支持**：支持点击切换标签页与面板焦点、滚动列表、拖拽面板分割线、点击筛选芯片（Branch / User / Date / Paths）以及右键菜单。
 
@@ -54,7 +54,7 @@ jbgit 默认采用**三层零冲突单键体系（`preset = "default"`）**：**
 
 | 快捷键 | 功能描述 |
 | :--- | :--- |
-| `q` / `<Ctrl-c>` | 退出 jbgit |
+| `q` / `<Ctrl-c>` | 正常退出 / 强制退出 jbgit |
 | `?` | 打开可搜索快捷键帮助 / 命令面板（按 `Enter` 可直接执行当前命令） |
 | `.` / `<Shift-F10>` / `<Menu>` / `鼠标右键` | 打开当前选中项的操作菜单 |
 | `R` / `<F5>` | 强制刷新 Git 仓库状态 |
@@ -94,7 +94,7 @@ jbgit 默认采用**三层零冲突单键体系（`preset = "default"`）**：**
 | `n` | 在当前提交创建新分支 |
 | `y` / `e` | 复制选中提交哈希 (`y`，提交右键菜单 / 命令面板亦支持 **Copy Commit Message** 与 **Copy Row Summary**) / 最大化查看完整提交说明 (`e`) |
 | `<Ctrl-d>` | 版本差异对比（任意选中两个提交（含非连续）时自动按较旧 → 较新对比两者；单选时开关差异预览） |
-| `<Enter>` | *(提交详情 / 完整提交说明)* 打开提交链接列表（有可跳转的哈希时）；用 `↑` / `↓` 选择、`<Enter>` 跳转，或 `<Esc>` 返回原视图 |
+| `<Enter>` | *(提交详情 / 完整提交说明)* 打开提交链接列表（正文中有可唯一定位的 7–40 位十六进制提交哈希时）；用 `↑` / `↓` 选择、`<Enter>` 跳转，或 `<Esc>` 返回原视图 |
 | `x` | *(分支对比，含树差异)* 与横幅的“切换方向”相同，依次切换 `A...B` → `A..B` → `B..A` → `A...B`；*(双提交对比)* 交换 Base ↔ Target，不改变分支范围。变更树 / Diff 工具栏的 `⇄ 方向` 作用相同 |
 | `f` / `<F4>` | *(变更树 / Diff)* 切换全屏差异预览 |
 | `{` / `}` | *(变更文件栏)* 在变更文件栏向上 / 向下切换当前查看的提交（焦点保持在变更文件栏；亦支持 Reflog 与 Push 对话框的变更文件栏） |
@@ -286,7 +286,7 @@ prepend_keymap = [
 
 | 组件 | 常用快捷键 |
 | :--- | :--- |
-| **上下文级联菜单** | `j`/`k`/`↑`/`↓`/`Home`/`End` 选择；`→` 展开子菜单；`←`/`Esc` 关闭当前层；`<Enter>`/`<Space>` 确认；`<Del>` 触发删除项；按高亮助记字母直达 |
+| **上下文级联菜单** | `j`/`k`/`↑`/`↓`/`Home`/`End` 选择；`→` 展开子菜单；`←`/`Esc` 关闭当前层；`<Enter>`/`<Space>` 确认；`<Del>` 触发删除项；按高亮助记字母直达。菜单只提示能对该行执行的快捷键，改键或解绑后以当前菜单为准 |
 | **快捷键命令面板 (`?`)** | 直接打字模糊搜索；单击、滚轮或 `↑`/`↓`/`PgUp`/`PgDn` 选行；`<Enter>` 执行高亮命令，无匹配时保留搜索内容；当前视图不可用的命令在底部提示；`<Ctrl-u>` 清空；`<Esc>`（或空查询按 `?`）关闭 |
 | **交互式变基待办 (Rebase Todo)** | `j`/`k`/`↑`/`↓` 选行；`J`/`K` 或 `<Alt/Shift-Up/Down>` 调整提交顺序；`<Space>` 循环动词；`p` pick / `r` 或 `w` reword / `e` edit（暂停并切至 Commit 面板 amend 后 Continue）/ `s` squash / `f` fixup / `x` 或 `<Del>` drop（`update-ref` 行只读保留）；底部实时展示当前提交的变更文件摘要，`[`/`]` 切换文件，`d` / `<Ctrl-d>` 展开完整 Diff 预览；`<Enter>` 执行；`<Esc>` 关闭 Diff 或取消。支持在 Log 多选**非连续提交**自动重排后 Squash，以及独立创建 `Fixup! Commit` / `Squash! Commit` 或直接 `Rebase '<cur>' onto Selected Commit` |
 | **输入 / 消息 / 选择 / 危险确认弹窗** | 单行输入：`<Tab>`/`↑`/`↓` 切复选框、`<Ctrl-u>` 清空、`<Enter>` 确认；多行消息：`<Enter>` 换行、`<Ctrl-s>`/`<Ctrl-Enter>`/`<Alt-Enter>` 确认；单选/确认：`↑`/`↓`/`←`/`→`/`<Tab>` 切换、`<Space>` 切换可选复选框、助记键或 `y`/`n`/`q` 快速响应、`<Esc>` 取消 |
@@ -367,7 +367,7 @@ jbgit --update-config
 # 界面语言: "zh-CN" (简体中文), "en-US" (English), "auto" (自动跟随系统环境变量)
 language = "zh-CN"
 
-# 启动时默认打开的工作区标签页: "log", "commit", "branches", "stash", "console"
+# 启动视图（branches 表示聚焦 Log 的分支树）: "log", "commit", "branches", "stash", "console"
 default_tab = "log"
 
 # 主题预设风格: "darcula", "catppuccin-mocha", "gruvbox-dark"（或自定义 themes/<name>.toml）
@@ -555,18 +555,23 @@ load_commit_bodies = true
 
 > 提示：若在同一配置层中同时存在 `jbgit.toml` 和 `theme.toml`，且 `theme.toml` 未显式设置 `flavor` 或 `[glyphs].mode`，则会继承该层 `jbgit.toml` 中的 `[general].flavor` 与 `[graph].glyph_mode`。
 
-### 4. `theme.toml`：主题预设与语义配色
+### 4. `themes/<flavor>.toml`：主题预设与语义配色
 
-内置三套预设调色板（完整色值位于配置目录 `themes/darcula.toml`、`themes/catppuccin-mocha.toml`、`themes/gruvbox-dark.toml`），既可直接编辑对应 `themes/<flavor>.toml` 覆盖，也可以新建 `themes/<自定义名称>.toml` 并在 `theme.toml` 中指定 `flavor = "<自定义名称>"`（未指定的颜色项自动回退至 Darcula）。
+可直接修改 `themes/darcula.toml`、`themes/catppuccin-mocha.toml` 或 `themes/gruvbox-dark.toml`。要保留内置预设，可复制其中一份为 `themes/night.toml`，再编辑主配置文件的对应字段。若已有相同节名，请合并到原节中。
 
 ```toml
-# 主题预设: "darcula" | "catppuccin-mocha" | "gruvbox-dark" | "<自定义名称>"
-flavor = "darcula"
+# jbgit.toml
+[general]
+flavor = "night"
 
-[glyphs]
-# 图标模式: "nerd_font" | "unicode"
-mode = "nerd_font"
+[graph]
+glyph_mode = "unicode"
+```
 
+以下列出主题文件中的常用配色项。在复制的主题中直接修改已有值。若从空文件开始，可取消所需行的注释并填写色值。
+
+```toml
+# themes/night.toml
 [palette]
 # 取消注释并填入十六进制 RGB (#RRGGBB) 即可单独覆写对应语义色
 # bg_canvas = "#1E1F22"
@@ -630,7 +635,7 @@ mode = "nerd_font"
 通过 `jbgit.toml` 中的 `[keymap]` 与 `keymaps/<preset>.toml` 支持全局按键预设切换及 **27 个作用域**的增量定制——不仅覆盖主工作区 8 个面板作用域（`[global]`、`[log]`、`[log_changes]`、`[branch]`、`[commit]`、`[diff]`、`[stash]`、`[console]`），还完整覆盖 19 个交互、文本输入、弹窗与辅助工具视图作用域（`[notification]`、`[text_input]`、`[filter_bar]`、`[modal]`、`[file_history]`、`[annotate]`、`[reflog]`、`[tree_browser]`、`[apply_patch]`、`[conflict]`、`[branches_popup]`、`[branch_cleanup]`、`[worktrees]`、`[remotes]`、`[repo_switcher]`、`[push_dialog]`、`[dialog]`、`[rebase_todo]`、`[menu]`）。包括确认/取消/退出、面板分屏缩放、文本行内编辑原语与全屏弹窗快捷键在内，均可通过 TOML 改键或 `run = "noop"` 解绑而无需修改 Rust 代码；底栏提示、通知栏提示及 `?` 命令面板均会自动同步展示实际键位（主工作区中未被任意按键绑定的动作还会自动归入 `?` 中的 `Tools & Diagnostics` 分区）。
 
 - **预设风格 (`preset`)**：
-  - `"default"`：三层零冲突单键推荐预设（完整底表位于 `keymaps/default.toml`）：大写单键专注全局仓库操作（`B/F/L/P/U/R/O/W/C`），小写单键专注局部面板操作（零多键和弦、无局部大写单键，导航配对 `G`/`N` 除外），8 个主工作区作用域禁止与系统/终端冲突的高危修饰组合（弹窗与输入作用域的例外见「一、交互设计概览」），低频功能由 `.` 菜单、`p` 展示菜单与 `?` 命令面板收口（用户仍可在自定义 TOML 中使用多键序列与 Which-Key）。
+  - `"default"`：三层零冲突单键推荐预设（完整底表位于 `keymaps/default.toml`）：大写单键专注全局仓库操作（`B/F/L/P/U/R/O/W/C`），小写单键专注局部面板操作（零多键和弦、无局部大写单键，导航配对 `G`/`N` 除外），8 个主工作区作用域禁止与系统/终端冲突的高危修饰组合（弹窗和输入框使用各自的键位），低频功能由 `.` 菜单、`p` 展示菜单与 `?` 命令面板收口（用户仍可在自定义 TOML 中使用多键序列与 Which-Key）。
   - `"jetbrains"`：贴近 IntelliJ IDEA 习惯（完整定义位于 `keymaps/jetbrains.toml`，自动开启 `tree_speed_search = true`，并补充 `<C-k>` 打开 Commit、`<C-S-k>` Push、`<C-t>` Pull、`` <C-`> ``/`<C-~>` 分支浮窗、`<A-m>` Amend、`<C-Enter>` 提交等映射；并通过 `append_keymap` 补回三层重设计前 default 底表中的 IDE 风格修饰键，如 `<A-1>`–`<A-4>` 切换标签、`<A-b>`/`<A-u>`/`<A-o>`/`<A-w>`/`<A-c>`/`<A-l>`/`<A-e>`/`<A-r>` 全局动作、`<C-A-k>` 提交并推送、`<C-A-z>` 放弃更改、`<A-S-g>`/`<A-S-b>`/`<A-S-s>`/`<A-S-r>` Bisect；本预设保持零多键和弦）。注意 `<C-t>` 保持绑定 Pull 以不改变已有习惯；Update Project 在三套预设中统一为 `U`，如需 IDEA 的 `Ctrl+T = Update Project`，可在 `[global]` 中 `prepend_keymap = [{ on = "<C-t>", run = "update_project" }]`。
   - `"vim"`：Vim / Lazygit 风格（完整定义位于 `keymaps/vim.toml`，Log 中 `<C-d>`/`<C-u>` 半页翻滚、`d` 对比提交/开关差异，Diff 中 `s`/`u` 暂存/取消暂存、`S` 切换并排对比；同时补回 jetbrains 预设中的修饰键，并恢复 `g g` 回到顶部、`g r` 跳转修订、`g l` Reflog、`g t` 按版本浏览、`g b`/`g p`/`g e`/`g m` 全局动作、`g a` 应用 Patch 以及 `z c`/`z o`/`z M`/`z R`/`z b`/`z m`/`z a`/`z t` 折叠与视图开关等前缀和弦——单键 `g` 在 Log/Commit/Diff/Stash/Console 中以 `run = "noop"` 让出给 `g` 前缀，按下前缀后弹出 Which-Key 提示）。
   - **直接修改或自定义预设**：可编辑配置目录下的 `keymaps/default.toml`、`keymaps/jetbrains.toml`、`keymaps/vim.toml` 覆写内置预设（非 default 预设在磁盘存在对应 TOML 时以磁盘文件为准），也可新建 `keymaps/<自定义名称>.toml` 并在 `jbgit.toml` 的 `[keymap]` 中设置 `preset = "<自定义名称>"`（会在 `keymaps/default.toml` 之上叠加）。
@@ -775,6 +780,8 @@ jbgit 同一时间只绑定**一个活动仓库**（多根同步模型不做，�
 | `<Esc>` | 关闭 |
 
 切换流程：先校验目标（路径不存在 / 不是仓库时保持当前仓库并报错，同时将其移出最近列表）→ 取消全部在途只读请求、同步写出当前提交草稿 → 停止文件监听与引擎（等待在途写操作最多 5 秒，超时则提示其在后台继续）→ 绑定新仓库：重新加载按仓库叠加的 `.jbgit/` 配置层、分支面板设置与该仓库（该 worktree）的提交草稿。Log / Stage / Stash / Console 全部指向新仓库；旧仓库晚到的结果按会话代号丢弃，不会污染新仓库。
+
+收藏分支和折叠分组等设置按操作顺序在后台保存。切换仓库时，若出现「已取消切换仓库：分支面板设置仍在保存，请重试」，当前仓库仍保持打开，稍后按 `O` 重新选择目标即可。
 
 以下情况会先确认或拒绝：
 
@@ -934,7 +941,7 @@ jbgit 同一时间只绑定**一个活动仓库**（多根同步模型不做，�
    - **No-Merges 筛选 (`[⚙ Presentation]` (`p`) / 筛选栏 `[No Merges]`)**：等价于 `--no-merges`，快速过滤合并提交。
    - **增强 Branch 与 Hash 筛选**：`Branch` 筛选框原生支持 `a..b` 范围语法（如 `main..feat`）、内置 `Favorites` 快捷组（自动展开收藏分支），以及各筛选字段最近 10 条历史建议；文本搜索框支持空格分隔多个哈希前缀同时匹配。
    - **表内速查 (`s`)**：在 Log 提交表内高亮匹配提交（主题/作者/哈希/引用名）且**不隐藏**不匹配行，确认后用 `n` / `N` 步进定位，`Esc` 清除。
-   - **列与详情增强**：`[⚙ Presentation]` 独立开关 `Author` 列（`[log].show_author_column`）、`Date` 列（`[log].show_date_column`）及 `Align Labels to Right`（引用胶囊右对齐，`[log].align_labels_right`）；Commit Details 支持点击正文中的 7–40 位提交哈希跳转，以及点击 `[⤢ Full]` 或按 `e` 打开可滚动的完整提交说明浮窗。
+   - **列与详情增强**：`[⚙ Presentation]` 独立开关 `Author` 列（`[log].show_author_column`）、`Date` 列（`[log].show_date_column`）及 `Align Labels to Right`（引用胶囊右对齐，`[log].align_labels_right`）；在提交表按 `e` 或点击详情中的完整说明按钮展开正文。点击哈希或按 `Enter` 从链接列表跳转，两种方式都只识别当前仓库快照中唯一匹配的 7–40 位 SHA。前缀有歧义时不会跳转，同名分支或标签也不会替代提交。
 
 3. **Git Reflog 历史恢复视图 (`l`)**
    - 入口：Log 提交表/分支树按 `l`、Log 右键菜单 `Show Reflog (HEAD)…`、分支右键菜单 `Show Reflog for '<branch>'…` 或 `?` 命令面板 `open_reflog`。
