@@ -409,8 +409,12 @@ impl AppConfig {
             None => global_config_dir(),
         };
 
-        fs::create_dir_all(&dir)
-            .with_context(|| format!("Failed to create config directory at {:?}", dir))?;
+        fs::create_dir_all(&dir).with_context(|| {
+            format!(
+                "Failed to create config directory at {}",
+                crate::cli_path(&dir)
+            )
+        })?;
 
         let mut report = Vec::with_capacity(BUILTIN_CONFIG_TEMPLATES.len());
         for (name, content) in BUILTIN_CONFIG_TEMPLATES {
@@ -419,11 +423,12 @@ impl AppConfig {
                 report.push((name, false));
             } else {
                 if let Some(parent) = file_path.parent() {
-                    fs::create_dir_all(parent)
-                        .with_context(|| format!("Failed to create directory {:?}", parent))?;
+                    fs::create_dir_all(parent).with_context(|| {
+                        format!("Failed to create directory {}", crate::cli_path(parent))
+                    })?;
                 }
                 fs::write(&file_path, content)
-                    .with_context(|| format!("Failed to write {:?}", file_path))?;
+                    .with_context(|| format!("Failed to write {}", crate::cli_path(&file_path)))?;
                 report.push((name, true));
             }
         }

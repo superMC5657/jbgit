@@ -10,6 +10,7 @@ use jbgit_engine::EngineBackend;
 use jbgit_engine::askpass::{
     AskpassRequest, AskpassResponder, AskpassServer, ChannelResponder, FixedResponder,
 };
+use jbgit_tui::cli_path;
 use jbgit_tui::graph::GraphicsCapabilities;
 use jbgit_tui::terminal::TerminalGuard;
 use jbgit_tui::{
@@ -132,7 +133,7 @@ fn parse_cli_args() -> std::result::Result<Option<PathBuf>, i32> {
             match jbgit_tui::config::AppConfig::init_config_detailed(None, false) {
                 Ok((dir, files)) => {
                     for (name, created) in files {
-                        let path_s = format!("{:?}", dir.join(name));
+                        let path_s = cli_path(&dir.join(name));
                         let key = if created {
                             "cli.init_file_generated"
                         } else {
@@ -142,7 +143,7 @@ fn parse_cli_args() -> std::result::Result<Option<PathBuf>, i32> {
                     }
                     println!(
                         "{}",
-                        cli_i18n.t_fmt("cli.init_ok", &[("dir", &format!("{dir:?}"))])
+                        cli_i18n.t_fmt("cli.init_ok", &[("dir", &cli_path(&dir))])
                     );
                     Ok(None)
                 }
@@ -167,20 +168,20 @@ fn run_update_config() -> std::result::Result<Option<PathBuf>, i32> {
             "{}",
             cli_i18n.t_fmt(
                 "cli.update_config_none_found",
-                &[("dir", &format!("{:?}", report.dir))]
+                &[("dir", &cli_path(&report.dir))]
             )
         );
         return Ok(None);
     }
     for entry in &report.entries {
-        let path_s = format!("{:?}", entry.path);
+        let path_s = cli_path(&entry.path);
         match &entry.status {
             jbgit_tui::config::ConfigFileUpdateStatus::Updated {
                 added_fields,
                 backup_path,
             } => {
                 let added_s = added_fields.to_string();
-                let backup_s = format!("{backup_path:?}");
+                let backup_s = cli_path(backup_path);
                 println!(
                     "{}",
                     cli_i18n.t_fmt(
@@ -228,7 +229,7 @@ fn run_update_config() -> std::result::Result<Option<PathBuf>, i32> {
         cli_i18n.t_fmt(
             "cli.update_config_ok",
             &[
-                ("dir", &format!("{:?}", report.dir)),
+                ("dir", &cli_path(&report.dir)),
                 ("updated", &updated_s),
                 ("up_to_date", &up_to_date_s),
                 ("skipped", &skipped_s),

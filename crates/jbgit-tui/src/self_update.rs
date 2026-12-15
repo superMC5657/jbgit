@@ -347,10 +347,11 @@ pub fn sha256_hex(data: &[u8]) -> String {
 }
 
 pub fn sha256_file(path: &Path) -> Result<String> {
-    let mut file = fs::File::open(path).with_context(|| format!("failed to open {:?}", path))?;
+    let mut file = fs::File::open(path)
+        .with_context(|| format!("failed to open {}", crate::cli_path(path)))?;
     let mut buf = Vec::new();
     file.read_to_end(&mut buf)
-        .with_context(|| format!("failed to read {:?}", path))?;
+        .with_context(|| format!("failed to read {}", crate::cli_path(path)))?;
     Ok(sha256_hex(&buf))
 }
 
@@ -557,13 +558,21 @@ pub fn find_extracted_binary(extract_dir: &Path, binary_name: &str) -> Result<Pa
 /// On Windows, running executables cannot be overwritten in-place, so the existing
 /// binary is renamed to `<exe>.old` before moving the staged replacement into place.
 pub fn replace_executable_file(new_bin: &Path, target_exe: &Path) -> Result<()> {
-    let parent = target_exe
-        .parent()
-        .ok_or_else(|| anyhow!("executable path has no parent directory: {:?}", target_exe))?;
+    let parent = target_exe.parent().ok_or_else(|| {
+        anyhow!(
+            "executable path has no parent directory: {}",
+            crate::cli_path(target_exe)
+        )
+    })?;
     let file_name = target_exe
         .file_name()
         .and_then(|n| n.to_str())
-        .ok_or_else(|| anyhow!("invalid executable filename: {:?}", target_exe))?;
+        .ok_or_else(|| {
+            anyhow!(
+                "invalid executable filename: {}",
+                crate::cli_path(target_exe)
+            )
+        })?;
 
     let staged = parent.join(format!("{file_name}.new.{}", std::process::id()));
     if let Ok(meta) = fs::symlink_metadata(&staged)
@@ -573,47 +582,61 @@ pub fn replace_executable_file(new_bin: &Path, target_exe: &Path) -> Result<()> 
     }
 
     fs::copy(new_bin, &staged)
-        .with_context(|| format!("failed to stage new binary at {:?}", staged))?;
+        .with_context(|| format!("failed to stage new binary at {}", crate::cli_path(&staged)))?;
 
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         if let Err(e) = fs::set_permissions(&staged, fs::Permissions::from_mode(0o755)) {
             let _ = fs::remove_file(&staged);
-            return Err(e).with_context(|| format!("failed to chmod {:?}", staged));
+            return Err(e).with_context(|| format!("failed to chmod {}", crate::cli_path(&staged)));
         }
         if let Err(e) = fs::rename(&staged, target_exe) {
             let _ = fs::remove_file(&staged);
-            return Err(e).with_context(|| format!("failed to replace {:?}", target_exe));
+            return Err(e)
+                .with_context(|| format!("failed to replace {}", crate::cli_path(target_exe)));
         }
     }
 
     #[cfg(windows)]
     {
-        let old_path = backup_exe_path(target_exe)
-            .ok_or_else(|| anyhow!("invalid executable filename: {:?}", target_exe))?;
+        let old_path = backup_exe_path(target_exe).ok_or_else(|| {
+            anyhow!(
+                "invalid executable filename: {}",
+                crate::cli_path(target_exe)
+            )
+        })?;
         if let Ok(meta) = fs::symlink_metadata(&old_path)
             && (meta.file_type().is_file() || meta.file_type().is_symlink())
             && let Err(e) = fs::remove_file(&old_path)
         {
             let _ = fs::remove_file(&staged);
-            return Err(e).with_context(|| format!("failed to remove stale {:?}", old_path));
+            return Err(e)
+                .with_context(|| format!("failed to remove stale {}", crate::cli_path(&old_path)));
         }
 
         if fs::symlink_metadata(target_exe).is_ok()
             && let Err(e) = fs::rename(target_exe, &old_path)
         {
             let _ = fs::remove_file(&staged);
-            return Err(e)
-                .with_context(|| format!("failed to move current binary to {:?}", old_path));
+            return Err(e).with_context(|| {
+                format!(
+                    "failed to move current binary to {}",
+                    crate::cli_path(&old_path)
+                )
+            });
         }
 
         if let Err(e) = fs::rename(&staged, target_exe) {
             // Best-effort rollback so the user is never left without `jbgit.exe`.
             let _ = fs::rename(&old_path, target_exe);
             let _ = fs::remove_file(&staged);
-            return Err(e)
-                .with_context(|| format!("failed to install new binary {:?}", target_exe));
+            return Err(e).with_context(|| {
+                format!(
+                    "failed to install new binary {}",
+                    crate::cli_path(target_exe)
+                )
+            });
         }
 
         let _ = fs::remove_file(&old_path);
@@ -705,7 +728,7 @@ pub fn run_update(check_only: bool, i18n: &I18n) -> Result<()> {
     let sums_path = tmp_dir.path().join("SHA256SUMS.txt");
     download_file(&sums_asset.download_url, &sums_path)?;
     let sums_content = fs::read_to_string(&sums_path)
-        .with_context(|| format!("failed to read {:?}", sums_path))?;
+        .with_context(|| format!("failed to read {}", crate::cli_path(&sums_path)))?;
     let expected = parse_sha256sums(&sums_content, &target.asset_name).ok_or_else(|| {
         anyhow!(
             "SHA256SUMS.txt does not contain checksum for '{}'",
@@ -732,7 +755,7 @@ pub fn run_update(check_only: bool, i18n: &I18n) -> Result<()> {
         "{}",
         i18n.t_fmt(
             "cli.update_installing",
-            &[("path", &target_exe.display().to_string())],
+            &[("path", &crate::cli_path(&target_exe))],
         )
     );
     replace_executable_file(&new_bin, &target_exe)?;
@@ -843,6 +866,22 @@ ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad *./jbgit-v0.2.4
         assert_eq!(
             sha256_hex(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"),
             "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+        );
+    }
+
+    #[test]
+    fn staging_error_shows_native_path() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("安装 files");
+        fs::create_dir(&dir).unwrap();
+        let canonical = fs::canonicalize(&dir).unwrap();
+        let target = canonical.join("jbgit.exe");
+        let err = replace_executable_file(&dir.join("missing"), &target).unwrap_err();
+        let expected = jbgit_engine::probe::strip_verbatim_prefix(canonical)
+            .join(format!("jbgit.exe.new.{}", std::process::id()));
+        assert_eq!(
+            err.to_string(),
+            format!("failed to stage new binary at {}", expected.display())
         );
     }
 

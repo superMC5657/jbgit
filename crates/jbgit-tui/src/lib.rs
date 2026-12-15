@@ -42,3 +42,14 @@ pub use session::{
     TurnReport, UNBIND_WRITE_TIMEOUT, coalesce_effects, collapse_ready_resizes,
     init_engine_and_session, poll_stream_ready, recv_engine, spawn_wezterm_cell_probe,
 };
+
+/// Format CLI output only. Keep the original path for filesystem operations.
+pub fn cli_path(path: &std::path::Path) -> String {
+    #[cfg(windows)]
+    {
+        let native = path.to_string_lossy().replace('/', "\\");
+        jbgit_engine::probe::strip_verbatim_prefix_str(&native).unwrap_or(native)
+    }
+    #[cfg(not(windows))]
+    path.display().to_string()
+}

@@ -30,6 +30,77 @@ fn run_update_config(root: &Path) -> Output {
 }
 
 #[test]
+fn cli_prints_native_config_paths_without_debug_escaping() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("配置 files");
+    let (env_key, dir) = isolated_config_env(&root);
+    let file = dir.join("themes").join("darcula.toml");
+    let init = Command::new(jbgit_bin())
+        .arg("--init-config")
+        .env(env_key, &root)
+        .output()
+        .unwrap();
+    assert!(init.status.success());
+    let stdout = String::from_utf8(init.stdout).unwrap();
+    assert!(
+        stdout
+            .lines()
+            .any(|line| line.ends_with(file.to_str().unwrap())),
+        "{stdout}"
+    );
+
+    fs::write(&file, "[palette]\n").unwrap();
+    let update = run_update_config(&root);
+    assert!(update.status.success());
+    let stdout = String::from_utf8(update.stdout).unwrap();
+    assert!(
+        stdout.contains(&format!("{} (+", file.display())),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains(&format!("backup: {}.bak)", file.display())),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn init_and_backup_errors_show_native_paths() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("配置 files");
+    let (env_key, dir) = isolated_config_env(&root);
+    fs::create_dir_all(&dir).unwrap();
+    // Block creation of the themes directory with a regular file.
+    let themes = dir.join("themes");
+    fs::write(&themes, "").unwrap();
+    let init = Command::new(jbgit_bin())
+        .arg("--init-config")
+        .env(env_key, &root)
+        .output()
+        .unwrap();
+    assert!(!init.status.success());
+    let stderr = String::from_utf8(init.stderr).unwrap();
+    assert!(
+        stderr.ends_with(&format!("{}\n", themes.display())),
+        "{stderr}"
+    );
+
+    fs::remove_file(&themes).unwrap();
+    fs::create_dir(&themes).unwrap();
+    let file = themes.join("darcula.toml");
+    fs::write(&file, "[palette]\n").unwrap();
+    let backup = themes.join("darcula.toml.bak");
+    fs::create_dir(&backup).unwrap();
+    let update = run_update_config(&root);
+    assert!(!update.status.success());
+    let stderr = String::from_utf8(update.stderr).unwrap();
+    assert!(
+        stderr.contains(&format!("{}:", backup.display())),
+        "{stderr}"
+    );
+    assert_eq!(fs::read_to_string(file).unwrap(), "[palette]\n");
+}
+
+#[test]
 fn cli_update_config_merges_backs_up_is_idempotent_and_reports_invalid_files() {
     let temp = tempfile::tempdir().unwrap();
     let (_, config_dir) = isolated_config_env(temp.path());

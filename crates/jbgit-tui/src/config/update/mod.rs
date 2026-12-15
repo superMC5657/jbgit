@@ -194,7 +194,10 @@ fn update_single_file(path: &Path, template: &str) -> ConfigFileUpdateStatus {
     let prev_backup = fs::read(&backup_path).ok();
     if let Err(err) = fs::write(&backup_path, &original_bytes) {
         return ConfigFileUpdateStatus::SkippedIoError {
-            error: format!("failed to create backup {:?}: {err}", backup_path),
+            error: format!(
+                "failed to create backup {}: {err}",
+                crate::cli_path(&backup_path)
+            ),
         };
     }
 
