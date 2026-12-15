@@ -215,7 +215,6 @@ pub fn apply_linear_bek(
             dotted_edges.push((tail, fragment.left_child));
         }
 
-        // Remove spanning merge edge `(merge_row, left_child)`.
         down_adj[fragment.parent as usize].retain(|&(d, _)| d != fragment.left_child);
 
         folded.push(FoldedBekMerge {

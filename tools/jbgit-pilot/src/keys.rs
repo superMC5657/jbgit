@@ -21,8 +21,7 @@ pub fn encode_token(token: KeyToken) -> Result<Vec<u8>> {
         shift,
     } = token;
 
-    // Plain unmodified key (including standalone shifted uppercase letters like `G`
-    // and normalized `BackTab`).
+    // Standalone uppercase letters like `G` normalize with `shift: true` but emit directly.
     let is_plain_char =
         !ctrl && !alt && matches!(kind, KeyTokenKind::Char(c) if !shift || c.is_ascii_uppercase());
     if is_plain_char && let KeyTokenKind::Char(ch) = kind {
