@@ -43,7 +43,7 @@ pub struct CachedLogGraph {
     pub recommended_tracks: usize,
     pub edges_cache: RefCell<EdgesInRowCache>,
     pub refs_by_oid: FxHashMap<Oid, Vec<usize>>,
-    pub ref_kind_by_name: FxHashMap<String, RefKind>,
+    pub branch_names: FxHashSet<String>,
     /// `LogGraphState::filter_generation` the visible projection was built for.
     pub filter_generation: u64,
     /// Number of `VisibleGraph` projections built for this snapshot (tests).
@@ -133,7 +133,7 @@ impl CachedLogGraph {
             &mut edges_cache,
         )
         .recommended_track_width();
-        let (refs_by_oid, ref_kind_by_name) = build_ref_indices(&snap.refs);
+        let (refs_by_oid, branch_names) = build_ref_indices(&snap.refs);
 
         Self {
             snapshot: Arc::clone(snap),
@@ -150,7 +150,7 @@ impl CachedLogGraph {
             recommended_tracks,
             edges_cache: RefCell::new(edges_cache),
             refs_by_oid,
-            ref_kind_by_name,
+            branch_names,
             filter_generation: 0,
             #[cfg(test)]
             visible_builds: 1,
@@ -438,15 +438,25 @@ fn build_segments(permanent: &PermanentGraph, snap: &RepoSnapshot) -> LinearSegm
     LinearSegments::compute(&permanent.linear, &pinned)
 }
 
-fn build_ref_indices(refs: &[RefInfo]) -> (FxHashMap<Oid, Vec<usize>>, FxHashMap<String, RefKind>) {
+/// Keep HEAD in the branch list when supplied by the snapshot.
+pub(crate) fn is_branch_ref(kind: RefKind) -> bool {
+    matches!(
+        kind,
+        RefKind::Head | RefKind::LocalBranch | RefKind::RemoteBranch
+    )
+}
+
+fn build_ref_indices(refs: &[RefInfo]) -> (FxHashMap<Oid, Vec<usize>>, FxHashSet<String>) {
     let mut by_oid: FxHashMap<Oid, Vec<usize>> = FxHashMap::default();
-    let mut by_name: FxHashMap<String, RefKind> = FxHashMap::default();
-    by_name.reserve(refs.len());
+    let mut branch_names = FxHashSet::default();
+
     for (idx, r) in refs.iter().enumerate() {
         by_oid.entry(r.target_oid).or_default().push(idx);
-        by_name.entry(r.name.clone()).or_insert(r.kind);
+        if is_branch_ref(r.kind) {
+            branch_names.insert(r.name.clone());
+        }
     }
-    (by_oid, by_name)
+    (by_oid, branch_names)
 }
 
 pub fn build_graph_color_map(
@@ -489,7 +499,7 @@ pub struct CachedGraphBase {
     pub color_map: FxHashMap<BranchColorId, Color>,
     pub current_branch_reachable: FixedBitSet,
     pub refs_by_oid: FxHashMap<Oid, Vec<usize>>,
-    pub ref_kind_by_name: FxHashMap<String, RefKind>,
+    pub branch_names: FxHashSet<String>,
 }
 
 /// Off-UI-thread graph filter + `VisibleGraph` (and, on snapshot change,
@@ -550,7 +560,7 @@ impl LogGraphJob {
                     .collect();
                 let current_branch_reachable =
                     ReachableNodes::contained_in_branch(&permanent.linear, &head_nodes);
-                let (refs_by_oid, ref_kind_by_name) = build_ref_indices(&self.snapshot.refs);
+                let (refs_by_oid, branch_names) = build_ref_indices(&self.snapshot.refs);
                 let segments = Arc::new(build_segments(&permanent, &self.snapshot));
                 let has_multiple_authors = compute_has_multiple_authors(&self.snapshot);
                 CachedGraphBase {
@@ -560,7 +570,7 @@ impl LogGraphJob {
                     color_map,
                     current_branch_reachable,
                     refs_by_oid,
-                    ref_kind_by_name,
+                    branch_names,
                 }
             }
         };
@@ -623,7 +633,7 @@ impl LogGraphJob {
                 recommended_tracks,
                 edges_cache: RefCell::new(edges_cache),
                 refs_by_oid: base.refs_by_oid,
-                ref_kind_by_name: base.ref_kind_by_name,
+                branch_names: base.branch_names,
                 filter_generation: self.filter_generation,
                 #[cfg(test)]
                 visible_builds: 1,
@@ -702,6 +712,53 @@ impl Default for LogGraphState {
 }
 
 impl LogGraphState {
+    /// Keep the last resolved branch order, dropping deleted branches, and
+    /// always read direct tags from the current snapshot.
+    pub(crate) fn commit_detail_refs<'a>(
+        &self,
+        snap: &'a Arc<RepoSnapshot>,
+        oid: Oid,
+        containing: &'a [String],
+    ) -> (Vec<&'a str>, Vec<&'a str>) {
+        let mut tags = Vec::new();
+        let mut branches = Vec::new();
+        if let Some(cache) = self
+            .cached
+            .as_ref()
+            .filter(|c| Arc::ptr_eq(&c.snapshot, snap))
+        {
+            branches.extend(
+                containing
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|name| cache.branch_names.contains(*name)),
+            );
+            tags.extend(
+                cache
+                    .refs_for_oid(snap, oid)
+                    .filter(|r| r.kind == RefKind::Tag)
+                    .map(|r| r.name.as_str()),
+            );
+        } else {
+            // During an async rebuild the old indices belong to a different snapshot.
+            let mut live = FxHashSet::default();
+            for r in &snap.refs {
+                if r.kind == RefKind::Tag && r.target_oid == oid {
+                    tags.push(r.name.as_str());
+                } else if !containing.is_empty() && is_branch_ref(r.kind) {
+                    live.insert(r.name.as_str());
+                }
+            }
+            branches.extend(
+                containing
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|name| live.contains(*name)),
+            );
+        }
+        (branches, tags)
+    }
+
     fn is_stale_for(&self, snap: &Arc<RepoSnapshot>) -> (bool, bool) {
         let snapshot_stale = self
             .cached
@@ -952,7 +1009,7 @@ impl LogGraphState {
                 color_map: c.color_map.clone(),
                 current_branch_reachable: c.current_branch_reachable.clone(),
                 refs_by_oid: c.refs_by_oid.clone(),
-                ref_kind_by_name: c.ref_kind_by_name.clone(),
+                branch_names: c.branch_names.clone(),
             })
         } else {
             None

@@ -885,6 +885,7 @@ impl ContainingBranchesJob {
                 &self.snapshot.refs,
             )
             .into_iter()
+            .filter(|r| crate::graph::state::is_branch_ref(r.kind))
             .map(|r| r.name.clone())
             .collect(),
         )

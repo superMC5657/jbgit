@@ -1803,6 +1803,101 @@ fn snapshot_reload_with_active_filter_projects_visible_graph_once() {
 }
 
 #[test]
+fn commit_details_show_only_direct_tags_even_while_branches_refresh() {
+    for tag_index in [0, 1] {
+        check_commit_detail_tags(tag_index);
+    }
+}
+
+fn check_commit_detail_tags(tag_index: usize) {
+    let mut snap = (**fixture_session().state().repo_snapshot.as_ref().unwrap()).clone();
+    let tag = |name: &str, target| RefInfo {
+        full_name: format!("refs/tags/{name}"),
+        kind: RefKind::Tag,
+        ..local(name, target)
+    };
+    // A tag can share a short name with a branch, in either ref order.
+    snap.refs.insert(tag_index, tag("main", A2));
+    snap.refs.extend([tag("v1", A2), tag("v2", M)]);
+    let mut ts = TestSession::with_snapshot(snap.clone());
+    ts.host.defer_async_jobs = true;
+    ts.render(180, 48);
+    ts.deliver_engine_event(EngineEvent::CommitDetailsLoaded {
+        slot: jbgit_core::RequestSlotId::LogCommitDetails,
+        bundle: bundle_for(DetailsKey::single(oid(A2)), vec![]),
+        epoch: 1,
+    });
+    ts.dispatch(Action::SelectLogRow(row_of(&ts, A2)));
+    ts.advance_by(Duration::from_millis(35));
+    let job = ts.host.pending_containing.pop().unwrap();
+    let detail = |ts: &mut TestSession, key: &str| {
+        let label = ts.state().i18n.t(key).to_string();
+        screen_text(&ts.render(180, 48))
+            .iter()
+            .filter_map(|line| line.rsplit('│').next())
+            .find_map(|line| line.rsplit_once(&label).map(|(_, s)| s.trim().to_owned()))
+    };
+    let tags = "view.log_details.tags_label";
+    assert_eq!(detail(&mut ts, tags).as_deref(), Some("main, v1"));
+    let names = job.run().unwrap();
+    assert_eq!(names.iter().filter(|n| *n == "main").count(), 1);
+    assert!(!names.iter().any(|n| n == "v1" || n == "v2"));
+    ts.deliver_ui_async(crate::app::UiAsyncEvent::ContainingBranches {
+        oid: job.oid,
+        token: job.token,
+        names,
+    });
+    assert_eq!(detail(&mut ts, tags).as_deref(), Some("main, v1"));
+    assert!(
+        detail(&mut ts, "view.log_details.branches_label")
+            .unwrap()
+            .split(", ")
+            .any(|n| n == "main")
+    );
+
+    snap.refs.remove(tag_index);
+    snap.refs
+        .iter_mut()
+        .find(|r| r.name == "v1")
+        .unwrap()
+        .target_oid = oid(M);
+    ts.deliver_engine_event(EngineEvent::RepoSnapshotLoaded {
+        snapshot: Arc::new(snap),
+        epoch: 2,
+    });
+    assert_eq!(detail(&mut ts, tags), None);
+
+    ts.dispatch(Action::SelectLogRow(row_of(&ts, M)));
+    ts.advance_by(Duration::from_millis(35));
+    ts.deliver_engine_event(EngineEvent::CommitDetailsLoaded {
+        slot: jbgit_core::RequestSlotId::LogCommitDetails,
+        bundle: bundle_for(DetailsKey::single(oid(M)), vec![]),
+        epoch: 3,
+    });
+    assert_eq!(detail(&mut ts, tags).as_deref(), Some("v1, v2"));
+}
+
+#[test]
+fn commit_detail_refs_ignore_stale_indices_during_graph_rebuild() {
+    let mut ts = fixture_session();
+    ts.render(180, 48);
+    let mut snap = (**ts.state().repo_snapshot.as_ref().unwrap()).clone();
+    // Replace a branch with a same-named tag while retaining the old graph.
+    snap.refs[0] = RefInfo {
+        full_name: "refs/tags/main".into(),
+        kind: RefKind::Tag,
+        ..local("main", A2)
+    };
+    let snap = Arc::new(snap);
+    let names = ["main".into(), "origin/main".into(), "bugfix/ui".into()];
+    let graph = &ts.state().log.graph;
+    let (branches, tags) = graph.commit_detail_refs(&snap, oid(A2), &names);
+    assert_eq!(branches, ["origin/main", "bugfix/ui"]);
+    assert_eq!(tags, ["main"]);
+    assert!(graph.commit_detail_refs(&snap, oid(A1), &[]).1.is_empty());
+}
+
+#[test]
 fn containing_branches_are_computed_off_thread_and_memoised() {
     let mut ts = fixture_session();
     ts.host.defer_async_jobs = true;

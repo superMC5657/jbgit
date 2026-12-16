@@ -1,5 +1,5 @@
 use jbgit_core::{
-    CommitDetails, MessageLineKind, PersonStamp, RefKind, SignatureStatus, classify_message_line,
+    CommitDetails, MessageLineKind, PersonStamp, SignatureStatus, classify_message_line,
     issue_ref_ranges,
 };
 use ratatui::Frame;
@@ -423,29 +423,18 @@ fn build_single_details(
         }
     }
 
-    if let (Some((oid, names)), Some(snap)) = (&state.log.details.containing, &state.repo_snapshot)
-        && *oid == d.oid
-    {
-        let kind_of = |n: &str| {
-            state
-                .log
-                .graph
-                .cached
-                .as_ref()
-                .filter(|c| std::sync::Arc::ptr_eq(&c.snapshot, snap))
-                .and_then(|c| c.ref_kind_by_name.get(n).copied())
-                .or_else(|| snap.refs.iter().find(|r| r.name == n).map(|r| r.kind))
-        };
-        let branches: Vec<&str> = names
-            .iter()
-            .filter(|n| matches!(kind_of(n), Some(kind) if kind != RefKind::Tag))
-            .map(String::as_str)
-            .collect();
-        let tags: Vec<&str> = names
-            .iter()
-            .filter(|n| kind_of(n) == Some(RefKind::Tag))
-            .map(String::as_str)
-            .collect();
+    if let Some(snap) = &state.repo_snapshot {
+        let containing = state
+            .log
+            .details
+            .containing
+            .as_ref()
+            .filter(|(oid, _)| *oid == d.oid);
+        let (branches, tags) = state.log.graph.commit_detail_refs(
+            snap,
+            d.oid,
+            containing.map_or(&[], |(_, names)| names.as_slice()),
+        );
         let mut push_list = |title: &str, items: &[&str], color: Color| {
             if items.is_empty() {
                 return;
@@ -475,7 +464,7 @@ fn build_single_details(
             &tags,
             theme.ref_tag.pill_fg,
         );
-        if branches.is_empty() && tags.is_empty() {
+        if containing.is_some() && branches.is_empty() && tags.is_empty() {
             lines.push(Line::from(vec![
                 label(ctx.t("view.log_details.branches_label")),
                 Span::styled(
