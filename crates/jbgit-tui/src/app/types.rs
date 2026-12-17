@@ -423,7 +423,7 @@ pub enum PopupKind {
     ChooseParent,
     /// Child chooser for branch-point commits with ≥ 2 visible children.
     ChooseChild,
-    /// Commit message history picker (`Ctrl+M` / `[🕘]`).
+    /// Commit message history picker (`Ctrl+M` / `[◷]`).
     CommitHistory,
 }
 

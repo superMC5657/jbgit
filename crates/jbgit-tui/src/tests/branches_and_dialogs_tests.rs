@@ -520,7 +520,7 @@ fn reset_dialog_defaults_to_mixed_and_hard_needs_second_confirmation() {
         "hard reset needs a second confirmation"
     );
     let buf = ts.render(120, 40);
-    assert!(screen_text(&buf).contains("ALL uncommitted changes"));
+    assert!(screen_text(&buf).contains("All uncommitted changes"));
     ts.send_key(KeyCode::Left, KeyModifiers::NONE);
     ts.send_key(KeyCode::Enter, KeyModifiers::NONE);
     assert_eq!(

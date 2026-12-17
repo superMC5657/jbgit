@@ -367,10 +367,12 @@ fn render_changes_focus_hint(
     let width = hint.width() as u16;
     let rect = Rect::new(area.right() - width, area.y, width, 1);
     let mut style = Style::default()
-        .fg(ctx.theme.fg_accent_link)
+        .fg(ctx.theme.fg_muted)
         .bg(ctx.theme.bg_panel);
     if matches!(state.hover_target, Some(HitTarget::LogChangesHint)) {
-        style = style.add_modifier(Modifier::UNDERLINED);
+        style = style
+            .fg(ctx.theme.fg_accent_link)
+            .add_modifier(Modifier::UNDERLINED);
     }
     frame.render_widget(Paragraph::new(Span::styled(hint, style)), rect);
     ctx.hit_registry

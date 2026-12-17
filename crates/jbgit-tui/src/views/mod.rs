@@ -288,21 +288,11 @@ fn render_pane_frame_with_focus(
     } else {
         ctx.theme.fg_muted
     };
+    // The accent bar already marks focus; the title only gains weight.
     let title_style = if is_focused {
-        let active = Style::default()
+        Style::default()
             .fg(ctx.theme.fg_bright)
-            .add_modifier(Modifier::BOLD);
-        if matches!(
-            pane,
-            PaneId::LogBranchesTree
-                | PaneId::LogCommitTable
-                | PaneId::LogChangesTree
-                | PaneId::LogDetailsDiff
-        ) {
-            active.bg(ctx.theme.bg_selection_focused)
-        } else {
-            active
-        }
+            .add_modifier(Modifier::BOLD)
     } else {
         Style::default().fg(ctx.theme.fg_primary)
     };

@@ -199,11 +199,13 @@ fn render_stage_tree_pane(
                 } else {
                     glyphs.tree_collapsed
                 };
+                // Group headings stay neutral: the file rows below already carry
+                // status color, so only an unresolved conflict earns an accent.
                 let title_fg = match kind {
                     StageNodeKind::Conflicted => ctx.theme.status_conflicted,
-                    StageNodeKind::Staged => ctx.theme.status_added,
-                    StageNodeKind::Unstaged => ctx.theme.status_modified,
-                    StageNodeKind::Untracked => ctx.theme.status_untracked,
+                    StageNodeKind::Staged | StageNodeKind::Unstaged | StageNodeKind::Untracked => {
+                        ctx.theme.fg_bright
+                    }
                     StageNodeKind::Ignored | StageNodeKind::AmendCommit => ctx.theme.fg_muted,
                 };
                 left.push(Span::styled(
@@ -223,8 +225,12 @@ fn render_stage_tree_pane(
                     state.i18n.stage_group_title(*kind).to_string()
                 };
                 left.push(Span::styled(
-                    format!("{group_title} ({file_count})"),
+                    group_title,
                     Style::default().fg(title_fg).add_modifier(Modifier::BOLD),
+                ));
+                left.push(Span::styled(
+                    format!(" ({file_count})"),
+                    Style::default().fg(ctx.theme.fg_muted),
                 ));
                 if *kind == StageNodeKind::Conflicted {
                     let pill = state.i18n.t("view.commit.resolve_pill").to_string();
@@ -689,7 +695,7 @@ fn render_commit_options_row(
             false,
             CommitOptionKind::AuthorToggle,
         ),
-        (" 🕘 ".to_string(), false, false, CommitOptionKind::History),
+        (" ◷ ".to_string(), false, false, CommitOptionKind::History),
         (
             ctx.t("view.commit.external_editor_btn").to_string(),
             false,

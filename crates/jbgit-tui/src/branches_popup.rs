@@ -618,7 +618,7 @@ pub fn render_branches_popup(
 
     let inner_w = rect.width.saturating_sub(2) as usize;
     let search = Line::from(vec![
-        Span::styled(" 🔍 ", Style::default().fg(ctx.theme.fg_muted)),
+        Span::styled(" ⌕ ", Style::default().fg(ctx.theme.fg_muted)),
         Span::styled(
             if query.is_empty() {
                 state

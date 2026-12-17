@@ -50,10 +50,11 @@ fn commit_ref_items(state: &AppState, target: Oid, refs: &[RefInfo]) -> Vec<Cont
             } else {
                 "menu.log.branch_sub"
             };
+            let glyphs = state.glyph_mode.symbols();
             let icon = match r.kind {
-                RefKind::Tag => "🏷",
-                RefKind::RemoteBranch => "☁",
-                _ => "⎇",
+                RefKind::Tag => glyphs.tag,
+                RefKind::RemoteBranch => glyphs.remote_branch,
+                _ => glyphs.local_branch,
             };
             if i < INLINE_PER_KIND {
                 let label = state
@@ -311,7 +312,7 @@ pub fn log_commit_menu_items(state: &AppState) -> Vec<ContextMenuItem> {
             None,
             mainline_dialog(false, false, false),
         )
-        .icon("🍒")
+        .icon("⇉")
         .enabled_if(
             !in_head.iter().any(|b| *b),
             i18n.t("menu.log.cherry_pick_in_head"),
@@ -601,7 +602,7 @@ pub fn log_commit_menu_items(state: &AppState) -> Vec<ContextMenuItem> {
                 .with_secondary_checkbox(i18n.t("dialog.new_tag.sign_checkbox"), false),
             )),
         )
-        .icon("🏷")
+        .icon(state.glyph_mode.symbols().tag)
         .enabled_if(single, need_single(new_tag_lbl)),
     );
     let bisect_bad_lbl = if state.is_bisecting() {

@@ -4261,3 +4261,53 @@ fn empty_commit_notice_clears_only_after_valid_edits() {
     let _ = ts.session.shutdown();
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn stage_group_headings_are_neutral_except_conflicts() {
+    let entry = |path: &str, kind| StageEntry {
+        path: path.into(),
+        old_path: None,
+        kind,
+    };
+    let mut ts = TestSession::with_snapshot(super::snapshot());
+    ts.deliver_engine_event(EngineEvent::StageStatusLoaded {
+        status: Arc::new(StageStatusSnapshot {
+            staged: vec![entry("a.rs", FileStatusKind::Added)],
+            unstaged: vec![entry("b.rs", FileStatusKind::Modified)],
+            untracked: vec![entry("c.txt", FileStatusKind::Untracked)],
+            conflicted: vec![entry("d.rs", FileStatusKind::Conflicted)],
+            ..Default::default()
+        }),
+        epoch: 1,
+    });
+    ts.dispatch(Action::SwitchTab(WorkspaceTab::Commit));
+    let buf = ts.render(120, 40);
+    let theme = ts.state().theme.clone();
+
+    // Untracked files fold into the Unstaged group by default.
+    let heading_cell = |label: &str, count: usize| {
+        let needle = format!("{label} ({count})");
+        (0..buf.area.height)
+            .find_map(|y| {
+                let text = super::row_text(&buf, y);
+                let col = text.find(&needle)?;
+                Some((text[..col].width() as u16, y))
+            })
+            .unwrap_or_else(|| {
+                panic!(
+                    "heading `{needle}` not rendered:\n{}",
+                    super::screen_text(&buf)
+                )
+            })
+    };
+    for (label, count, title_fg) in [
+        ("Staged", 1, theme.fg_bright),
+        ("Unstaged", 2, theme.fg_bright),
+        ("Merge Conflicts", 1, theme.status_conflicted),
+    ] {
+        let (x, y) = heading_cell(label, count);
+        assert_eq!(buf[(x, y)].fg, title_fg, "{label} title");
+        let count_x = x + label.width() as u16 + 1;
+        assert_eq!(buf[(count_x, y)].fg, theme.fg_muted, "{label} count");
+    }
+}

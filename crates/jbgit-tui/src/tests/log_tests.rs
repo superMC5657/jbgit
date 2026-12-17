@@ -249,8 +249,13 @@ fn narrowing_the_log_returns_focus_from_the_hidden_tree_to_the_visible_graph() {
     assert_eq!(selected_oid(&ts), commit);
     let graph = ts.region_of(|t| matches!(t, HitTarget::Pane(PaneId::LogCommitTable)));
     assert_eq!(
-        narrow[(graph.x + 1, graph.y)].bg,
-        ts.state().theme.bg_selection_focused
+        narrow[(graph.x, graph.y)].fg,
+        ts.state().theme.border_focused
+    );
+    assert!(
+        narrow[(graph.x + 1, graph.y)]
+            .modifier
+            .contains(ratatui::style::Modifier::BOLD)
     );
     ts.send_key(KeyCode::Down, KeyModifiers::NONE);
     assert_ne!(selected_oid(&ts), commit);
@@ -2608,4 +2613,39 @@ fn log_focus_skips_hidden_right_panes_when_only_the_graph_fits() {
     ts.render(142, 30);
     ts.send_key(KeyCode::Tab, KeyModifiers::NONE);
     assert_eq!(ts.state().focused_pane, PaneId::LogChangesTree);
+}
+
+#[test]
+fn changes_focus_hint_is_muted_until_hovered() {
+    let mut ts = fixture_session();
+    ts.dispatch(Action::FocusPane(PaneId::LogCommitTable));
+    let buf = ts.render(142, 30);
+    let hint = ts.region_of(|t| matches!(t, HitTarget::LogChangesHint));
+    let cell = (hint.x + 1, hint.y);
+    assert_eq!(buf[cell].fg, ts.state().theme.fg_muted);
+
+    ts.send_mouse(MouseEventKind::Moved, cell.0, cell.1);
+    let buf = ts.render(142, 30);
+    assert_eq!(buf[cell].fg, ts.state().theme.fg_accent_link);
+    assert!(
+        buf[cell]
+            .modifier
+            .contains(ratatui::style::Modifier::UNDERLINED)
+    );
+}
+
+#[test]
+fn commit_menu_ref_icons_follow_glyph_mode() {
+    use crate::theme::GlyphMode;
+
+    let mut ts = fixture_session();
+    for mode in [GlyphMode::Unicode, GlyphMode::NerdFont] {
+        ts.state_mut().glyph_mode = mode;
+        let items = crate::menus::log_commit_menu_items(ts.state());
+        let main = items
+            .iter()
+            .find(|i| i.label == "Branch 'main'")
+            .expect("ref submenu for main");
+        assert_eq!(main.icon, Some(mode.symbols().local_branch), "{mode:?}");
+    }
 }

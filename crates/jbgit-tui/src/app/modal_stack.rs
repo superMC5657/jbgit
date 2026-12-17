@@ -50,7 +50,7 @@ pub enum ModalLayer {
     },
     /// Layer 2: Git Reflog browser & recovery modal (`git reflog show` + synced diff).
     Reflog(Box<ReflogState>),
-    /// Layer 2: commit message history picker (`Ctrl+M` / `[🕘]`).
+    /// Layer 2: commit message history picker (`Ctrl+M` / `[◷]`).
     CommitHistory { query: String, selected: usize },
     /// Layer 2: self-contained single-file commit history modal (`--follow` + diff).
     FileHistory(Box<FileHistoryState>),

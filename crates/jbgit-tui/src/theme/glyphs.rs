@@ -153,7 +153,9 @@ pub const NERD_FONT_SYMBOLS: GlyphSymbols = GlyphSymbols {
     detached_head: "\u{f071}",
     local_branch: "\u{e0a0}",
     tracked_remote: "\u{f444}",
-    remote_branch: "\u{f0c2}",
+    // Outline cloud (md-cloud_outline): the solid fa-cloud reads as a filled
+    // emoji blob when repeated down the remote-branch tree.
+    remote_branch: "\u{f0163}",
     tag: "\u{f02b}",
     warning: "\u{f071}",
     favorite_star: "\u{f005}",

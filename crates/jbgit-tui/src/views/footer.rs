@@ -207,7 +207,7 @@ fn render_notification_footer(
     ctx: &mut RenderContext<'_>,
     n: &Notification,
 ) {
-    let icon = if n.is_error { "✕" } else { "✔" };
+    let icon = if n.is_error { "✕" } else { "✓" };
     let color = if n.is_error {
         ctx.theme.status_conflicted
     } else {
