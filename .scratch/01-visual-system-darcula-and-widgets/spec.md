@@ -110,7 +110,7 @@
 | **`HEAD` (Detached 游离)** | `#E5A93B` (警告橙) | `#453422` | `#FFCC66` | `⚠` | `\u{f071}` |
 | **`LocalBranch`** | `#3CB45C` (翠绿) | `#283B2E` | `#D4E8D9` | `⎇` | `\u{e0a0}` (``) |
 | **`TrackedPair` (`origin & x`)** | 双色 `#3CB45C` + `#9F79B5` | `#2F3440` | `#DFE1E5` | `⎇⇄` | `\u{e0a0}`双色点 |
-| **`RemoteBranch`** | `#9F79B5` (丁香紫) | `#362D3E` | `#DFCEF0` | `☁` | `\u{f0c2}` / `` |
+| **`RemoteBranch`** | `#9F79B5` (丁香紫) | `#362D3E` | `#DFCEF0` | `☁` | `\u{f0163}` / `󰅣` |
 | **`Tag`** | `#999999` (中灰) | `#313337` | `#B8BAC0` | `⌗` | `\u{f02b}` (``) |
 
 #### 同一提交多徽标排列优先级（对标 `GitRefManager.GitLabelComparator` 第 191-200 行）
@@ -161,7 +161,7 @@
 ```text
  jbgit  ⎇ main ↑2 ↓1 │ [1 Commit (3)]  [2 Log ●]  [3 Stash]  [4 Console]            [Fetch] [Pull] [Push]
 ────────────────────┼──────────────────────────────────────────────────────┬─────────────────────────────
-▎Branches      [🔍] │ 🔍 Text or Hash…  │ Branch: All ▾ │ User ▾ │ [⚙ ▾]  │ Changes (4 files)   [⊞][👁]
+▎Branches      [⌕]  │ ⌕ Text or Hash…   │ Branch: All ▾ │ User ▾ │ [⚙ ▾]  │ Changes (4 files)   [⊞][👁]
  ▼ HEAD (main)      │ ●  ▐◆ main▌ ▐☁ origin/main▌ feat: add non-cross…  │ ▼ src/graph
  ▼ Local            │ │ ╭─●  ▐⎇ feat/stage▌ wip: hunk line tracker       │   M layout.rs        +48 -12
    ▼ feature        │ ├─╯ │                                                │   A print_elem.rs   +210  -0

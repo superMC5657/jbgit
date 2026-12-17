@@ -119,7 +119,7 @@ prepend_keymap = [
 
 ### 分支树面板 (Log Branches Pane)
 
-窗口缩窄导致左侧分支树自动收起时，如果焦点原本在分支树，会转到提交图谱，保留当前提交。当前面板的标题用高亮底色和 `▌` 标记。图谱标题栏空间足够时，可以点击右侧的「`Tab` → 变更文件」或按提示键切到右栏；提示会跟随自定义键位。
+窗口缩窄导致左侧分支树自动收起时，如果焦点原本在分支树，会转到提交图谱，保留当前提交。当前面板用标题左侧的 `▌` 强调色竖条标记，标题文字加粗。图谱标题栏空间足够时，可以点击右侧的「`Tab` → 变更文件」或按提示键切到右栏；提示会跟随自定义键位。
 
 | 快捷键 | 功能描述 |
 | :--- | :--- |
@@ -144,7 +144,7 @@ prepend_keymap = [
 | `<Ctrl-n>` | 从当前 HEAD 新建分支（跟随 `new_branch` 修饰键配置） |
 | `<Alt-f>` / `<Alt-s>` / `<Esc>` | 执行远程 Fetch / 打开浮窗显示设置菜单 (`⚙`) / 关闭浮窗 |
 | 顶部 `↓ Update Project…` | 选择 `Follow Git config` / `Merge` / `Rebase` 后执行 Update Project（仅在非游离 HEAD 时显示） |
-| 顶部 `🧹 Cleanup Branches…` | 打开已合并分支批量清理窗口（支持切换基准分支 `HEAD`/`main`、识别 `[gone]` 上游、多选勾选批量删除并在删除后一键恢复） |
+| 顶部 `⌫ Cleanup Branches…` | 打开已合并分支批量清理窗口（支持切换基准分支 `HEAD`/`main`、识别 `[gone]` 上游、多选勾选批量删除并在删除后一键恢复） |
 | 顶部 `⚙ Configure Remotes…` | 打开远端管理窗口 |
 | 顶部 `⎇ Working Trees…` | 打开 Worktree 管理窗口（同 `W`；git < 2.17 时不显示） |
 | 分支行右侧 `⎇ <worktree>` | 该分支已在其他 Worktree 检出：子菜单中 Checkout 置灰并说明原因，改为提供 `Open in Worktree '<name>'` |
@@ -385,7 +385,7 @@ footer_max_lines = 1
 # 提交图渲染引擎: "auto" (自动侦测图形协议), "vector" (Kitty/Sixel/iTerm2 矢量图), "cell" (字符网格)
 backend = "auto"
 
-# 图标模式: "nerd_font" (需要终端安装 Nerd Font), "unicode" (通用 Unicode 符号)
+# 图标模式: "nerd_font" (需要终端安装 Nerd Font v3 及以上), "unicode" (通用 Unicode 符号)
 glyph_mode = "nerd_font"
 
 # 是否默认折叠长分支标签胶囊 (紧凑模式)
