@@ -1445,6 +1445,69 @@ fn directory_context_menu_starts_on_enabled_item_and_disabled_mnemonic_updates_f
 }
 
 #[test]
+fn file_history_long_search_paste_matches_summary_and_author_across_pages() {
+    let mut ts = TestSession::with_snapshot(super::snapshot());
+    ts.dispatch(Action::OpenFileHistory {
+        path: "test.txt".into(),
+        start_oid: None,
+        follow_renames: true,
+        line_range: None,
+    });
+    let query = "a".repeat(2521);
+    let entry = FileHistoryEntry {
+        oid: oid_n(1),
+        author_name: "Tester".into(),
+        author_time: 1,
+        summary: format!("{query}z"),
+        kind: FileStatusKind::Added,
+        path_at_commit: "test.txt".into(),
+        old_path: None,
+        additions: 1,
+        deletions: 0,
+        is_binary: false,
+        range_patch: None,
+    };
+    let load = |ts: &mut TestSession, entries, truncated| {
+        let key = ts.state().modal_stack.file_history().unwrap().key.clone();
+        let epoch = ts
+            .state()
+            .request_slots
+            .latest(jbgit_core::RequestSlotId::FileHistoryList);
+        ts.deliver_engine_event(EngineEvent::FileHistoryLoaded {
+            bundle: Arc::new(FileHistoryBundle {
+                key,
+                entries,
+                truncated,
+            }),
+            epoch,
+        });
+    };
+    load(&mut ts, vec![entry.clone()], true);
+    ts.send_key(KeyCode::Char('/'), KeyModifiers::NONE);
+    ts.send_event(crossterm::event::Event::Paste(format!("\r{query}\n")));
+    let fh = ts.state().modal_stack.file_history().unwrap();
+    assert_eq!(fh.search_query, query);
+    assert_eq!(fh.selected_entry().unwrap().oid, entry.oid);
+    ts.send_key(KeyCode::Enter, KeyModifiers::NONE);
+    ts.dispatch(Action::FileHistoryLoadMore);
+    let author_match = FileHistoryEntry {
+        author_name: query,
+        summary: "earlier".into(),
+        oid: oid_n(2),
+        ..entry.clone()
+    };
+    let miss = FileHistoryEntry {
+        summary: "a".repeat(2520),
+        oid: oid_n(3),
+        ..entry.clone()
+    };
+    load(&mut ts, vec![entry, miss, author_match], false);
+    let fh = ts.state().modal_stack.file_history().unwrap();
+    assert_eq!(fh.filtered_indices, [0, 2]);
+    assert_eq!(fh.selected_entry().unwrap().oid, oid_n(1));
+}
+
+#[test]
 fn file_history_context_menu_repo_version_affected_files_scope_pagination_search_space_and_dir_restore()
  {
     use jbgit_core::{

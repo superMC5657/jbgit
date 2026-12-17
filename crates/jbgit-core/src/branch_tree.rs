@@ -558,13 +558,42 @@ impl BranchesTreeModel {
 
     /// All leaf ref names at or under `id` (folders recurse into every child branch).
     pub fn collect_ref_names(&self, id: usize) -> Vec<String> {
+        self.collect_from_stack(vec![id])
+    }
+
+    /// Expand selected folders and leaves in selection order, skipping stale keys.
+    pub fn collect_ref_names_for_keys(&self, keys: &[String]) -> Vec<String> {
+        if keys.is_empty() {
+            return Vec::new();
+        }
+        let by_key: FxHashMap<_, _> = self
+            .nodes
+            .iter()
+            .enumerate()
+            .map(|(i, node)| (node.key.as_str(), i))
+            .collect();
+        let stack = keys
+            .iter()
+            .rev()
+            .filter_map(|key| by_key.get(key.as_str()).copied())
+            .collect();
+        self.collect_from_stack(stack)
+    }
+
+    fn collect_from_stack(&self, mut stack: Vec<usize>) -> Vec<String> {
         let mut out = Vec::new();
         let mut seen: FxHashSet<&str> = FxHashSet::default();
-        let mut stack = vec![id];
+        // Only multiple roots can overlap. Skip repeated subtrees entirely.
+        let mut visited = (stack.len() > 1).then(|| vec![false; self.nodes.len()]);
         while let Some(cur) = stack.pop() {
             let Some(node) = self.nodes.get(cur) else {
                 continue;
             };
+            if let Some(visited) = &mut visited
+                && std::mem::replace(&mut visited[cur], true)
+            {
+                continue;
+            }
             if let Some(name) = &node.ref_name
                 && seen.insert(name.as_str())
             {
@@ -715,6 +744,23 @@ mod tests {
         let mut names = model.collect_ref_names(folder);
         names.sort();
         assert_eq!(names, vec!["feature/auth/login", "feature/auth/oauth"]);
+        let keys = [
+            "refs/heads/feature/auth/oauth",
+            "local:feature/auth",
+            "no-longer-present",
+            "local",
+            "refs/heads/main",
+        ]
+        .map(String::from);
+        assert_eq!(
+            model.collect_ref_names_for_keys(&keys),
+            [
+                "feature/auth/oauth",
+                "feature/auth/login",
+                "main",
+                "bugfix/ui"
+            ]
+        );
 
         // Collapsing hides children.
         let mut exp = BranchTreeExpansion::default();

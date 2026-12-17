@@ -54,6 +54,145 @@ fn narrow_workspace_keeps_tab_and_branch_actions_reachable() {
 }
 
 #[test]
+fn narrow_ongoing_header_prioritizes_repo_and_branch_over_duplicate_banner() {
+    for lang in ["zh-CN", "en-US"] {
+        let i18n = Arc::new(crate::i18n::I18n::load(lang, None));
+        let cases = [
+            (
+                RepositoryState::Merge,
+                true,
+                i18n.t("banner.header_merging").to_string(),
+                Some(i18n.t("ongoing.state_merging").to_string()),
+                true,
+            ),
+            (
+                RepositoryState::RebaseInteractive {
+                    progress: Some((1, 2)),
+                    branch: Some("feature/rebase-me".into()),
+                },
+                false,
+                "1/2".to_string(),
+                None,
+                true,
+            ),
+            (
+                RepositoryState::Detached,
+                false,
+                i18n.t("ongoing.state_detached").to_string(),
+                None,
+                false,
+            ),
+            (
+                RepositoryState::Bisect,
+                false,
+                i18n.t("ongoing.state_bisecting").to_string(),
+                None,
+                false,
+            ),
+        ];
+        for (state, keep_branch, state_label, redundant_banner, has_pill_label) in cases {
+            let mut snap = snapshot();
+            snap.repo_name = "sandbox-repo".into();
+            snap.refs[0].ahead_behind = None;
+            if !keep_branch {
+                snap.head_branch = None;
+            }
+            let expected = snap
+                .head_branch
+                .clone()
+                .unwrap_or_else(|| snap.head_oid.unwrap().short());
+            snap.state = state;
+            let mut ts = TestSession::with_snapshot(snap);
+            ts.state_mut().i18n = Arc::clone(&i18n);
+            let compact_label = state_label.replace(' ', "");
+            for active in [false, true] {
+                ts.state_mut().loading_snapshot = active;
+                for width in [40, 50, 80] {
+                    let header = row_text(&ts.render(width, 16), 0).replace(' ', "");
+                    let expected_repo = if width > 40 {
+                        "sandbox-repo"
+                    } else if !has_pill_label {
+                        "sandbo"
+                    } else if lang == "en-US" && !keep_branch {
+                        "sandbox"
+                    } else {
+                        "sandbox-repo"
+                    };
+                    assert!(
+                        header.contains(expected_repo) && header.contains(&expected),
+                        "{lang} width={width} active={active}: {header}"
+                    );
+                    assert!(
+                        header.contains(&compact_label),
+                        "{lang} width={width} active={active}: {header}"
+                    );
+                    if width == 40
+                        && let Some(banner) = &redundant_banner
+                    {
+                        let banner_compact = banner.replace(' ', "");
+                        assert!(
+                            header.matches(&banner_compact).count()
+                                <= usize::from(compact_label.contains(&banner_compact)),
+                            "{lang}: {header}"
+                        );
+                    }
+                    if width == 80 {
+                        assert!(header.contains('↻'), "{lang} active={active}: {header}");
+                        assert!(
+                            ts.region_of(|h| *h == HitTarget::HeaderHelpButton).right() <= width
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn branches_popup_empty_query_preserves_all_flat_cjk_branches() {
+    let mut snap = snapshot();
+    snap.recent_branches.clear();
+    let prefix = "修复用户界面分支".repeat(6);
+    snap.refs = (0..64)
+        .map(|i| local(&format!("{prefix}-{i}"), 2))
+        .collect();
+    let ts = TestSession::with_snapshot(snap);
+    let rows = crate::branches_popup::build_popup_rows(ts.state(), "");
+    let branch_names: Vec<&str> = rows
+        .iter()
+        .filter_map(|row| match row {
+            crate::branches_popup::PopupRow::Branch(b) => Some(b.name.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(branch_names.len(), 64);
+    assert_eq!(branch_names[0], format!("{prefix}-0"));
+    assert_eq!(branch_names[63], format!("{prefix}-63"));
+}
+
+#[test]
+fn narrow_popup_spends_one_gap_column_when_upstream_just_fits() {
+    let mut snap = snapshot();
+    let mut branch = local("feature/very-long-client", 3);
+    branch.upstream = Some("origin/dev".into());
+    branch.ahead_behind = Some((0, 0));
+    snap.refs.push(branch);
+    let mut ts = TestSession::with_snapshot(snap);
+    ts.dispatch(Action::OpenBranchesPopup {
+        query: "client".into(),
+    });
+    for width in [49, 50, 51] {
+        let text = screen_text(&ts.render(width, 16));
+        let line = text
+            .lines()
+            .find(|s| s.contains("feature/very-long-client"))
+            .unwrap();
+        assert_eq!(line.contains("origin/dev"), width >= 50, "{line}");
+        assert!(line.contains('▸'));
+    }
+}
+
+#[test]
 fn branch_filter_keeps_first_occurrence_across_selected_folders_and_leaves() {
     let mut ts = TestSession::with_snapshot(snapshot());
     let pane = &mut ts.state_mut().log.branches;

@@ -1,5 +1,6 @@
 use jbgit_core::{
-    ConsoleLineSeverity, GitConsoleEntry, PaneId, SplitAxis, SplitterId, classify_console_line,
+    ConsoleLine, ConsoleLineSeverity, GitConsoleEntry, PaneId, SplitAxis, SplitterId,
+    classify_console_line,
 };
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -42,6 +43,18 @@ fn console_scroll_view(
     }
 }
 
+/// Round intermediate positions, but reserve the last step for the actual end.
+fn scroll_indicator(scroll: usize, max_scroll: usize, steps: usize) -> usize {
+    if max_scroll == 0 || steps == 0 {
+        return 0;
+    }
+    if scroll >= max_scroll {
+        return steps;
+    }
+    let scaled = scroll as u128 * steps as u128 + (max_scroll / 2) as u128;
+    ((scaled / max_scroll as u128) as usize).min(steps - 1)
+}
+
 fn severity_style(severity: ConsoleLineSeverity, theme: &ThemePalette) -> Style {
     let fg = match severity {
         ConsoleLineSeverity::Normal | ConsoleLineSeverity::Info => theme.fg_primary,
@@ -66,15 +79,15 @@ pub fn render_console_tab(
         SplitterId::ConsoleMainHorizontal,
         SplitAxis::Horizontal,
     );
-    if split.collapsed && ctx.focused_pane == PaneId::ConsoleOutputDetail {
-        render_output_pane(frame, area, state, ctx);
-        return;
-    }
     ctx.record_splitter_container(
         SplitterId::ConsoleMainHorizontal,
         SplitAxis::Horizontal,
         split.container,
     );
+    if split.collapsed && ctx.focused_pane == PaneId::ConsoleOutputDetail {
+        render_output_pane(frame, area, state, ctx);
+        return;
+    }
 
     let count_s = state.console.len().to_string();
     let list_sub = state
@@ -112,30 +125,39 @@ fn render_output_pane(
         .console
         .selected_entry()
         .map(|e| {
-            let base = format!("#{} {}", e.id, e.timestamp_label());
+            let room = (area.width as usize)
+                .saturating_sub(ctx.pane_title(PaneId::ConsoleOutputDetail).width() + 3);
+            let time = e.timestamp_label();
+            let base = format!("#{} {time}", e.id);
             let visible_h = area.height.saturating_sub(1) as usize;
             let sv = console_scroll_view(e, visible_h, state.console.output_scroll());
             if visible_h > 0 && sv.max_scroll > 0 {
                 let start = sv.scroll + 1;
                 let end = (sv.scroll + visible_h).min(sv.total_lines);
-                let pct = (sv.scroll * 100 + sv.max_scroll / 2) / sv.max_scroll;
+                let pct = scroll_indicator(sv.scroll, sv.max_scroll, 100);
                 let position = format!("L{start}-{end}/{} ({pct}%)", sv.total_lines);
-                let room = (area.width as usize)
-                    .saturating_sub(ctx.pane_title(PaneId::ConsoleOutputDetail).width() + 3);
                 if base.width() + 2 + position.width() <= room {
                     format!("{base}  {position}")
-                } else if position.width() <= room {
-                    position
                 } else {
-                    format!("{pct}%")
+                    let compact = format!("{time} L{start}-{end}/{} {pct}%", sv.total_lines);
+                    const MAX_PCT_SUFFIX_WIDTH: usize = " 100%".len();
+                    if compact.width() <= room {
+                        compact
+                    } else if time.width() + MAX_PCT_SUFFIX_WIDTH <= room {
+                        format!("{time} {pct}%")
+                    } else {
+                        format!("{pct}%")
+                    }
                 }
+            } else if base.width() > room {
+                time
             } else {
                 base
             }
         })
         .unwrap_or_default();
     let out_body = render_pane_frame(frame, area, PaneId::ConsoleOutputDetail, &detail_sub, ctx);
-    render_command_output(frame, out_body, state, ctx);
+    render_command_output(frame, out_body, state, ctx, classify_console_line);
 }
 
 fn render_command_list(
@@ -245,6 +267,7 @@ fn render_command_output(
     area: Rect,
     state: &AppState,
     ctx: &mut RenderContext<'_>,
+    mut classify: impl FnMut(&ConsoleLine, Option<i32>) -> ConsoleLineSeverity,
 ) {
     if area.width == 0 || area.height == 0 {
         return;
@@ -257,7 +280,11 @@ fn render_command_output(
     let Some(entry) = state.console.selected_entry() else {
         ctx.record_scroll_bound(ScrollPane::ConsoleOutput, visible_h, 0);
         let mut lines = vec![Line::from(Span::styled(
-            state.i18n.t("view.console.select_prompt"),
+            state.i18n.t(if state.console.is_empty() {
+                "view.console.empty_list"
+            } else {
+                "view.console.select_prompt"
+            }),
             Style::default().fg(ctx.theme.fg_muted),
         ))];
         if let Some((summary, is_err)) = state.git_executable_summary() {
@@ -309,7 +336,7 @@ fn render_command_output(
     } else if end > 2 {
         let visible = &entry.output_lines[scroll.saturating_sub(2)..end - 2];
         lines.extend(visible.iter().map(|line| {
-            let severity = classify_console_line(line, entry.exit_code);
+            let severity = classify(line, entry.exit_code);
             Line::from(vec![
                 Span::raw(" "),
                 Span::styled(line.text.as_str(), severity_style(severity, ctx.theme)),
@@ -321,11 +348,7 @@ fn render_command_output(
     if show_scrollbar {
         let thumb_h = ((visible_h * visible_h) / total_lines).clamp(1, visible_h);
         let travel = visible_h - thumb_h;
-        let thumb_top = if travel == 0 {
-            0
-        } else {
-            ((scroll * travel + max_scroll / 2) / max_scroll).min(travel)
-        };
+        let thumb_top = scroll_indicator(scroll, max_scroll, travel);
         let thumb_end = thumb_top + thumb_h;
         let track_style = Style::default().fg(ctx.theme.border_splitter);
         let thumb_style = Style::default().fg(ctx.theme.fg_muted);
@@ -580,7 +603,7 @@ mod tests {
         ] {
             state.console.set_output_scroll_for_test(offset);
             let buf = render_with_theme(&theme, 24, 1, |f, area, ctx| {
-                render_command_output(f, area, &state, ctx);
+                render_command_output(f, area, &state, ctx, classify_console_line);
             });
             assert!(row_text(&buf, 0).contains(expected), "{buf:?}");
             assert_eq!(buf[(23, 0)].symbol(), "┃");
@@ -603,11 +626,16 @@ mod tests {
             exit_code: Some(0),
         });
         let theme = ThemePalette::darcula(true);
-        for offset in [1, 2, 9_000, usize::MAX] {
+        for offset in [0, 1, 2, 9_000, usize::MAX] {
             state.console.set_output_scroll_for_test(offset);
+            let mut classified = 0;
             let buf = render_with_theme(&theme, 40, 4, |f, area, ctx| {
-                render_command_output(f, area, &state, ctx);
+                render_command_output(f, area, &state, ctx, |line, code| {
+                    classified += 1;
+                    classify_console_line(line, code)
+                });
             });
+            assert_eq!(classified, 2 + offset.min(2), "scroll={offset}");
             for y in 0..4 {
                 let logical = offset.min(9_998) + y as usize;
                 if logical >= 2 {
@@ -643,7 +671,7 @@ mod tests {
 
         let theme = ThemePalette::darcula(true);
         let buf = render_with_theme(&theme, 80, 10, |f, area, ctx| {
-            render_command_output(f, area, &state, ctx);
+            render_command_output(f, area, &state, ctx, classify_console_line);
         });
         let last_row = row_text(&buf, 9);
         assert!(
@@ -683,6 +711,83 @@ mod tests {
             let sym = buf[(buf.area.width - 1, y)].symbol();
             assert_ne!(sym, "┃", "unexpected scrollbar thumb at row {y}");
             assert_ne!(sym, "│", "unexpected scrollbar track at row {y}");
+        }
+    }
+
+    #[test]
+    fn narrow_console_keeps_the_selected_timestamp_and_reserves_100_for_the_end() {
+        let theme = ThemePalette::darcula(true);
+        for lang in ["en-US", "zh-CN"] {
+            let mut state = AppState::new_with_config(".".into(), None, AppConfig::load_defaults());
+            state.i18n = std::sync::Arc::new(crate::i18n::I18n::load(lang, None));
+            for id in 1..=2 {
+                state.console.push_started(GitConsoleEntry {
+                    id,
+                    started_at: Local::now() + chrono::Duration::seconds(id as i64),
+                    duration_ms: Some(95),
+                    command_line: "git status --short --branch".into(),
+                    output_lines: (0..1000)
+                        .map(|i| ConsoleLine {
+                            stream: ConsoleStream::Stdout,
+                            text: format!("row-{i}"),
+                        })
+                        .collect(),
+                    exit_code: Some(0),
+                });
+            }
+            let render_tab = |state: &AppState, w: u16, h: u16| {
+                let branch_colors = theme.branch_color_manager();
+                let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
+                let mut hits = HitTestRegistry::new();
+                terminal
+                    .draw(|f| {
+                        let mut ctx = RenderContext::minimal(
+                            &theme,
+                            GlyphMode::Unicode,
+                            &branch_colors,
+                            &mut hits,
+                        );
+                        ctx.i18n = Some(&state.i18n);
+                        render_console_tab(f, f.area(), state, &mut ctx);
+                    })
+                    .unwrap();
+                terminal.backend().buffer().clone()
+            };
+            for selected in [0, 1] {
+                state.console.select_row(selected);
+                let time = state.console.selected_entry().unwrap().timestamp_label();
+                for (scroll, pct, last, thumb) in
+                    [(993, "99%", "row-998", "│"), (994, "100%", "row-999", "┃")]
+                {
+                    state.console.set_output_scroll_for_test(scroll);
+                    let buf = render_tab(&state, 49, 9);
+                    let header = row_text(&buf, 0);
+                    assert!(
+                        header.contains(&time) && header.contains(pct),
+                        "{lang}: {header}"
+                    );
+                    assert!(row_text(&buf, 8).contains(last));
+                    assert_eq!(buf[(48, 8)].symbol(), thumb);
+                }
+                // Mid-tier compact format: `{time} L{start}-{end}/{total} {pct}%` without `#id`.
+                state.console.set_output_scroll_for_test(993);
+                let mid = render_tab(&state, 66, 9);
+                let mid_header = row_text(&mid, 0);
+                assert!(
+                    mid_header.contains(&format!("{time} L994-1001/1002 99%")),
+                    "{lang}: {mid_header}"
+                );
+                // Short output whose `#id HH:MM:SS` exceeds room degrades to `HH:MM:SS`.
+                state.console.set_output_scroll_for_test(0);
+                let entry = &mut state.console.entries_mut_for_test()[selected];
+                entry.id = 100_000;
+                entry.output_lines.truncate(2);
+                let short_buf = render_tab(&state, 49, 9);
+                let short_header = row_text(&short_buf, 0);
+                assert!(short_header.contains(&time), "{lang}: {short_header}");
+                assert!(!short_header.contains("#100000"), "{lang}: {short_header}");
+                assert!(!short_header.contains('%'), "{lang}: {short_header}");
+            }
         }
     }
 

@@ -522,6 +522,15 @@ impl FileHistoryState {
         self.rebuild_filter();
     }
 
+    pub fn search_paste(&mut self, text: &str) {
+        let before = self.search_query.len();
+        self.search_query
+            .extend(text.chars().filter(|c| !c.is_control()));
+        if self.search_query.len() != before {
+            self.rebuild_filter();
+        }
+    }
+
     pub fn search_backspace(&mut self) {
         self.search_query.pop();
         self.rebuild_filter();

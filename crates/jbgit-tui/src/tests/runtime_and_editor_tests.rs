@@ -1272,6 +1272,54 @@ stash_preview_ratio = [1, 1]
 }
 
 #[test]
+fn collapsed_console_ignores_splitter_keys_in_both_panes() {
+    let mut ts = TestSession::with_snapshot(super::snapshot());
+    ts.dispatch(Action::SwitchTab(WorkspaceTab::Console));
+    let divider = |ts: &TestSession| {
+        ts.state()
+            .splitters
+            .ratio(SplitterId::ConsoleMainHorizontal)
+    };
+    ts.render(120, 30);
+    let initial = divider(&ts);
+    for key in ['>', '<'] {
+        for pane in [PaneId::ConsoleCommandList, PaneId::ConsoleOutputDetail] {
+            ts.dispatch(Action::FocusPane(pane));
+            ts.render(40, 12);
+            ts.send_key(KeyCode::Char(key), KeyModifiers::SHIFT);
+            ts.render(120, 30);
+            assert_eq!(divider(&ts), initial, "{pane:?} {key}");
+        }
+    }
+    ts.send_key(KeyCode::Char('>'), KeyModifiers::SHIFT);
+    assert!(divider(&ts) > initial);
+}
+
+#[test]
+fn collapsed_console_empty_output_has_no_directional_prompt() {
+    let mut ts = TestSession::with_snapshot(super::snapshot());
+    ts.dispatch(Action::SwitchTab(WorkspaceTab::Console));
+    for lang in ["zh-CN", "en-US"] {
+        ts.state_mut().i18n = Arc::new(crate::i18n::I18n::load(lang, None));
+        ts.render(40, 12);
+        ts.send_key(KeyCode::Enter, KeyModifiers::NONE);
+        let text = super::screen_text(&ts.render(40, 12)).replace(' ', "");
+        assert_eq!(ts.state().focused_pane, PaneId::ConsoleOutputDetail);
+        assert!(
+            text.contains(
+                &ts.state()
+                    .i18n
+                    .t("view.console.empty_list")
+                    .replace(' ', "")
+            ),
+            "{text}"
+        );
+        ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
+        assert_eq!(ts.state().focused_pane, PaneId::ConsoleCommandList);
+    }
+}
+
+#[test]
 fn collapsed_console_follows_focus_and_restores_both_panes_on_resize() {
     let mut ts = TestSession::with_snapshot(super::snapshot());
     ts.dispatch(Action::SwitchTab(WorkspaceTab::Console));

@@ -990,12 +990,18 @@ fn branch_spans(
         ));
     }
     let left_width: usize = left.iter().map(Span::width).sum();
-    let upstream_width = remaining.saturating_sub(left_width + 2).min(22);
+    let available = remaining.saturating_sub(left_width);
     if let Some(up) = &b.upstream
-        && upstream_width >= up.width().min(10)
+        && available > up.width().min(10)
     {
+        let gap = if available >= up.width().min(22) + 2 {
+            "  "
+        } else {
+            " "
+        };
+        let upstream_width = (available - gap.len()).min(22);
         right.push(Span::styled(
-            format!("  {}", truncate_to_width(up, upstream_width)),
+            format!("{gap}{}", truncate_to_width(up, upstream_width)),
             Style::default().fg(ctx.theme.fg_muted),
         ));
     }

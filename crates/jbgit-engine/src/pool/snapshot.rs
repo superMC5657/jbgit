@@ -773,6 +773,11 @@ fn collect_remotes(repo: &Repository) -> Vec<RemoteInfo> {
     out
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static AHEAD_BEHIND_WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Several tracking branches can share the same two tips. Keep successful
 /// walks local to this batch so a fetch or a shallow-boundary change cannot
 /// reuse stale counts. The order of the two tips matters.
@@ -788,6 +793,8 @@ fn ahead_behind_lookup(
         if let Some(&ab) = counts.get(&key) {
             return Some(ab);
         }
+        #[cfg(test)]
+        AHEAD_BEHIND_WALKS.update(|count| count + 1);
         let ab = repo.graph_ahead_behind(local, upstream).ok()?;
         counts.insert(key, ab);
         Some(ab)

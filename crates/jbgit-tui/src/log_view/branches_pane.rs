@@ -222,21 +222,7 @@ impl BranchesPaneState {
                 .map(|row| self.model.collect_ref_names(row.node))
                 .unwrap_or_default();
         }
-        // Preserve selection order, including overlapping folders and leaves.
-        let by_key: FxHashMap<_, _> = self
-            .model
-            .nodes
-            .iter()
-            .enumerate()
-            .map(|(i, node)| (node.key.as_str(), i))
-            .collect();
-        let mut seen = FxHashSet::default();
-        self.multi
-            .iter()
-            .filter_map(|key| by_key.get(key.as_str()))
-            .flat_map(|&idx| self.model.collect_ref_names(idx))
-            .filter(|name| seen.insert(name.clone()))
-            .collect()
+        self.model.collect_ref_names_for_keys(&self.multi)
     }
 
     pub fn toggle_multi(&mut self, key: &str) {

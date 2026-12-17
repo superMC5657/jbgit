@@ -272,25 +272,11 @@ pub fn fuzzy_filter_paths(paths: &[String], needle: &str, limit: usize) -> Vec<(
             .map(|p| (p.clone(), Vec::new()))
             .collect();
     }
-    let mut matcher = nucleo_matcher::Matcher::new(nucleo_matcher::Config::DEFAULT.match_paths());
-    let pattern = nucleo_matcher::pattern::Pattern::parse(
-        needle,
-        nucleo_matcher::pattern::CaseMatching::Smart,
-        nucleo_matcher::pattern::Normalization::Smart,
-    );
-    let mut buf = Vec::new();
+    let mut query = crate::FuzzyQuery::for_paths(needle);
     let mut indices = Vec::new();
     let mut scored: Vec<(u32, usize, Vec<u32>)> = Vec::new();
     for (idx, path) in paths.iter().enumerate() {
-        buf.clear();
-        indices.clear();
-        if let Some(score) = pattern.indices(
-            nucleo_matcher::Utf32Str::new(path, &mut buf),
-            &mut matcher,
-            &mut indices,
-        ) {
-            indices.sort_unstable();
-            indices.dedup();
+        if let Some(score) = query.indices_into(path, &mut indices) {
             scored.push((score, idx, indices.clone()));
         }
     }

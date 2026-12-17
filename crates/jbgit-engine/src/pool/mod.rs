@@ -197,7 +197,9 @@ mod tests {
                 upstream: crate::probe::to_core_oid(upstream),
             })
             .collect::<Vec<_>>();
+        snapshot::AHEAD_BEHIND_WALKS.set(0);
         let updates = compute_ahead_behind_batch_sync(&loc, &jobs, &token).unwrap();
+        assert_eq!(snapshot::AHEAD_BEHIND_WALKS.get(), 2);
         assert_eq!(
             updates,
             [
@@ -207,6 +209,15 @@ mod tests {
                 ("refs/heads/alias-3".into(), (0, 0)),
             ]
         );
+
+        // A new batch must walk again, and failed walks are never memoized.
+        let mut missing = jobs[0].clone();
+        missing.upstream = jbgit_core::Oid::ZERO;
+        snapshot::AHEAD_BEHIND_WALKS.set(0);
+        let next = [jobs[0].clone(), missing.clone(), missing];
+        let retry = compute_ahead_behind_batch_sync(&loc, &next, &token).unwrap();
+        assert_eq!(retry, updates[..1]);
+        assert_eq!(snapshot::AHEAD_BEHIND_WALKS.get(), 3);
     }
 
     #[tokio::test]

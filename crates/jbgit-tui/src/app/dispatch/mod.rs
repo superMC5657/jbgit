@@ -584,13 +584,7 @@ impl AppState {
                         }
                     }
                     ModalLayer::FileHistory(fh) if fh.search_editing => {
-                        let chars: Vec<char> = text
-                            .chars()
-                            .filter(|c| *c != '\n' && *c != '\r' && !c.is_control())
-                            .collect();
-                        for ch in chars {
-                            effects.extend(self.dispatch(Action::FileHistorySearchChar(ch)));
-                        }
+                        fh.search_paste(&text);
                     }
                     ModalLayer::FileHistory(fh) if fh.diff.search.editing => {
                         if let Some((prefix, last)) = split_diff_search_paste(&text) {

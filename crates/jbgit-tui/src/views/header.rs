@@ -41,9 +41,15 @@ pub fn render_top_header(
         .unwrap_or("jbgit");
 
     // Repository padding, dropdown indicator and the gap before the branch.
-    let names_budget = left_budget.saturating_sub(5);
+    let mut names_budget = left_budget.saturating_sub(5);
+    let mut gap = " ";
     // (offset within the pill, width) of the `↓N` behind counter.
     let mut behind_badge: Option<(u16, u16)> = None;
+    let state_banner = state
+        .repo_snapshot
+        .as_ref()
+        .and_then(|snap| localized_state_banner(&snap.state, &state.i18n));
+    let mut has_ongoing_pill = false;
     let (pill_text, pill_fg, pill_bg) = if let Some(snap) = &state.repo_snapshot {
         let ongoing = match &snap.state {
             jbgit_core::RepositoryState::Rebase { progress, .. }
@@ -71,6 +77,27 @@ pub fn render_top_header(
             _ => None,
         }
         .unwrap_or_default();
+        has_ongoing_pill = !ongoing.is_empty();
+        // States without a pill label (Detached, Bisect) rely on the banner,
+        // so reserve its width before sizing names instead of letting it clip.
+        let required_banner_w = if has_ongoing_pill {
+            0
+        } else {
+            state_banner.as_ref().map_or(0, |b| b.width() + 3)
+        };
+        // During an operation keep enough of both names to identify the
+        // working tree. Give back the toolbar and then the gap if necessary.
+        let mut reserve_pill = |min_pill: usize| {
+            let needed = min_pill + repo_name.width().min(12) + required_banner_w;
+            if names_budget < needed {
+                names_budget = area.width.saturating_sub(5) as usize;
+                if names_budget < needed {
+                    gap = "";
+                    names_budget = area.width.saturating_sub(4) as usize;
+                }
+            }
+            names_budget = names_budget.saturating_sub(required_banner_w);
+        };
         if let Some(branch) = &snap.head_branch {
             let unborn = if snap.is_unborn_head {
                 state.i18n.t("view.header.unborn")
@@ -86,6 +113,9 @@ pub fn render_top_header(
             let ab_suffix = glyphs.format_ahead_behind(ahead_behind);
             let fixed =
                 glyphs.head.width() + 5 + unborn.width() + ab_suffix.width() + ongoing.width();
+            if has_ongoing_pill || required_banner_w > 0 {
+                reserve_pill(fixed + branch.width().min(7));
+            }
             let available = names_budget.saturating_sub(fixed);
             let branch_budget = available - repo_name.width().min(available / 2);
             let branch = crate::views::truncate_to_width(branch, branch_budget.max(1));
@@ -117,13 +147,15 @@ pub fn render_top_header(
                 .head_oid
                 .map(|o| o.short())
                 .unwrap_or_else(|| state.i18n.t("view.header.detached").to_string());
+            let pill = format!(
+                " {} {short}{ongoing} ▾ ",
+                ctx.glyph_mode.symbols().detached_head
+            );
+            if has_ongoing_pill || required_banner_w > 0 {
+                reserve_pill(pill.width());
+            }
             (
-                format!(
-                    " {} {}{} ▾ ",
-                    ctx.glyph_mode.symbols().detached_head,
-                    short,
-                    ongoing
-                ),
+                pill,
                 ctx.theme.ref_detached.pill_fg,
                 ctx.theme.ref_detached.pill_bg,
             )
@@ -175,7 +207,7 @@ pub fn render_top_header(
         5,
         HitTarget::HeaderRepoName,
     );
-    spans.push(Span::styled(" ", Style::default().bg(bg)));
+    spans.push(Span::styled(gap, Style::default().bg(bg)));
 
     let branch_start_x = area.x.saturating_add(span_width(&spans));
     let pill_w = pill_text.width() as u16;
@@ -217,8 +249,10 @@ pub fn render_top_header(
         }
     }
 
-    if let Some(snap) = &state.repo_snapshot
-        && let Some(banner) = localized_state_banner(&snap.state, &state.i18n)
+    if let Some(banner) = state_banner
+        // States without a pill label always show their banner; redundant
+        // banners only appear when the toolbar still fits.
+        && (!has_ongoing_pill || span_width(&spans) as usize + banner.width() + 3 <= left_budget)
     {
         spans.push(Span::raw(" "));
         spans.push(Span::styled(
