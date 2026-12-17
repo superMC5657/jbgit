@@ -525,8 +525,9 @@ pub fn fit_left_right_spans(
         } else {
             let rest = avail.saturating_sub(used);
             if rest > 0 {
-                spans.push(Span::styled(truncate_to_width(&s.content, rest), s.style));
-                used = avail;
+                let truncated = truncate_to_width(&s.content, rest);
+                used += truncated.width();
+                spans.push(Span::styled(truncated, s.style));
             }
             break;
         }

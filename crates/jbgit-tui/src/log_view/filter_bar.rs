@@ -495,32 +495,26 @@ pub fn filter_suggestions_with_context(
             .unwrap_or("")
             .trim_start_matches(['-', '+']),
     };
-    let mut base: Vec<String> = Vec::new();
-    let mut push_unique = |item: String| {
-        if !base.contains(&item) {
-            base.push(item);
-        }
-    };
+    let mut dirs = Vec::new();
+    let mut base = Vec::new();
     match field {
         FilterField::Branch => {
-            push_unique("HEAD".to_string());
+            base.push("HEAD");
             if has_favorites {
-                push_unique("Favorites".to_string());
+                base.push("Favorites");
             }
-            for h in history {
-                push_unique(h.clone());
-            }
+        }
+        FilterField::User => base.push("@me"),
+        _ => {}
+    }
+    base.extend(history.iter().map(String::as_str));
+    match field {
+        FilterField::Branch => {
             if let Some(s) = snap {
-                for r in &s.refs {
-                    push_unique(r.name.clone());
-                }
+                base.extend(s.refs.iter().map(|r| r.name.as_str()));
             }
         }
         FilterField::User => {
-            push_unique("@me".to_string());
-            for h in history {
-                push_unique(h.clone());
-            }
             if let Some(s) = snap {
                 let mut counts: rustc_hash::FxHashMap<&str, usize> = Default::default();
                 for c in s.commits.iter() {
@@ -528,27 +522,14 @@ pub fn filter_suggestions_with_context(
                 }
                 let mut authors: Vec<_> = counts.into_iter().collect();
                 authors.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
-                for (a, _) in authors.into_iter().take(200) {
-                    push_unique(a.to_string());
-                }
+                base.extend(authors.into_iter().take(200).map(|(name, _)| name));
             }
         }
-        FilterField::Date => {
-            for h in history {
-                push_unique(h.clone());
-            }
-            for preset in ["today", "yesterday", "7d", "30d", "all"] {
-                push_unique(preset.to_string());
-            }
-        }
+        FilterField::Date => base.extend(["today", "yesterday", "7d", "30d", "all"]),
         FilterField::Paths => {
-            for h in history {
-                push_unique(h.clone());
-            }
             if let Some(s) = snap
                 && let Ok(entries) = std::fs::read_dir(&s.workdir)
             {
-                let mut dirs = Vec::new();
                 for e in entries.flatten() {
                     let name = e.file_name().to_string_lossy().to_string();
                     if !name.starts_with('.') {
@@ -556,17 +537,15 @@ pub fn filter_suggestions_with_context(
                     }
                 }
                 dirs.sort();
-                for d in dirs {
-                    push_unique(d);
-                }
+                base.extend(dirs.iter().map(String::as_str));
             }
         }
     }
-    if last.is_empty() {
-        return base;
-    }
+    let mut seen = rustc_hash::FxHashSet::default();
+    let mut matcher = (!last.is_empty()).then(|| jbgit_core::FuzzyQuery::new(last));
     base.into_iter()
-        .filter(|s| jbgit_core::fuzzy_match(s, last))
+        .filter(|&s| seen.insert(s) && matcher.as_mut().is_none_or(|m| m.matches(s)))
+        .map(str::to_owned)
         .collect()
 }
 

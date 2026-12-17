@@ -157,6 +157,13 @@ impl BranchesPaneState {
         }
     }
 
+    pub fn ahead_behind(&self, branch: &jbgit_core::RefInfo) -> Option<(usize, usize)> {
+        self.ahead_behind_overrides
+            .get(&branch.full_name)
+            .copied()
+            .or(branch.ahead_behind)
+    }
+
     pub fn apply_ahead_behind_backfill(&mut self, updates: &[(String, (usize, usize))]) {
         if updates.is_empty() {
             return;
@@ -209,26 +216,27 @@ impl BranchesPaneState {
     /// Ref names for the branch filter: the Ctrl+Click set if any, otherwise
     /// the selected node (folders expand to every child branch).
     pub fn filter_ref_names(&self) -> Vec<String> {
-        let mut out: Vec<String> = Vec::new();
-        let push_node = |idx: usize, out: &mut Vec<String>| {
-            for n in self.model.collect_ref_names(idx) {
-                if !out.contains(&n) {
-                    out.push(n);
-                }
-            }
-        };
         if self.multi.is_empty() {
-            if let Some(row) = self.selected_row() {
-                push_node(row.node, &mut out);
-            }
-        } else {
-            for key in &self.multi {
-                if let Some(idx) = self.model.find_by_key(key) {
-                    push_node(idx, &mut out);
-                }
-            }
+            return self
+                .selected_row()
+                .map(|row| self.model.collect_ref_names(row.node))
+                .unwrap_or_default();
         }
-        out
+        // Preserve selection order, including overlapping folders and leaves.
+        let by_key: FxHashMap<_, _> = self
+            .model
+            .nodes
+            .iter()
+            .enumerate()
+            .map(|(i, node)| (node.key.as_str(), i))
+            .collect();
+        let mut seen = FxHashSet::default();
+        self.multi
+            .iter()
+            .filter_map(|key| by_key.get(key.as_str()))
+            .flat_map(|&idx| self.model.collect_ref_names(idx))
+            .filter(|name| seen.insert(name.clone()))
+            .collect()
     }
 
     pub fn toggle_multi(&mut self, key: &str) {

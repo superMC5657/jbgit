@@ -157,7 +157,7 @@ mod tests {
         std::fs::write(root.join("a.txt"), "v2\n").unwrap();
         idx.add_path(Path::new("a.txt")).unwrap();
         let tree2 = repo.find_tree(idx.write_tree().unwrap()).unwrap();
-        let _c2 = repo
+        let c2 = repo
             .commit(
                 Some("refs/heads/b-00"),
                 &sig,
@@ -187,6 +187,26 @@ mod tests {
         let updates = compute_ahead_behind_batch_sync(&loc, &pending, &token).unwrap();
         assert_eq!(updates.len(), 5);
         assert!(updates.iter().all(|(_, ab)| *ab == (0, 0)));
+
+        let jobs = [(c2, c1), (c1, c2), (c2, c1), (c2, c2)]
+            .into_iter()
+            .enumerate()
+            .map(|(i, (local, upstream))| scan_config::PendingAheadBehind {
+                full_name: format!("refs/heads/alias-{i}"),
+                local: crate::probe::to_core_oid(local),
+                upstream: crate::probe::to_core_oid(upstream),
+            })
+            .collect::<Vec<_>>();
+        let updates = compute_ahead_behind_batch_sync(&loc, &jobs, &token).unwrap();
+        assert_eq!(
+            updates,
+            [
+                ("refs/heads/alias-0".into(), (1, 0)),
+                ("refs/heads/alias-1".into(), (0, 1)),
+                ("refs/heads/alias-2".into(), (1, 0)),
+                ("refs/heads/alias-3".into(), (0, 0)),
+            ]
+        );
     }
 
     #[tokio::test]

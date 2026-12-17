@@ -2310,6 +2310,11 @@ fn ahead_behind_backfill_updates_branches_without_rebuilding_graph() {
         .find(|n| n.key == "refs/heads/bugfix/ui")
         .unwrap();
     assert_eq!(node.ahead_behind, Some((3, 2)));
+    let popup = crate::branches_popup::build_popup_rows(ts.state(), "bugfix/ui");
+    assert!(popup.iter().any(|row| matches!(
+        row, crate::branches_popup::PopupRow::Branch(b)
+            if b.full_ref == "refs/heads/bugfix/ui" && b.ahead_behind == Some((3, 2))
+    )));
 }
 
 #[test]

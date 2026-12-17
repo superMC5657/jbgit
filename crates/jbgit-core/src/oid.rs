@@ -29,8 +29,8 @@ impl Oid {
 
     /// Returns the classic 7-character abbreviated SHA-1 hex string.
     pub fn short(&self) -> String {
-        let full = self.to_string();
-        full[..7].to_string()
+        let [a, b, c, d, ..] = self.0;
+        format!("{a:02x}{b:02x}{c:02x}{:x}", d >> 4)
     }
 
     /// Returns `true` if the lowercase hex form of this oid starts with `prefix`
@@ -39,11 +39,11 @@ impl Oid {
         if prefix.is_empty() || prefix.len() > 40 {
             return false;
         }
-        let full = self.to_string();
-        full.as_bytes()
-            .iter()
-            .zip(prefix.as_bytes())
-            .all(|(a, b)| *a == b.to_ascii_lowercase())
+        prefix.bytes().enumerate().all(|(i, digit)| {
+            let byte = self.0[i / 2];
+            let nibble = if i % 2 == 0 { byte >> 4 } else { byte & 0xf };
+            hex_val(digit) == Some(nibble)
+        })
     }
 }
 
@@ -100,5 +100,12 @@ mod tests {
         let oid: Oid = hex.parse().unwrap();
         assert_eq!(oid.to_string(), hex);
         assert_eq!(oid.short(), "0123456");
+        for n in 1..=hex.len() {
+            assert!(oid.matches_hex_prefix(&hex[..n].to_ascii_uppercase()));
+        }
+        assert!(!oid.matches_hex_prefix(""));
+        assert!(!oid.matches_hex_prefix(&format!("{hex}0")));
+        assert!(!oid.matches_hex_prefix("0123457"));
+        assert!(!oid.matches_hex_prefix("0123中"));
     }
 }

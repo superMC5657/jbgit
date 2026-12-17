@@ -66,6 +66,10 @@ pub fn render_console_tab(
         SplitterId::ConsoleMainHorizontal,
         SplitAxis::Horizontal,
     );
+    if split.collapsed && ctx.focused_pane == PaneId::ConsoleOutputDetail {
+        render_output_pane(frame, area, state, ctx);
+        return;
+    }
     ctx.record_splitter_container(
         SplitterId::ConsoleMainHorizontal,
         SplitAxis::Horizontal,
@@ -94,32 +98,44 @@ pub fn render_console_tab(
             ctx,
         );
 
-        let detail_sub = state
-            .console
-            .selected_entry()
-            .map(|e| {
-                let base = format!("#{} {}", e.id, e.timestamp_label());
-                let visible_h = split.second.height.saturating_sub(1) as usize;
-                let sv = console_scroll_view(e, visible_h, state.console.output_scroll());
-                if visible_h > 0 && sv.max_scroll > 0 {
-                    let start = sv.scroll + 1;
-                    let end = (sv.scroll + visible_h).min(sv.total_lines);
-                    let pct = (sv.scroll * 100 + sv.max_scroll / 2) / sv.max_scroll;
-                    format!("{base}  L{start}-{end}/{} ({pct}%)", sv.total_lines)
-                } else {
-                    base
-                }
-            })
-            .unwrap_or_default();
-        let out_body = render_pane_frame(
-            frame,
-            split.second,
-            PaneId::ConsoleOutputDetail,
-            &detail_sub,
-            ctx,
-        );
-        render_command_output(frame, out_body, state, ctx);
+        render_output_pane(frame, split.second, state, ctx);
     }
+}
+
+fn render_output_pane(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    state: &AppState,
+    ctx: &mut RenderContext<'_>,
+) {
+    let detail_sub = state
+        .console
+        .selected_entry()
+        .map(|e| {
+            let base = format!("#{} {}", e.id, e.timestamp_label());
+            let visible_h = area.height.saturating_sub(1) as usize;
+            let sv = console_scroll_view(e, visible_h, state.console.output_scroll());
+            if visible_h > 0 && sv.max_scroll > 0 {
+                let start = sv.scroll + 1;
+                let end = (sv.scroll + visible_h).min(sv.total_lines);
+                let pct = (sv.scroll * 100 + sv.max_scroll / 2) / sv.max_scroll;
+                let position = format!("L{start}-{end}/{} ({pct}%)", sv.total_lines);
+                let room = (area.width as usize)
+                    .saturating_sub(ctx.pane_title(PaneId::ConsoleOutputDetail).width() + 3);
+                if base.width() + 2 + position.width() <= room {
+                    format!("{base}  {position}")
+                } else if position.width() <= room {
+                    position
+                } else {
+                    format!("{pct}%")
+                }
+            } else {
+                base
+            }
+        })
+        .unwrap_or_default();
+    let out_body = render_pane_frame(frame, area, PaneId::ConsoleOutputDetail, &detail_sub, ctx);
+    render_command_output(frame, out_body, state, ctx);
 }
 
 fn render_command_list(
@@ -176,31 +192,44 @@ fn render_command_list(
             Some(code) => (format!(" ✗{code} "), ctx.theme.status_conflicted),
         };
 
-        let dur = entry
+        // Give the command enough room to distinguish similar operations.
+        // The detail pane still shows the timestamp and full exit status.
+        let width = area.width as usize;
+        let mut dur = entry
             .duration_ms
-            .map(|ms| format!(" {ms}ms"))
-            .unwrap_or_else(|| " …".to_string());
-
-        let ts = format!(" [{}]", entry.timestamp_label());
-        let reserved = ts.width() + badge_txt.width() + dur.width();
-        let max_cmd = (area.width as usize).saturating_sub(reserved);
-
-        let line = Line::from(vec![
-            Span::styled(ts, Style::default().fg(ctx.theme.fg_muted)),
-            Span::styled(
-                badge_txt,
-                Style::default().fg(badge_fg).add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(
-                truncate_to_width(&entry.command_line, max_cmd),
-                Style::default().fg(if is_sel {
-                    ctx.theme.fg_bright
-                } else {
-                    ctx.theme.fg_primary
-                }),
-            ),
-            Span::styled(dur, Style::default().fg(ctx.theme.fg_muted)),
-        ]);
+            .map(|ms| format!(" {ms}ms "))
+            .unwrap_or_default();
+        let min_cmd = entry.command_line.width().min(16);
+        let room = width.saturating_sub(badge_txt.width() + min_cmd);
+        let ts = if room >= 11 + dur.width() {
+            format!(" [{}]", entry.timestamp_label())
+        } else {
+            String::new()
+        };
+        if room < dur.width() {
+            dur.clear();
+        }
+        let muted = Style::default().fg(ctx.theme.fg_muted);
+        let line = Line::from(crate::views::fit_left_right_spans(
+            vec![
+                Span::styled(ts, muted),
+                Span::styled(
+                    badge_txt,
+                    Style::default().fg(badge_fg).add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(
+                    entry.command_line.clone(),
+                    Style::default().fg(if is_sel {
+                        ctx.theme.fg_bright
+                    } else {
+                        ctx.theme.fg_primary
+                    }),
+                ),
+            ],
+            vec![Span::styled(dur, muted)],
+            width,
+            0,
+        ));
 
         frame.render_widget(
             Paragraph::new(line).style(Style::default().bg(bg)),
@@ -252,88 +281,42 @@ fn render_command_output(
         return;
     };
 
-    let mut lines: Vec<Line<'_>> = Vec::new();
-    let status_span = match entry.exit_code {
-        None => {
-            let sp = state.spinner_char().to_string();
-            Span::styled(
-                state
-                    .i18n
-                    .t_fmt("view.console.running", &[("spinner", &sp)]),
-                Style::default().fg(ctx.theme.border_focused),
-            )
-        }
-        Some(0) => {
-            let ms = entry.duration_ms.unwrap_or_default().to_string();
-            Span::styled(
-                state
-                    .i18n
-                    .t_fmt("view.console.exit_status", &[("code", "0"), ("ms", &ms)]),
-                Style::default()
-                    .fg(ctx.theme.status_added)
-                    .add_modifier(Modifier::BOLD),
-            )
-        }
-        Some(code) => {
-            let code_s = code.to_string();
-            let ms = entry.duration_ms.unwrap_or_default().to_string();
-            Span::styled(
-                state.i18n.t_fmt(
-                    "view.console.exit_status",
-                    &[("code", &code_s), ("ms", &ms)],
-                ),
-                Style::default()
-                    .fg(ctx.theme.status_conflicted)
-                    .add_modifier(Modifier::BOLD),
-            )
-        }
+    let ConsoleScrollView {
+        total_lines,
+        max_scroll,
+        scroll,
+    } = console_scroll_view(entry, visible_h, state.console.output_scroll());
+    ctx.record_scroll_bound(ScrollPane::ConsoleOutput, visible_h, max_scroll);
+    let show_scrollbar = max_scroll > 0 && area.width >= 4;
+    let content_area = Rect {
+        width: area.width - u16::from(show_scrollbar),
+        ..area
     };
 
-    lines.push(Line::from(vec![
-        Span::styled(
-            format!(" $ {}  ", entry.command_line),
-            Style::default()
-                .fg(ctx.theme.fg_bright)
-                .add_modifier(Modifier::BOLD),
-        ),
-        status_span,
-    ]));
-    lines.push(Line::from(Span::styled(
-        " ────────────────────────────────────────",
-        Style::default().fg(ctx.theme.border_splitter),
-    )));
-
-    if !entry.has_output() {
+    // Logical rows 0 and 1 are the command and rule. Index directly into the
+    // output for the rest so deep scrolls never format off-screen lines.
+    let end = (scroll + visible_h).min(total_lines);
+    let mut lines = Vec::with_capacity(end - scroll);
+    if scroll < 2 {
+        let header = command_header(state, ctx.theme, entry, content_area.width as usize);
+        lines.extend(header.into_iter().take(end).skip(scroll));
+    }
+    if end > 2 && !entry.has_output() {
         lines.push(Line::from(Span::styled(
             state.i18n.t("view.console.no_output"),
             Style::default().fg(ctx.theme.fg_muted),
         )));
-    } else {
-        for line in &entry.output_lines {
+    } else if end > 2 {
+        let visible = &entry.output_lines[scroll.saturating_sub(2)..end - 2];
+        lines.extend(visible.iter().map(|line| {
             let severity = classify_console_line(line, entry.exit_code);
-            lines.push(Line::from(Span::styled(
-                format!(" {}", line.text),
-                severity_style(severity, ctx.theme),
-            )));
-        }
+            Line::from(vec![
+                Span::raw(" "),
+                Span::styled(line.text.as_str(), severity_style(severity, ctx.theme)),
+            ])
+        }));
     }
-
-    let sv = console_scroll_view(entry, visible_h, state.console.output_scroll());
-    debug_assert_eq!(sv.total_lines, lines.len());
-    ctx.record_scroll_bound(ScrollPane::ConsoleOutput, visible_h, sv.max_scroll);
-    let total_lines = sv.total_lines;
-    let max_scroll = sv.max_scroll;
-    let scroll = sv.scroll;
-
-    let show_scrollbar = max_scroll > 0 && area.width >= 4;
-    let content_area = if show_scrollbar {
-        Rect::new(area.x, area.y, area.width - 1, area.height)
-    } else {
-        area
-    };
-
-    let slice: Vec<Line<'_>> = lines.into_iter().skip(scroll).take(visible_h).collect();
-    frame.render_widget(Paragraph::new(slice), content_area);
+    frame.render_widget(Paragraph::new(lines), content_area);
 
     if show_scrollbar {
         let thumb_h = ((visible_h * visible_h) / total_lines).clamp(1, visible_h);
@@ -355,6 +338,61 @@ fn render_command_output(
             cell.set_symbol(if is_thumb { "┃" } else { "│" });
             cell.set_style(if is_thumb { thumb_style } else { track_style });
         }
+    }
+}
+
+fn command_header(
+    state: &AppState,
+    theme: &ThemePalette,
+    entry: &GitConsoleEntry,
+    width: usize,
+) -> [Line<'static>; 2] {
+    let status = if let Some(code) = entry.exit_code {
+        let ms = entry.duration_ms.unwrap_or_default().to_string();
+        let color = if code == 0 {
+            theme.status_added
+        } else {
+            theme.status_conflicted
+        };
+        Span::styled(
+            state.i18n.t_fmt(
+                "view.console.exit_status",
+                &[("code", &code.to_string()), ("ms", &ms)],
+            ),
+            Style::default().fg(color).add_modifier(Modifier::BOLD),
+        )
+    } else {
+        Span::styled(
+            state
+                .i18n
+                .t_fmt("view.console.running", &[("spinner", state.spinner_char())]),
+            Style::default().fg(theme.border_focused),
+        )
+    };
+
+    let command = Span::styled(
+        format!(
+            " $ {}",
+            truncate_to_width(&entry.command_line, width.saturating_sub(3))
+        ),
+        Style::default()
+            .fg(theme.fg_bright)
+            .add_modifier(Modifier::BOLD),
+    );
+    let rule = |n: usize| Span::styled("─".repeat(n), Style::default().fg(theme.border_splitter));
+    let gap = width.saturating_sub(command.width() + status.width());
+    if gap >= 2 {
+        [
+            Line::from(vec![command, Span::raw(" ".repeat(gap - 1)), status]),
+            Line::from(rule(width)),
+        ]
+    } else {
+        // On a narrow split put the status on the rule instead of clipping it.
+        let n = width.saturating_sub(status.width() + 2);
+        [
+            Line::from(command),
+            Line::from(vec![rule(n), Span::raw(" "), status]),
+        ]
     }
 }
 
@@ -407,14 +445,21 @@ mod tests {
     }
 
     fn row_text(buf: &Buffer, y: u16) -> String {
-        (0..buf.area.width).map(|x| buf[(x, y)].symbol()).collect()
+        let mut row = String::new();
+        let mut x = 0;
+        while x < buf.area.width {
+            let symbol = buf[(x, y)].symbol();
+            row.push_str(symbol);
+            x += symbol.width().max(1) as u16;
+        }
+        row
     }
 
     fn find_row_containing(buf: &Buffer, needle: &str) -> Option<(u16, u16)> {
         for y in 0..buf.area.height {
             let line = row_text(buf, y);
             if let Some(byte_idx) = line.find(needle) {
-                let col = line[..byte_idx].chars().count() as u16;
+                let col = line[..byte_idx].width() as u16;
                 return Some((y, col));
             }
         }
@@ -507,6 +552,70 @@ mod tests {
             assert_eq!(buf[(fatal_x, fatal_y)].fg, theme.status_conflicted);
             assert_ne!(theme.ref_detached.icon, theme.fg_primary);
             assert_ne!(theme.status_conflicted, theme.fg_primary);
+        }
+    }
+
+    #[test]
+    fn narrow_output_scrolls_through_header_rule_and_empty_placeholder() {
+        let mut state = make_state(GitConsoleEntry {
+            id: 6,
+            started_at: Local::now(),
+            duration_ms: Some(95),
+            command_line: "git status --short --branch".into(),
+            output_lines: Vec::new(),
+            exit_code: Some(128),
+        });
+        let theme = ThemePalette::darcula(true);
+        let list = render_with_theme(&theme, 24, 1, |f, area, ctx| {
+            render_command_list(f, area, &state, ctx);
+        });
+        assert!(row_text(&list, 0).contains("git status"));
+        let status = state
+            .i18n
+            .t_fmt("view.console.exit_status", &[("code", "128"), ("ms", "95")]);
+        for (offset, expected) in [
+            (0, "$ git status"),
+            (1, status.as_str()),
+            (2, state.i18n.t("view.console.no_output")),
+        ] {
+            state.console.set_output_scroll_for_test(offset);
+            let buf = render_with_theme(&theme, 24, 1, |f, area, ctx| {
+                render_command_output(f, area, &state, ctx);
+            });
+            assert!(row_text(&buf, 0).contains(expected), "{buf:?}");
+            assert_eq!(buf[(23, 0)].symbol(), "┃");
+        }
+    }
+
+    #[test]
+    fn deep_scroll_renders_only_the_expected_window_with_severity_colors() {
+        let mut state = make_state(GitConsoleEntry {
+            id: 7,
+            started_at: Local::now(),
+            duration_ms: Some(100),
+            command_line: "git fetch".into(),
+            output_lines: (0..10_000)
+                .map(|i| ConsoleLine {
+                    stream: ConsoleStream::Stderr,
+                    text: format!("warning: row-{i}"),
+                })
+                .collect(),
+            exit_code: Some(0),
+        });
+        let theme = ThemePalette::darcula(true);
+        for offset in [1, 2, 9_000, usize::MAX] {
+            state.console.set_output_scroll_for_test(offset);
+            let buf = render_with_theme(&theme, 40, 4, |f, area, ctx| {
+                render_command_output(f, area, &state, ctx);
+            });
+            for y in 0..4 {
+                let logical = offset.min(9_998) + y as usize;
+                if logical >= 2 {
+                    let expected = format!("warning: row-{}", logical - 2);
+                    assert!(row_text(&buf, y).contains(&expected));
+                    assert_eq!(buf[(1, y)].fg, theme.ref_detached.icon);
+                }
+            }
         }
     }
 

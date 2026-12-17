@@ -258,22 +258,7 @@ pub fn fuzzy_indices(haystack: &str, needle: &str) -> Option<(u32, Vec<u32>)> {
     if needle.is_empty() {
         return Some((0, Vec::new()));
     }
-    let mut matcher = nucleo_matcher::Matcher::new(nucleo_matcher::Config::DEFAULT.match_paths());
-    let pattern = nucleo_matcher::pattern::Pattern::parse(
-        needle,
-        nucleo_matcher::pattern::CaseMatching::Smart,
-        nucleo_matcher::pattern::Normalization::Smart,
-    );
-    let mut buf = Vec::new();
-    let mut indices = Vec::new();
-    let score = pattern.indices(
-        nucleo_matcher::Utf32Str::new(haystack, &mut buf),
-        &mut matcher,
-        &mut indices,
-    )?;
-    indices.sort_unstable();
-    indices.dedup();
-    Some((score, indices))
+    crate::FuzzyQuery::for_paths(needle).indices(haystack)
 }
 
 /// Fuzzy-filters a slice of repository paths using a single reused `nucleo`

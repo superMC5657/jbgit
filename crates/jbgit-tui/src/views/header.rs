@@ -20,6 +20,17 @@ pub fn render_top_header(
     }
 
     let bg = ctx.theme.bg_panel;
+    let spinner = if state.has_active_tasks() {
+        format!(" {} ", state.spinner_char())
+    } else {
+        String::new()
+    };
+    let refresh_btn = " ↻ ";
+    let glyph_btn = format!(" {} ", ctx.glyph_mode.label());
+    let help_btn = " ? ";
+    let spinner_w = spinner.width() as u16;
+    let right_w = spinner_w + (refresh_btn.width() + glyph_btn.width() + help_btn.width()) as u16;
+    let left_budget = area.width.saturating_sub(right_w) as usize;
     let mut spans: Vec<Span<'_>> = Vec::new();
 
     let repo_name = state
@@ -29,50 +40,11 @@ pub fn render_top_header(
         .or_else(|| state.repo_path_display.file_name().and_then(|s| s.to_str()))
         .unwrap_or("jbgit");
 
-    let repo_hovered = ctx.hover_target == Some(&HitTarget::HeaderRepoName);
-    let repo_bg = if repo_hovered { ctx.theme.bg_hover } else { bg };
-    let caret_fg = if repo_hovered {
-        ctx.theme.fg_bright
-    } else {
-        ctx.theme.fg_muted
-    };
-
-    let repo_name_part = format!(" {repo_name} ");
-    let caret_part = "▾ ";
-    let repo_label_w = (repo_name_part.width() + caret_part.width()) as u16;
-    spans.push(Span::styled(
-        repo_name_part,
-        Style::default()
-            .fg(ctx.theme.fg_bright)
-            .bg(repo_bg)
-            .add_modifier(Modifier::BOLD),
-    ));
-    spans.push(Span::styled(
-        caret_part,
-        Style::default().fg(caret_fg).bg(repo_bg),
-    ));
-    // Clicking the repository name opens the repository switcher.
-    ctx.hit_registry.register(
-        Rect::new(area.x, area.y, repo_label_w.min(area.width), 1),
-        5,
-        HitTarget::HeaderRepoName,
-    );
-    spans.push(Span::styled(" ", Style::default().bg(bg)));
-
-    let branch_start_x = area.x.saturating_add(span_width(&spans));
+    // Repository padding, dropdown indicator and the gap before the branch.
+    let names_budget = left_budget.saturating_sub(5);
     // (offset within the pill, width) of the `↓N` behind counter.
     let mut behind_badge: Option<(u16, u16)> = None;
     let (pill_text, pill_fg, pill_bg) = if let Some(snap) = &state.repo_snapshot {
-        let ab_suffix = snap
-            .head_branch
-            .as_ref()
-            .and_then(|head_branch| {
-                snap.refs
-                    .iter()
-                    .find(|r| r.is_head && &r.name == head_branch)
-            })
-            .map(|r| ctx.glyph_mode.symbols().format_ahead_behind(r.ahead_behind))
-            .unwrap_or_default();
         let ongoing = match &snap.state {
             jbgit_core::RepositoryState::Rebase { progress, .. }
             | jbgit_core::RepositoryState::RebaseInteractive { progress, .. }
@@ -110,10 +82,16 @@ pub fn render_top_header(
                 .iter()
                 .find(|r| r.is_head && &r.name == branch)
                 .and_then(|r| r.ahead_behind);
+            let glyphs = ctx.glyph_mode.symbols();
+            let ab_suffix = glyphs.format_ahead_behind(ahead_behind);
+            let fixed =
+                glyphs.head.width() + 5 + unborn.width() + ab_suffix.width() + ongoing.width();
+            let available = names_budget.saturating_sub(fixed);
+            let branch_budget = available - repo_name.width().min(available / 2);
+            let branch = crate::views::truncate_to_width(branch, branch_budget.max(1));
             if let Some((ahead, behind)) = ahead_behind
                 && behind > 0
             {
-                let glyphs = ctx.glyph_mode.symbols();
                 let prefix = format!(" {} {}{}", glyphs.head, branch, unborn);
                 let ahead_part = glyphs.format_ahead_behind(Some((ahead, 0)));
                 let behind_part = glyphs.format_ahead_behind(Some((0, behind)));
@@ -164,6 +142,42 @@ pub fn render_top_header(
         )
     };
 
+    let repo_hovered = ctx.hover_target == Some(&HitTarget::HeaderRepoName);
+    let repo_bg = if repo_hovered { ctx.theme.bg_hover } else { bg };
+    let caret_fg = if repo_hovered {
+        ctx.theme.fg_bright
+    } else {
+        ctx.theme.fg_muted
+    };
+
+    // Reserve space for the branch and toolbar before measuring click targets.
+    let repo_budget = names_budget.saturating_sub(pill_text.width()).max(1);
+    let repo_name_part = format!(
+        " {} ",
+        crate::views::truncate_to_width(repo_name, repo_budget)
+    );
+    let caret_part = "▾ ";
+    let repo_label_w = (repo_name_part.width() + caret_part.width()) as u16;
+    spans.push(Span::styled(
+        repo_name_part,
+        Style::default()
+            .fg(ctx.theme.fg_bright)
+            .bg(repo_bg)
+            .add_modifier(Modifier::BOLD),
+    ));
+    spans.push(Span::styled(
+        caret_part,
+        Style::default().fg(caret_fg).bg(repo_bg),
+    ));
+    // Clicking the repository name opens the repository switcher.
+    ctx.hit_registry.register(
+        Rect::new(area.x, area.y, repo_label_w.min(area.width), 1),
+        5,
+        HitTarget::HeaderRepoName,
+    );
+    spans.push(Span::styled(" ", Style::default().bg(bg)));
+
+    let branch_start_x = area.x.saturating_add(span_width(&spans));
     let pill_w = pill_text.width() as u16;
     let branch_hovered = matches!(
         ctx.hover_target,
@@ -216,19 +230,6 @@ pub fn render_top_header(
         ));
     }
 
-    // Right-side action badges (measure first so long notices truncate instead
-    // of pushing buttons off the bar).
-    let spinner = if state.has_active_tasks() {
-        format!(" {} ", state.spinner_char())
-    } else {
-        String::new()
-    };
-    let refresh_btn = " ↻ ";
-    let glyph_btn = format!(" {} ", ctx.glyph_mode.label());
-    let help_btn = " ? ";
-
-    let spinner_w = spinner.width() as u16;
-    let right_w = spinner_w + (refresh_btn.width() + glyph_btn.width() + help_btn.width()) as u16;
     let base_left_w = span_width(&spans);
     let notice_max = area
         .width
@@ -329,43 +330,58 @@ pub fn render_tab_bar(
     let mut spans: Vec<Span<'_>> = Vec::new();
     let mut cursor_x = area.x;
 
-    for tab in WorkspaceTab::ALL {
-        let active = state.active_tab == tab;
-        let tab_name = match tab {
-            WorkspaceTab::Commit => state.i18n.t("tabs.commit"),
-            WorkspaceTab::Log => state.i18n.t("tabs.log"),
-            WorkspaceTab::Stash => state.i18n.t("tabs.stash"),
-            WorkspaceTab::Console => state.i18n.t("tabs.console"),
-        };
-        let label = match tab {
-            WorkspaceTab::Commit => {
-                let count = state
+    let tabs = WorkspaceTab::ALL.map(|tab| {
+        let (key, count) = match tab {
+            WorkspaceTab::Commit => (
+                "tabs.commit",
+                state
                     .stage_workbench
                     .status()
-                    .map_or(0, |s| s.total_changes());
-                if count > 0 {
-                    format!(" [{}] {} ({}) ", tab.index(), tab_name, count)
-                } else {
-                    format!(" [{}] {} ", tab.index(), tab_name)
-                }
-            }
-            WorkspaceTab::Console => {
-                let count = state.console.len();
-                if count > 0 {
-                    format!(" [{}] {} ({}) ", tab.index(), tab_name, count)
-                } else {
-                    format!(" [{}] {} ", tab.index(), tab_name)
-                }
-            }
-            _ => format!(" [{}] {} ", tab.index(), tab_name),
+                    .map_or(0, |s| s.total_changes()),
+            ),
+            WorkspaceTab::Log => ("tabs.log", 0),
+            WorkspaceTab::Stash => ("tabs.stash", 0),
+            WorkspaceTab::Console => ("tabs.console", state.console.len()),
         };
-
+        let suffix = if count > 0 {
+            format!(" ({count})")
+        } else {
+            String::new()
+        };
+        (tab, state.i18n.t(key), suffix)
+    });
+    // Drop counts before shrinking labels. At the minimum width the four
+    // numeric shortcuts still have separate, fully visible click targets.
+    let width = area.width as usize;
+    let labels_w: usize = tabs.iter().map(|(_, name, _)| name.width() + 6).sum();
+    let counts_w: usize = tabs.iter().map(|(_, _, suffix)| suffix.len()).sum();
+    let compact = labels_w > width;
+    let show_counts = labels_w + counts_w <= width;
+    let compact_w = labels_w.saturating_sub(2 * tabs.len());
+    let name_budget = (width / tabs.len()).saturating_sub(4);
+    for (tab, tab_name, suffix) in tabs {
+        let active = state.active_tab == tab;
+        let label = if compact {
+            let name = if compact_w <= width {
+                tab_name.to_string()
+            } else {
+                crate::views::truncate_to_width(tab_name, name_budget)
+            };
+            format!(" {} {name} ", tab.index())
+        } else {
+            let count = if show_counts { suffix.as_str() } else { "" };
+            format!(" [{}] {tab_name}{count} ", tab.index())
+        };
         let w = label.width() as u16;
         let style = if active {
             Style::default()
                 .fg(ctx.theme.fg_bright)
                 .bg(ctx.theme.bg_selection_focused)
                 .add_modifier(Modifier::BOLD)
+        } else if ctx.hover_target == Some(&HitTarget::ToolTab(tab)) {
+            Style::default()
+                .fg(ctx.theme.fg_bright)
+                .bg(ctx.theme.bg_hover)
         } else {
             Style::default()
                 .fg(ctx.theme.fg_muted)

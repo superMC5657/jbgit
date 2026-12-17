@@ -7,6 +7,7 @@ use std::collections::HashSet;
 use chrono::{Local, NaiveDate, TimeZone};
 use fixedbitset::FixedBitSet;
 use regex::{Regex, RegexBuilder};
+use rustc_hash::FxHashSet;
 use thiserror::Error;
 
 use crate::graph::{PermanentLinearGraph, ReachableNodes};
@@ -103,6 +104,41 @@ pub struct BranchFilter {
     pub exclude: Vec<String>,
     /// Revision ranges `a..b` (commits reachable from `b` excluding `a`).
     pub ranges: Vec<(String, String)>,
+}
+
+/// A folder selection can expand to thousands of literal refs. Only wildcard
+/// expressions need a pattern scan for every ref.
+#[derive(Default)]
+struct RefPatterns<'a> {
+    exact: FxHashSet<&'a str>,
+    globs: Vec<&'a str>,
+}
+
+impl<'a> RefPatterns<'a> {
+    fn new(patterns: &'a [String]) -> Self {
+        let mut result = Self::default();
+        for pattern in patterns {
+            if pattern.contains(['*', '?']) {
+                result.globs.push(pattern);
+            } else {
+                result.exact.insert(pattern);
+            }
+        }
+        result
+    }
+
+    fn matches(&self, name: &str) -> bool {
+        self.exact.contains(name) || self.globs.iter().any(|p| glob_match(p, name))
+    }
+
+    fn matches_ref(&self, r: &RefInfo) -> bool {
+        self.matches(&r.name) || self.matches(&r.full_name)
+    }
+
+    fn matches_head(&self, branch: Option<&str>) -> bool {
+        self.matches("HEAD")
+            || branch.is_some_and(|b| self.matches(b) || self.matches(&format!("refs/heads/{b}")))
+    }
 }
 
 impl BranchFilter {
@@ -240,14 +276,15 @@ impl BranchFilter {
             return self.clone();
         }
         let mut include = Vec::new();
+        let mut seen = FxHashSet::default();
         for tok in &self.include {
             if Self::is_favorites_token(tok) {
                 for fav in favorites {
-                    if !include.contains(fav) {
+                    if seen.insert(fav.as_str()) {
                         include.push(fav.clone());
                     }
                 }
-            } else if !include.contains(tok) {
+            } else if seen.insert(tok.as_str()) {
                 include.push(tok.clone());
             }
         }
@@ -256,10 +293,6 @@ impl BranchFilter {
             exclude: self.exclude.clone(),
             ranges: self.ranges.clone(),
         }
-    }
-
-    fn ref_matches(pattern: &str, r: &RefInfo) -> bool {
-        glob_match(pattern, &r.name) || glob_match(pattern, &r.full_name)
     }
 
     /// Head commits whose ancestry forms the visible set (for `include`/`exclude` rules).
@@ -271,21 +304,16 @@ impl BranchFilter {
     ) -> Vec<Oid> {
         let mut out = Vec::new();
         let include_all = self.include.is_empty() && self.ranges.is_empty();
-        let head_matches = |pattern: &str| -> bool {
-            glob_match(pattern, "HEAD")
-                || head_branch.is_some_and(|b| {
-                    glob_match(pattern, b) || glob_match(pattern, &format!("refs/heads/{b}"))
-                })
-        };
+        let include = RefPatterns::new(&self.include);
+        let exclude = RefPatterns::new(&self.exclude);
         if let Some(head) = head_oid
-            && (include_all || self.include.iter().any(|p| head_matches(p)))
-            && !self.exclude.iter().any(|p| head_matches(p))
+            && (include_all || include.matches_head(head_branch))
+            && !exclude.matches_head(head_branch)
         {
             out.push(head);
         }
         for r in refs {
-            let included = include_all || self.include.iter().any(|p| Self::ref_matches(p, r));
-            if included && !self.exclude.iter().any(|p| Self::ref_matches(p, r)) {
+            if (include_all || include.matches_ref(r)) && !exclude.matches_ref(r) {
                 out.push(r.target_oid);
             }
         }
@@ -335,20 +363,15 @@ impl BranchFilter {
         }
 
         let exclude_reach = if !expanded.exclude.is_empty() && !expanded.ranges.is_empty() {
-            let head_matches = |pattern: &str| -> bool {
-                glob_match(pattern, "HEAD")
-                    || snapshot.head_branch.as_deref().is_some_and(|b| {
-                        glob_match(pattern, b) || glob_match(pattern, &format!("refs/heads/{b}"))
-                    })
-            };
+            let exclude = RefPatterns::new(&expanded.exclude);
             let mut excl_heads: Vec<_> = snapshot
                 .refs
                 .iter()
-                .filter(|r| expanded.exclude.iter().any(|p| Self::ref_matches(p, r)))
+                .filter(|r| exclude.matches_ref(r))
                 .filter_map(|r| graph.node_of_oid(&r.target_oid))
                 .collect();
             if let Some(head) = snapshot.head_oid
-                && expanded.exclude.iter().any(|p| head_matches(p))
+                && exclude.matches_head(snapshot.head_branch.as_deref())
                 && let Some(node) = graph.node_of_oid(&head)
             {
                 excl_heads.push(node);
@@ -1065,6 +1088,30 @@ mod tests {
         let got = matched(&both);
         assert!(got.iter().all(|n| [4, 5, 6].contains(n)));
         assert!(!got.contains(&6), "Bot commit filtered by user");
+    }
+
+    #[test]
+    fn branch_heads_mix_exact_names_globs_and_head_aliases() {
+        let refs = [
+            branch("feature/甲", 1),
+            branch("feature/乙", 2),
+            branch("topic", 3),
+            branch("alias", 3),
+            branch("Topic", 4),
+        ];
+        let filter = BranchFilter::parse(
+            "feature/? refs/heads/topic alias refs/heads/main -refs/heads/feature/乙",
+        );
+        assert_eq!(
+            filter.select_heads(&refs, Some("main"), Some(oid(5))),
+            [oid(1), oid(3), oid(5)]
+        );
+        let expanded = BranchFilter::parse("topic Favorites alias").expand_favorites(&[
+            "alias".into(),
+            "topic".into(),
+            "feature/甲".into(),
+        ]);
+        assert_eq!(expanded.include, ["topic", "alias", "feature/甲"]);
     }
 
     #[test]

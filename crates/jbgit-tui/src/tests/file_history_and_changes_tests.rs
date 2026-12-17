@@ -1765,7 +1765,7 @@ fn file_history_context_menu_repo_version_affected_files_scope_pagination_search
 
     // 6. Inline '/' fuzzy search on Commits list
     ts.send_key(KeyCode::Char('/'), KeyModifiers::NONE);
-    for ch in "Carol".chars() {
+    for ch in "Crl".chars() {
         ts.send_key(KeyCode::Char(ch), KeyModifiers::NONE);
     }
     ts.send_key(KeyCode::Enter, KeyModifiers::NONE);
@@ -1779,6 +1779,14 @@ fn file_history_context_menu_repo_version_affected_files_scope_pagination_search
         ts.state().modal_stack.file_history().unwrap().visible_len(),
         3
     );
+
+    ts.send_key(KeyCode::Char('/'), KeyModifiers::NONE);
+    ts.type_str("pars");
+    ts.send_key(KeyCode::Enter, KeyModifiers::NONE);
+    let fh = ts.state().modal_stack.file_history().unwrap();
+    assert_eq!(fh.visible_len(), 1);
+    assert_eq!(fh.selected_entry().unwrap().oid, c2);
+    ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
 
     // 7. Space non-adjacent two-version comparison (pin c3, jump down 2 to c1)
     ts.dispatch(Action::FileHistorySelect {

@@ -5,6 +5,7 @@ pub mod console;
 pub mod details;
 pub mod epoch;
 pub mod filter;
+mod fuzzy;
 pub mod git_ops;
 pub mod graph;
 pub mod key_token;
@@ -61,6 +62,7 @@ pub use filter::{
     BranchFilter, DateFilter, FilterError, LogFilterSpec, PathFilter, RangeFilter, RepoUser,
     TextFilter, TextMatcher, UserFilter, UserMatcher, glob_match,
 };
+pub use fuzzy::FuzzyQuery;
 pub use git_ops::{
     FastForward, FixupKind, GitFailure, GitOp, GitOpOutcome, IgnoreRuleKind, MergeOptionConflict,
     MergeOptions, OngoingKind, OngoingStep, PatchSource, PullOptionConflict, PullOptions,

@@ -1272,6 +1272,48 @@ stash_preview_ratio = [1, 1]
 }
 
 #[test]
+fn collapsed_console_follows_focus_and_restores_both_panes_on_resize() {
+    let mut ts = TestSession::with_snapshot(super::snapshot());
+    ts.dispatch(Action::SwitchTab(WorkspaceTab::Console));
+    ts.state_mut().console.push_started(GitConsoleEntry {
+        id: 1,
+        started_at: Local::now(),
+        duration_ms: Some(10),
+        command_line: "git status".into(),
+        output_lines: (0..40)
+            .map(|i| ConsoleLine {
+                stream: ConsoleStream::Stdout,
+                text: format!("result-{i:02}"),
+            })
+            .collect(),
+        exit_code: Some(0),
+    });
+    let list = ts.render(40, 12);
+    assert!(super::screen_text(&list).contains("git status"));
+    ts.send_key(KeyCode::Enter, KeyModifiers::NONE);
+    let detail = ts.render(40, 12);
+    assert!(super::screen_text(&detail).contains("result-00"));
+    assert!(
+        ts.hit_center_of(|t| matches!(t, crate::hit_test::HitTarget::ConsoleCommandRow { .. }))
+            .is_none()
+    );
+    ts.send_key(KeyCode::Char('G'), KeyModifiers::SHIFT);
+    let end = ts.render(40, 12);
+    assert!(super::screen_text(&end).contains("result-39"));
+    assert!(super::screen_text(&end).contains("100%"));
+    let wide = ts.render(120, 24);
+    assert!(super::screen_text(&wide).contains("result-39"));
+    assert!(
+        ts.hit_center_of(|t| matches!(t, crate::hit_test::HitTarget::ConsoleCommandRow { .. }))
+            .is_some()
+    );
+    ts.send_key(KeyCode::Esc, KeyModifiers::NONE);
+    let list = ts.render(40, 12);
+    assert!(!super::screen_text(&list).contains("result-"));
+    assert_eq!(ts.state().focused_pane, PaneId::ConsoleCommandList);
+}
+
+#[test]
 fn console_overscroll_clamps_reverses_and_resizes_cleanly() {
     let mut ts = TestSession::new(super::test_state(".".into()));
     ts.state_mut().console.push_started(GitConsoleEntry {

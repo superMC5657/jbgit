@@ -17,6 +17,115 @@ use crate::views::overlays::context_menu_rect;
 use super::{TestSession, find_item, local, oid, row_text, screen_text, snapshot, top_menu};
 
 #[test]
+fn narrow_workspace_keeps_tab_and_branch_actions_reachable() {
+    let mut snap = snapshot();
+    snap.repo_name = "项目工作目录".repeat(5);
+    snap.head_branch = Some("feature/新功能和修复".repeat(4));
+    snap.refs[0].name = snap.head_branch.clone().unwrap();
+    snap.refs[0].ahead_behind = Some((1, 3));
+    let mut ts = TestSession::with_snapshot(snap);
+    ts.state_mut().i18n = Arc::new(crate::i18n::I18n::load("zh-CN", None));
+    for width in [40, 50, 80, 140] {
+        let buf = ts.render(width, 16);
+        for target in [
+            HitTarget::HeaderRepoName,
+            HitTarget::BranchWidgetPill,
+            HitTarget::HeaderBehindBadge,
+            HitTarget::HeaderRefreshButton,
+            HitTarget::HeaderHelpButton,
+        ] {
+            let rect = ts.region_of(|t| t == &target);
+            assert!(rect.right() <= width);
+        }
+        for tab in WorkspaceTab::ALL {
+            let rect = ts.region_of(|t| *t == HitTarget::ToolTab(tab));
+            assert!(rect.right() <= width);
+            assert!(
+                (rect.x..rect.right())
+                    .any(|x| { buf[(x, rect.y)].symbol() == tab.index().to_string() })
+            );
+        }
+        let (x, y) = ts
+            .hit_center_of(|t| *t == HitTarget::ToolTab(WorkspaceTab::Console))
+            .unwrap();
+        ts.send_mouse(MouseEventKind::Down(MouseButton::Left), x, y);
+        assert_eq!(ts.state().active_tab, WorkspaceTab::Console);
+    }
+}
+
+#[test]
+fn branch_filter_keeps_first_occurrence_across_selected_folders_and_leaves() {
+    let mut ts = TestSession::with_snapshot(snapshot());
+    let pane = &mut ts.state_mut().log.branches;
+    pane.select_key("local:feature");
+    assert_eq!(
+        pane.filter_ref_names(),
+        ["feature/dag-layout", "feature/stage-tracker"]
+    );
+    pane.multi = vec![
+        "refs/heads/feature/stage-tracker".into(),
+        "local:feature".into(),
+        "refs/heads/main".into(),
+    ];
+    assert_eq!(
+        pane.filter_ref_names(),
+        ["feature/stage-tracker", "feature/dag-layout", "main"]
+    );
+}
+
+#[test]
+fn popup_groups_remote_folders_once_and_preserves_natural_order() {
+    let mut snap = snapshot();
+    snap.refs.extend([
+        super::remote("origin/topic10/next", 2),
+        super::remote("other/topic2/three", 1),
+        super::remote("origin/topic2/two", 2),
+        super::remote("origin/topic2/one", 2),
+    ]);
+    let ts = TestSession::with_snapshot(snap);
+    let rows = build_popup_rows(ts.state(), "");
+    let topics: Vec<_> = rows
+        .iter()
+        .filter_map(|row| match row {
+            PopupRow::Folder(name) if name.starts_with("topic") => Some(name.as_str()),
+            PopupRow::Branch(b) if b.short.starts_with("topic") => Some(b.name.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        topics,
+        [
+            "topic2",
+            "origin/topic2/one",
+            "origin/topic2/two",
+            "other/topic2/three",
+            "topic10",
+            "origin/topic10/next",
+        ]
+    );
+}
+
+#[test]
+fn branches_popup_prioritizes_local_name_and_counts_on_narrow_screens() {
+    let mut ts = TestSession::with_snapshot(snapshot());
+    ts.dispatch(Action::OpenBranchesPopup {
+        query: "dag".into(),
+    });
+    let buf = ts.render(50, 16);
+    let local = (1..16)
+        .map(|y| row_text(&buf, y))
+        .find(|s| s.contains("↑1 "))
+        .unwrap();
+    assert!(local.contains("feature/dag-layout"), "{local}");
+    let buf = ts.render(100, 24);
+    assert!((0..24).map(|y| row_text(&buf, y)).any(|s| {
+        s.contains("feature/dag-layout") && s.contains("origin/feature/") && s.contains("↑1")
+    }));
+    let layout = crate::branches_popup::popup_layout(buf.area, 65_535, 65_534);
+    assert_eq!(layout.scroll + layout.list.height as usize, 65_535);
+}
+
+#[test]
 fn branches_popup_fuzzy_search_highlights_and_opens_branch_actions() {
     let mut ts = TestSession::with_snapshot(snapshot());
     ts.dispatch(Action::SwitchTab(WorkspaceTab::Commit));

@@ -10,7 +10,7 @@ use std::fmt::Write as _;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::{Oid, RefInfo, RefKind};
+use crate::{FuzzyQuery, Oid, RefInfo, RefKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BranchCategory {
@@ -495,26 +495,12 @@ impl BranchesTreeModel {
         let keep = if query.is_empty() {
             None
         } else {
-            let mut matcher = nucleo_matcher::Matcher::new(nucleo_matcher::Config::DEFAULT);
-            let pattern = nucleo_matcher::pattern::Pattern::parse(
-                query,
-                nucleo_matcher::pattern::CaseMatching::Smart,
-                nucleo_matcher::pattern::Normalization::Smart,
-            );
-            let mut buf = Vec::new();
+            let mut matcher = FuzzyQuery::new(query);
             let mut keep = vec![false; self.nodes.len()];
             for (idx, node) in self.nodes.iter().enumerate() {
                 if node.is_leaf()
                     && node.ref_name.as_deref().is_some_and(|n| {
-                        pattern
-                            .score(nucleo_matcher::Utf32Str::new(n, &mut buf), &mut matcher)
-                            .is_some()
-                            || pattern
-                                .score(
-                                    nucleo_matcher::Utf32Str::new(&node.label, &mut buf),
-                                    &mut matcher,
-                                )
-                                .is_some()
+                        matcher.matches(n) || (n != node.label && matcher.matches(&node.label))
                     })
                 {
                     let mut cur = Some(idx);
@@ -616,62 +602,43 @@ fn remote_order(a: &str, b: &str) -> Ordering {
 
 /// Fuzzy match backed by `nucleo-matcher` (`fda` matches `feature/dag-layout`).
 pub fn fuzzy_match(haystack: &str, needle: &str) -> bool {
-    let needle = needle.trim();
-    if needle.is_empty() {
-        return true;
-    }
-    let mut matcher = nucleo_matcher::Matcher::new(nucleo_matcher::Config::DEFAULT);
-    let pattern = nucleo_matcher::pattern::Pattern::parse(
-        needle,
-        nucleo_matcher::pattern::CaseMatching::Smart,
-        nucleo_matcher::pattern::Normalization::Smart,
-    );
-    let mut buf = Vec::new();
-    pattern
-        .score(
-            nucleo_matcher::Utf32Str::new(haystack, &mut buf),
-            &mut matcher,
-        )
-        .is_some()
+    needle.trim().is_empty() || FuzzyQuery::new(needle).matches(haystack)
 }
 
 /// Natural ordering: digit runs compare numerically (`v1.9` < `v1.10`),
 /// letters compare case-insensitively.
 pub fn natural_cmp(a: &str, b: &str) -> Ordering {
-    let (mut ai, mut bi) = (a.chars().peekable(), b.chars().peekable());
-    loop {
-        match (ai.peek().copied(), bi.peek().copied()) {
-            (None, None) => return a.cmp(b),
-            (None, Some(_)) => return Ordering::Less,
-            (Some(_), None) => return Ordering::Greater,
-            (Some(ca), Some(cb)) if ca.is_ascii_digit() && cb.is_ascii_digit() => {
-                let mut na = String::new();
-                while let Some(c) = ai.peek().copied().filter(char::is_ascii_digit) {
-                    na.push(c);
-                    ai.next();
-                }
-                let mut nb = String::new();
-                while let Some(c) = bi.peek().copied().filter(char::is_ascii_digit) {
-                    nb.push(c);
-                    bi.next();
-                }
-                let ta = na.trim_start_matches('0');
-                let tb = nb.trim_start_matches('0');
-                let ord = ta.len().cmp(&tb.len()).then_with(|| ta.cmp(tb));
-                if ord != Ordering::Equal {
-                    return ord;
-                }
+    fn take_digits<'a>(s: &mut &'a str) -> &'a str {
+        let n = s
+            .as_bytes()
+            .iter()
+            .take_while(|b| b.is_ascii_digit())
+            .count();
+        let (digits, tail) = s.split_at(n);
+        *s = tail;
+        digits.trim_start_matches('0')
+    }
+
+    let (mut left, mut right) = (a, b);
+    while let (Some(ca), Some(cb)) = (left.chars().next(), right.chars().next()) {
+        let ord = if ca.is_ascii_digit() && cb.is_ascii_digit() {
+            let na = take_digits(&mut left);
+            let nb = take_digits(&mut right);
+            na.len().cmp(&nb.len()).then_with(|| na.cmp(nb))
+        } else {
+            left = &left[ca.len_utf8()..];
+            right = &right[cb.len_utf8()..];
+            if ca.is_ascii() && cb.is_ascii() {
+                ca.to_ascii_lowercase().cmp(&cb.to_ascii_lowercase())
+            } else {
+                ca.to_lowercase().cmp(cb.to_lowercase())
             }
-            (Some(ca), Some(cb)) => {
-                let ord = ca.to_lowercase().cmp(cb.to_lowercase());
-                if ord != Ordering::Equal {
-                    return ord;
-                }
-                ai.next();
-                bi.next();
-            }
+        };
+        if ord != Ordering::Equal {
+            return ord;
         }
     }
+    left.len().cmp(&right.len()).then_with(|| a.cmp(b))
 }
 
 #[cfg(test)]
@@ -820,6 +787,9 @@ mod tests {
     fn natural_order_and_ahead_behind_on_head() {
         assert_eq!(natural_cmp("v1.9", "v1.10"), Ordering::Less);
         assert_eq!(natural_cmp("Alpha", "beta"), Ordering::Less);
+        assert_eq!(natural_cmp("分支02/a", "分支2/b"), Ordering::Less);
+        assert_eq!(natural_cmp("v000", "v0"), Ordering::Greater);
+        assert_eq!(natural_cmp("Å2", "å11"), Ordering::Less);
         let mut main = r("main", RefKind::LocalBranch, 1);
         main.is_head = true;
         main.ahead_behind = Some((2, 1));

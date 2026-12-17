@@ -4,7 +4,7 @@
 //! operation actions and cascading per-branch action submenus.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use jbgit_core::{Oid, OngoingKind, RefKind, fuzzy_indices, natural_cmp};
+use jbgit_core::{FuzzyQuery, Oid, OngoingKind, RefKind, natural_cmp};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -33,6 +33,7 @@ pub struct PopupBranch {
     pub ahead_behind: Option<(usize, usize)>,
     /// Matched char indices of `name` (highlighted in `#548AF7` bold).
     pub indices: Vec<u32>,
+    score: u32,
     pub indent: u16,
     pub full_ref: String,
     pub short: String,
@@ -66,16 +67,13 @@ impl PopupRow {
 fn branch_row(
     state: &AppState,
     r: &jbgit_core::RefInfo,
-    query: &str,
-    indent: u16,
-) -> Option<(u32, PopupBranch)> {
-    let (score, indices) = fuzzy_indices(&r.name, query)?;
+    matcher: &mut FuzzyQuery,
+) -> Option<PopupBranch> {
+    let (score, indices) = matcher.indices(&r.name)?;
     let short = if r.kind == RefKind::RemoteBranch {
-        r.name
-            .split_once('/')
-            .map_or(r.name.clone(), |(_, s)| s.to_string())
+        r.name.split_once('/').map_or(r.name.as_str(), |(_, s)| s)
     } else {
-        r.name.clone()
+        &r.name
     };
     let is_favorite = r.kind != RefKind::Tag
         && state
@@ -83,28 +81,26 @@ fn branch_row(
             .branches
             .settings
             .favorites
-            .is_favorite(&r.full_name, &short);
-    Some((
+            .is_favorite(&r.full_name, short);
+    Some(PopupBranch {
+        name: r.name.clone(),
+        kind: r.kind,
+        target: r.target_oid,
+        is_head: r.is_head,
+        is_favorite,
+        upstream: r.upstream.clone(),
+        ahead_behind: state.log.branches.ahead_behind(r),
+        indices,
         score,
-        PopupBranch {
-            name: r.name.clone(),
-            kind: r.kind,
-            target: r.target_oid,
-            is_head: r.is_head,
-            is_favorite,
-            upstream: r.upstream.clone(),
-            ahead_behind: r.ahead_behind,
-            indices,
-            indent,
-            full_ref: r.full_name.clone(),
-            short,
-            worktree: (r.kind == RefKind::LocalBranch)
-                .then_some(state.repo_snapshot.as_deref())
-                .flatten()
-                .and_then(|s| s.worktree_of_branch(&r.name))
-                .map(jbgit_core::WorktreeInfo::name),
-        },
-    ))
+        indent: 1,
+        full_ref: r.full_name.clone(),
+        short: short.to_string(),
+        worktree: (r.kind == RefKind::LocalBranch)
+            .then_some(state.repo_snapshot.as_deref())
+            .flatten()
+            .and_then(|s| s.worktree_of_branch(&r.name))
+            .map(jbgit_core::WorktreeInfo::name),
+    })
 }
 
 /// Builds the popup rows for `query` (empty query = grouped tree view).
@@ -135,18 +131,20 @@ pub fn build_popup_rows(state: &AppState, query: &str) -> Vec<PopupRow> {
         }
     }
 
-    let sort_scored = |v: &mut Vec<(u32, PopupBranch)>| {
+    let mut matcher = FuzzyQuery::for_paths(q);
+    let sort_scored = |v: &mut [PopupBranch]| {
         if q.is_empty() {
             v.sort_by(|a, b| {
-                b.1.is_head
-                    .cmp(&a.1.is_head)
-                    .then(b.1.is_favorite.cmp(&a.1.is_favorite))
-                    .then_with(|| natural_cmp(&a.1.name, &b.1.name))
+                b.is_head
+                    .cmp(&a.is_head)
+                    .then(b.is_favorite.cmp(&a.is_favorite))
+                    .then_with(|| natural_cmp(&a.name, &b.name))
             });
         } else {
             v.sort_by(|a, b| {
-                b.0.cmp(&a.0)
-                    .then_with(|| natural_cmp(&a.1.name, &b.1.name))
+                b.score
+                    .cmp(&a.score)
+                    .then_with(|| natural_cmp(&a.name, &b.name))
             });
         }
     };
@@ -155,7 +153,7 @@ pub fn build_popup_rows(state: &AppState, query: &str) -> Vec<PopupRow> {
         .recent_branches
         .iter()
         .filter_map(|n| snap.local_branch(n))
-        .filter_map(|r| branch_row(state, r, q, 1).map(|(_, b)| b))
+        .filter_map(|r| branch_row(state, r, &mut matcher))
         .collect();
     if !recent.is_empty() {
         rows.push(PopupRow::Header(
@@ -164,12 +162,12 @@ pub fn build_popup_rows(state: &AppState, query: &str) -> Vec<PopupRow> {
         rows.extend(recent.into_iter().map(PopupRow::Branch));
     }
 
-    let push_section = |title: &str, kind: RefKind, group: bool, rows: &mut Vec<PopupRow>| {
-        let mut items: Vec<(u32, PopupBranch)> = snap
+    let mut push_section = |title: &str, kind: RefKind, group: bool, rows: &mut Vec<PopupRow>| {
+        let mut items: Vec<PopupBranch> = snap
             .refs
             .iter()
             .filter(|r| r.kind == kind)
-            .filter_map(|r| branch_row(state, r, q, 1))
+            .filter_map(|r| branch_row(state, r, &mut matcher))
             .collect();
         if items.is_empty() {
             return;
@@ -177,37 +175,28 @@ pub fn build_popup_rows(state: &AppState, query: &str) -> Vec<PopupRow> {
         sort_scored(&mut items);
         rows.push(PopupRow::Header(title.to_string()));
         if !group || !q.is_empty() {
-            rows.extend(items.into_iter().map(|(_, b)| PopupRow::Branch(b)));
+            rows.extend(items.into_iter().map(PopupRow::Branch));
             return;
         }
-        // Group `feature/*` style names under a folder row (top-level only).
-        let folder_of = |b: &PopupBranch| -> Option<String> {
-            let name = if kind == RefKind::RemoteBranch {
-                b.short.as_str()
-            } else {
-                b.name.as_str()
-            };
-            name.split_once('/').map(|(f, _)| f.to_string())
-        };
-        let (flat, nested): (Vec<_>, Vec<_>) = items
-            .into_iter()
-            .map(|(_, b)| b)
-            .partition(|b| b.is_head || b.is_favorite || folder_of(b).is_none());
-        rows.extend(flat.into_iter().map(PopupRow::Branch));
-        let mut folders: Vec<String> = nested.iter().filter_map(folder_of).collect();
-        folders.dedup();
-        folders.sort_by(|a, b| natural_cmp(a, b));
-        folders.dedup();
-        for f in folders {
-            rows.push(PopupRow::Folder(f.clone()));
-            for b in nested
-                .iter()
-                .filter(|b| folder_of(b).as_deref() == Some(f.as_str()))
+        // Bucket once, preserving the order within each folder even when
+        // matching remote branches come from different remotes.
+        let mut folders: rustc_hash::FxHashMap<String, Vec<PopupBranch>> = Default::default();
+        for mut branch in items {
+            if !branch.is_head
+                && !branch.is_favorite
+                && let Some((folder, _)) = branch.short.split_once('/')
             {
-                let mut b = b.clone();
-                b.indent = 2;
-                rows.push(PopupRow::Branch(b));
+                branch.indent = 2;
+                folders.entry(folder.to_string()).or_default().push(branch);
+            } else {
+                rows.push(PopupRow::Branch(branch));
             }
+        }
+        let mut folders: Vec<_> = folders.into_iter().collect();
+        folders.sort_unstable_by(|a, b| natural_cmp(&a.0, &b.0));
+        for (name, branches) in folders {
+            rows.push(PopupRow::Folder(name));
+            rows.extend(branches.into_iter().map(PopupRow::Branch));
         }
     };
     let local_hdr = state.i18n.t("view.branches_popup.local");
@@ -242,11 +231,7 @@ pub fn first_selectable_row(state: &AppState, query: &str) -> usize {
                 PopupRow::Branch(b) => Some((i, b)),
                 _ => None,
             })
-            .max_by(|(ia, a), (ib, b)| {
-                let sa = fuzzy_indices(&a.name, query).map_or(0, |s| s.0);
-                let sb = fuzzy_indices(&b.name, query).map_or(0, |s| s.0);
-                sa.cmp(&sb).then(ib.cmp(ia))
-            })
+            .max_by(|(ia, a), (ib, b)| a.score.cmp(&b.score).then(ib.cmp(ia)))
             .map(|(i, _)| i);
         best.or_else(|| rows.iter().position(PopupRow::selectable))
             .unwrap_or(0)
@@ -264,8 +249,8 @@ pub fn popup_layout(screen: Rect, rows: usize, selected: usize) -> PopupLayout {
         .width
         .saturating_sub(4)
         .clamp(20.min(screen.width), 68);
-    let height = (rows as u16 + 4)
-        .clamp(8, 26)
+    let height = (rows.min(22) as u16 + 4)
+        .max(8)
         .min(screen.height.saturating_sub(2).max(5));
     let x = screen.x + 2.min(screen.width.saturating_sub(width));
     let y = screen.y + 1.min(screen.height.saturating_sub(height));
@@ -407,7 +392,6 @@ pub fn route_branches_popup_key(key: &KeyEvent, state: &AppState) -> Vec<Action>
         Some(ModalLayer::BranchesPopup { query, selected }) => (query.clone(), *selected),
         _ => return Vec::new(),
     };
-    let rows = build_popup_rows(state, &query);
     let matched = state.config.keymap.match_key_in_scopes(
         &[
             crate::config::KeymapScope::BranchesPopup,
@@ -437,20 +421,21 @@ pub fn route_branches_popup_key(key: &KeyEvent, state: &AppState) -> Vec<Action>
     );
     match matched {
         Some(KeyAction::Cancel | KeyAction::TextCancel) => vec![Action::PopModal],
-        Some(KeyAction::TextMoveUp | KeyAction::CursorUp) => vec![Action::PopupSetState {
-            query,
-            selected: crate::nav::step_selectable(&rows, selected, -1, false, PopupRow::selectable),
-        }],
-        Some(KeyAction::TextMoveDown | KeyAction::CursorDown) => vec![Action::PopupSetState {
-            query,
-            selected: crate::nav::step_selectable(&rows, selected, 1, false, PopupRow::selectable),
-        }],
-        Some(KeyAction::PageUp | KeyAction::PageDown) => {
-            let delta = if matches!(matched, Some(KeyAction::PageUp)) {
-                -10
-            } else {
-                10
+        Some(
+            direction @ (KeyAction::TextMoveUp
+            | KeyAction::CursorUp
+            | KeyAction::TextMoveDown
+            | KeyAction::CursorDown
+            | KeyAction::PageUp
+            | KeyAction::PageDown),
+        ) => {
+            let delta = match direction {
+                KeyAction::TextMoveUp | KeyAction::CursorUp => -1,
+                KeyAction::PageUp => -10,
+                KeyAction::PageDown => 10,
+                _ => 1,
             };
+            let rows = build_popup_rows(state, &query);
             vec![Action::PopupSetState {
                 query,
                 selected: crate::nav::step_selectable(
@@ -465,7 +450,7 @@ pub fn route_branches_popup_key(key: &KeyEvent, state: &AppState) -> Vec<Action>
         Some(KeyAction::Confirm | KeyAction::TextConfirm | KeyAction::NavRight) => {
             activate_row(state, &query, selected)
         }
-        Some(KeyAction::ModalToggle) => match rows.get(selected) {
+        Some(KeyAction::ModalToggle) => match build_popup_rows(state, &query).get(selected) {
             Some(PopupRow::Branch(b)) if b.kind != RefKind::Tag => {
                 vec![Action::ToggleFavoriteRef {
                     full: b.full_ref.clone(),
@@ -636,13 +621,12 @@ pub fn render_branches_popup(
         ),
     ]);
     let esc = "[Esc] ";
-    let mut spans = crate::views::fit_left_right_spans(
+    let spans = crate::views::fit_left_right_spans(
         search.spans,
         vec![Span::styled(esc, Style::default().fg(ctx.theme.fg_muted))],
         inner_w,
         0,
     );
-    spans.truncate(spans.len());
     let search_rect = Rect::new(rect.x + 1, rect.y + 1, rect.width.saturating_sub(2), 1);
     frame.render_widget(Paragraph::new(Line::from(spans)), search_rect);
     crate::views::register_right_esc_cancel(ctx, search_rect, esc, z + 2);
@@ -895,7 +879,7 @@ pub fn render_branches_popup(
                     right,
                 )
             }
-            PopupRow::Branch(b) => branch_spans(ctx, b, is_sel),
+            PopupRow::Branch(b) => branch_spans(ctx, b, is_sel, inner_w),
         };
         let line = crate::views::fit_left_right_spans(left, right, inner_w, 0);
         frame.render_widget(
@@ -940,6 +924,7 @@ fn branch_spans(
     ctx: &RenderContext<'_>,
     b: &PopupBranch,
     is_sel: bool,
+    width: usize,
 ) -> (Vec<Span<'static>>, Vec<Span<'static>>) {
     let g = ctx.glyph_mode.symbols();
     let mut left = vec![Span::raw(" ".repeat(b.indent as usize + 1))];
@@ -991,20 +976,29 @@ fn branch_spans(
     if !cur.is_empty() {
         left.push(Span::styled(cur, if cur_hl { hl } else { base }));
     }
+    // Keep the branch name and sync counts readable before adding optional
+    // upstream metadata. A linked worktree affects checkout, so keep its badge.
     let mut right = Vec::new();
+    let ab = g.format_ahead_behind(b.ahead_behind);
+    let mut remaining = width.saturating_sub(ab.width() + 3);
     if let Some(wt) = &b.worktree {
+        let badge = format!(" ⎇ {} ", truncate_to_width(wt, (width / 4).min(18)));
+        remaining = remaining.saturating_sub(badge.width());
         right.push(Span::styled(
-            format!("⎇ {} ", truncate_to_width(wt, 18)),
+            badge,
             Style::default().fg(ctx.theme.status_modified),
         ));
     }
-    if let Some(up) = &b.upstream {
+    let left_width: usize = left.iter().map(Span::width).sum();
+    let upstream_width = remaining.saturating_sub(left_width + 2).min(22);
+    if let Some(up) = &b.upstream
+        && upstream_width >= up.width().min(10)
+    {
         right.push(Span::styled(
-            truncate_to_width(up, 22),
+            format!("  {}", truncate_to_width(up, upstream_width)),
             Style::default().fg(ctx.theme.fg_muted),
         ));
     }
-    let ab = g.format_ahead_behind(b.ahead_behind);
     if !ab.is_empty() {
         right.push(Span::styled(
             ab,

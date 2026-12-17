@@ -773,6 +773,27 @@ fn collect_remotes(repo: &Repository) -> Vec<RemoteInfo> {
     out
 }
 
+/// Several tracking branches can share the same two tips. Keep successful
+/// walks local to this batch so a fetch or a shallow-boundary change cannot
+/// reuse stale counts. The order of the two tips matters.
+fn ahead_behind_lookup(
+    repo: &Repository,
+) -> impl FnMut(git2::Oid, git2::Oid) -> Option<(usize, usize)> + '_ {
+    let mut counts = FxHashMap::default();
+    move |local, upstream| {
+        if local == upstream {
+            return Some((0, 0));
+        }
+        let key = (local, upstream);
+        if let Some(&ab) = counts.get(&key) {
+            return Some(ab);
+        }
+        let ab = repo.graph_ahead_behind(local, upstream).ok()?;
+        counts.insert(key, ab);
+        Some(ab)
+    }
+}
+
 pub fn compute_ahead_behind_batch_sync(
     location: &RepoLocation,
     pending: &[PendingAheadBehind],
@@ -785,7 +806,8 @@ pub fn compute_ahead_behind_batch_sync(
         return Ok(Vec::new());
     }
     with_thread_repo(&location.git_dir, |repo| {
-        let mut out = Vec::new();
+        let mut ahead_behind = ahead_behind_lookup(repo);
+        let mut out = Vec::with_capacity(pending.len());
         for (idx, item) in pending.iter().enumerate() {
             if idx % 16 == 0 && token.is_stale() {
                 return Err(EngineError::Cancelled);
@@ -796,7 +818,7 @@ pub fn compute_ahead_behind_batch_sync(
             ) else {
                 continue;
             };
-            if let Ok(ab) = repo.graph_ahead_behind(local, upstream) {
+            if let Some(ab) = ahead_behind(local, upstream) {
                 out.push((item.full_name.clone(), ab));
             }
         }
@@ -920,6 +942,7 @@ fn collect_refs(
     let mut extra = 0usize;
     let mut deferred = Vec::new();
     let mut budget_exhausted = false;
+    let mut ahead_behind = ahead_behind_lookup(repo);
     for job in ahead_behind_jobs {
         if !job.is_head {
             if budget_exhausted
@@ -937,7 +960,7 @@ fn collect_refs(
             extra += 1;
         }
         if let Some(info) = out.get_mut(job.ref_idx) {
-            info.ahead_behind = repo.graph_ahead_behind(job.local, job.upstream).ok();
+            info.ahead_behind = ahead_behind(job.local, job.upstream);
         }
     }
 

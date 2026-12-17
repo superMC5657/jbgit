@@ -3,8 +3,8 @@ use std::time::Instant;
 
 use jbgit_core::{
     DEFAULT_FILE_HISTORY_LIMIT, DetailsKey, DiffContext, FileChange, FileDiff, FileDiffKey,
-    FileHistoryBundle, FileHistoryEntry, FileHistoryKey, HistoryBranchScope, Oid, TreeBlob,
-    TreeBlobContent, TreeBlobKey, WhitespaceMode, fuzzy_match, parse_unified_patch_hunks,
+    FileHistoryBundle, FileHistoryEntry, FileHistoryKey, FuzzyQuery, HistoryBranchScope, Oid,
+    TreeBlob, TreeBlobContent, TreeBlobKey, WhitespaceMode, parse_unified_patch_hunks,
 };
 
 use crate::app::ScrollViewport;
@@ -216,15 +216,24 @@ impl FileHistoryState {
         self.visible_entry(self.selected)
     }
 
-    fn entry_matches_query(entry: &FileHistoryEntry, query: &str) -> bool {
-        let short = entry.oid.short();
-        fuzzy_match(query, &entry.summary)
-            || fuzzy_match(query, &entry.author_name)
-            || fuzzy_match(query, &short)
-            || entry
-                .oid
-                .to_string()
-                .starts_with(&query.to_ascii_lowercase())
+    fn matching_indices(&self) -> Vec<usize> {
+        let query = self.search_query.trim();
+        let entries = self.entries();
+        if query.is_empty() {
+            return (0..entries.len()).collect();
+        }
+        let mut matcher = FuzzyQuery::new(query);
+        entries
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| {
+                matcher.matches(&entry.summary)
+                    || matcher.matches(&entry.author_name)
+                    || entry.oid.matches_hex_prefix(query)
+                    || matcher.matches(&entry.oid.short())
+            })
+            .map(|(i, _)| i)
+            .collect()
     }
 
     /// Recomputes `filtered_indices` from `search_query` while preserving the
@@ -236,17 +245,7 @@ impl FileHistoryState {
             .and_then(|a| self.visible_entry(a))
             .map(|e| e.oid);
 
-        let entries = self.entries();
-        let q = self.search_query.trim();
-        if q.is_empty() {
-            self.filtered_indices = (0..entries.len()).collect();
-        } else {
-            self.filtered_indices = entries
-                .iter()
-                .enumerate()
-                .filter_map(|(i, e)| Self::entry_matches_query(e, q).then_some(i))
-                .collect();
-        }
+        self.filtered_indices = self.matching_indices();
 
         let vis_len = self.visible_len();
         if let Some(oid) = prev_sel_oid
@@ -284,17 +283,7 @@ impl FileHistoryState {
         self.affected_scroll.reset();
         self.bundle = Some(bundle);
 
-        let q = self.search_query.trim().to_string();
-        let entries = self.entries();
-        if q.is_empty() {
-            self.filtered_indices = (0..entries.len()).collect();
-        } else {
-            self.filtered_indices = entries
-                .iter()
-                .enumerate()
-                .filter_map(|(i, e)| Self::entry_matches_query(e, &q).then_some(i))
-                .collect();
-        }
+        self.filtered_indices = self.matching_indices();
 
         let target_oid = preserve.or(self.key.start_oid);
         let vis_len = self.visible_len();
