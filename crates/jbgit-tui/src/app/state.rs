@@ -48,7 +48,10 @@ pub struct AppState {
     // ── Crate-internal coordination state ──
     pub(crate) splitter_containers: FxHashMap<SplitterId, (SplitAxis, Rect)>,
     pub(crate) drag_state: Option<DragState>,
-    pub(crate) list_offsets: FxHashMap<crate::widgets::scrollbar::ScrollTarget, usize>,
+    pub(crate) list_offsets: FxHashMap<
+        crate::widgets::scrollbar::ScrollTarget,
+        crate::widgets::scrollbar::ListViewportOffset,
+    >,
     pub(crate) last_click: Option<ClickRecord>,
     pub(crate) hover_pos: Option<(u16, u16)>,
     pub(crate) hover_target: Option<HitTarget>,
@@ -412,16 +415,168 @@ impl AppState {
         self.console.half_page_step()
     }
 
+    pub(crate) fn scroll_offset(
+        &self,
+        target: crate::widgets::scrollbar::ScrollTarget,
+    ) -> Option<usize> {
+        use crate::widgets::scrollbar::ScrollTarget as T;
+        use ScrollPane as P;
+        match target {
+            T::Pane(pane) => match pane {
+                P::ConsoleOutput => Some(self.console.output_scroll()),
+                P::LogDiff => Some(self.log.details.diff.scroll.offset()),
+                P::LogDetails => Some(self.log.details.details_scroll.offset()),
+                P::StashDiff => Some(self.stash.diff().scroll.offset()),
+                P::StageDiff => Some(self.stage_workbench.diff_scroll().offset()),
+                P::FileHistoryDiff => self
+                    .modal_stack
+                    .file_history()
+                    .map(|fh| fh.diff.scroll.offset()),
+                P::FileHistoryBlob => self
+                    .modal_stack
+                    .file_history()
+                    .map(|fh| fh.repo_version_scroll.offset()),
+                P::Annotate => self.modal_stack.annotate().map(|a| a.scroll.offset()),
+                P::AnnotateDiff => self.modal_stack.annotate().map(|a| a.diff.scroll.offset()),
+                P::PushCommits => self
+                    .modal_stack
+                    .push_dialog()
+                    .map(|pd| pd.commit_scroll.offset()),
+                P::PushFiles => self
+                    .modal_stack
+                    .push_dialog()
+                    .map(|pd| pd.file_scroll.offset()),
+                P::PushDiff => self
+                    .modal_stack
+                    .push_dialog()
+                    .map(|pd| pd.diff.scroll.offset()),
+                P::ConflictMerge => self
+                    .modal_stack
+                    .conflict_merge()
+                    .map(|cm| cm.scroll.offset()),
+                P::ConflictQueue => self
+                    .modal_stack
+                    .conflict_queue()
+                    .map(|cq| cq.scroll.offset()),
+                P::TreeBrowserList => self.modal_stack.tree_browser().map(|tb| tb.scroll.offset()),
+                P::TreeBrowserPreview => self
+                    .modal_stack
+                    .tree_browser()
+                    .map(|tb| tb.preview_scroll.offset()),
+                P::TreeBrowserSearch => self
+                    .modal_stack
+                    .tree_browser()
+                    .map(|tb| tb.search_scroll.offset()),
+                P::ApplyPatch => self.modal_stack.apply_patch().map(|ap| ap.scroll.offset()),
+                P::ApplyPatchPreview => self
+                    .modal_stack
+                    .apply_patch()
+                    .map(|ap| ap.preview_scroll.offset()),
+                P::Worktrees => self.modal_stack.worktrees().map(|ws| ws.scroll.offset()),
+                P::RepoSwitcher => self
+                    .modal_stack
+                    .repo_switcher()
+                    .map(|rs| rs.scroll.offset()),
+                P::Remotes => self.modal_stack.remotes().map(|rs| rs.scroll.offset()),
+                P::RebaseDiff => self
+                    .modal_stack
+                    .rebase_todo()
+                    .map(|r| r.diff_scroll.offset()),
+                P::CommitMessageModal => {
+                    self.modal_stack.commit_message_scroll().map(|s| s.offset())
+                }
+                P::ReflogDiff => self.modal_stack.reflog().map(|rf| rf.diff.scroll.offset()),
+                P::BranchCleanup => self
+                    .modal_stack
+                    .branch_cleanup()
+                    .map(|bc| bc.scroll.offset()),
+                P::ConflictEditor => self
+                    .modal_stack
+                    .conflict_merge()
+                    .and_then(|cm| cm.inline_editor.as_ref())
+                    .map(|ed| ed.v_scroll),
+            },
+            T::CommitEditor => Some(self.stage_workbench.editor().scroll_row),
+            T::Log => Some(
+                self.list_offsets
+                    .get(&T::Log)
+                    .map_or(self.log.graph.scroll_offset, |entry| entry.offset()),
+            ),
+            T::Message => match self.modal_stack.last() {
+                Some(ModalLayer::Dialog(d)) => match d.as_ref() {
+                    crate::dialogs::Dialog::Message(msg) => msg.scroll,
+                    _ => None,
+                },
+                _ => None,
+            },
+            _ => self.list_offsets.get(&target).map(|entry| entry.offset()),
+        }
+    }
+
+    /// Returns `true` when `target`'s list viewport is currently detached from
+    /// selection AND selection lies outside the visible window `[offset, offset + page)`,
+    /// so subsequent wheel ticks scroll smoothly from the detached viewport instead
+    /// of snapping back to an off-screen selection.
+    pub(crate) fn is_viewport_detached(
+        &self,
+        target: crate::widgets::scrollbar::ScrollTarget,
+        page: usize,
+    ) -> bool {
+        use crate::widgets::scrollbar::{ListViewportOffset, ScrollTarget as T};
+        match target {
+            T::Pane(pane) => {
+                let vp = match pane {
+                    ScrollPane::TreeBrowserList => {
+                        self.modal_stack.tree_browser().map(|tb| tb.scroll)
+                    }
+                    ScrollPane::TreeBrowserSearch => {
+                        self.modal_stack.tree_browser().map(|tb| tb.search_scroll)
+                    }
+                    ScrollPane::PushCommits => {
+                        self.modal_stack.push_dialog().map(|pd| pd.commit_scroll)
+                    }
+                    ScrollPane::PushFiles => {
+                        self.modal_stack.push_dialog().map(|pd| pd.file_scroll)
+                    }
+                    ScrollPane::ConflictQueue => {
+                        self.modal_stack.conflict_queue().map(|cq| cq.scroll)
+                    }
+                    ScrollPane::BranchCleanup => {
+                        self.modal_stack.branch_cleanup().map(|bc| bc.scroll)
+                    }
+                    ScrollPane::ApplyPatch => self.modal_stack.apply_patch().map(|ap| ap.scroll),
+                    ScrollPane::Worktrees => self.modal_stack.worktrees().map(|ws| ws.scroll),
+                    ScrollPane::Remotes => self.modal_stack.remotes().map(|rs| rs.scroll),
+                    ScrollPane::RepoSwitcher => {
+                        self.modal_stack.repo_switcher().map(|rs| rs.scroll)
+                    }
+                    _ => None,
+                };
+                vp.is_some_and(|s| s.is_detached_offscreen(page))
+            }
+            _ => match self.list_offsets.get(&target) {
+                Some(ListViewportOffset::Free {
+                    offset,
+                    anchor: Some(sel),
+                }) => *sel < *offset || *sel >= offset.saturating_add(page),
+                Some(ListViewportOffset::Free { anchor: None, .. }) => true,
+                _ => false,
+            },
+        }
+    }
+
     pub(super) fn set_list_offset(
         &mut self,
         target: crate::widgets::scrollbar::ScrollTarget,
         offset: usize,
     ) {
-        use crate::widgets::scrollbar::ScrollTarget;
+        use crate::widgets::scrollbar::{ListViewportOffset, ScrollTarget};
         let stack = &mut self.modal_stack;
         let viewport = match target {
             ScrollTarget::Log => {
                 self.log.graph.scroll_offset = offset;
+                self.list_offsets
+                    .insert(ScrollTarget::Log, ListViewportOffset::Follow(offset));
                 return;
             }
             ScrollTarget::Pane(pane) => match pane {
@@ -440,12 +595,213 @@ impl AppState {
                 _ => None,
             },
             _ => {
-                self.list_offsets.insert(target, offset);
+                self.list_offsets
+                    .insert(target, ListViewportOffset::Follow(offset));
                 return;
             }
         };
         if let Some(scroll) = viewport {
             scroll.set_offset(offset);
+        }
+    }
+
+    /// Scrolls a list viewport independently of its current selection (used by
+    /// scrollbar click/drag so focus, multi-selection, and linked previews stay intact).
+    pub(super) fn scroll_list_viewport(
+        &mut self,
+        target: crate::widgets::scrollbar::ScrollTarget,
+        offset: usize,
+    ) {
+        use crate::widgets::scrollbar::{ListViewportOffset, ScrollTarget};
+        if target == ScrollTarget::Log {
+            self.log.graph.scroll_offset = offset;
+        }
+        self.list_offsets.insert(
+            target,
+            ListViewportOffset::Free {
+                offset,
+                anchor: None,
+            },
+        );
+    }
+
+    /// Sets `pane`'s vertical scroll offset directly, detaching list-backed
+    /// viewports from selection until selection changes.
+    pub fn set_pane_scroll(&mut self, pane: ScrollPane, offset: usize) {
+        match pane {
+            ScrollPane::ConsoleOutput => {
+                self.console.set_output_scroll(offset);
+            }
+            ScrollPane::LogDiff | ScrollPane::LogDetails => {
+                self.log.set_pane_scroll(pane, offset, &self.diff_caches);
+            }
+            ScrollPane::StashDiff => {
+                self.stash.set_diff_scroll(offset, &self.diff_caches);
+            }
+            ScrollPane::StageDiff => {
+                self.stage_workbench.set_diff_scroll(offset);
+            }
+            ScrollPane::FileHistoryDiff => {
+                let caches = &self.diff_caches;
+                if let Some(fh) = self.modal_stack.file_history_mut() {
+                    let mut scroll = fh.diff.scroll;
+                    scroll.set_offset_with(offset, || fh.fallback_diff_max_scroll(caches));
+                    fh.diff.scroll = scroll;
+                }
+            }
+            ScrollPane::FileHistoryBlob => {
+                if let Some(fh) = self.modal_stack.file_history_mut() {
+                    let mut scroll = fh.repo_version_scroll;
+                    scroll
+                        .set_offset_with(offset, || fh.repo_version_line_count().saturating_sub(1));
+                    fh.repo_version_scroll = scroll;
+                }
+            }
+            ScrollPane::Annotate => {
+                if let Some(ann) = self.modal_stack.annotate_mut() {
+                    let fallback = ann.line_count().saturating_sub(1);
+                    ann.scroll.set_offset_with(offset, || fallback);
+                }
+            }
+            ScrollPane::AnnotateDiff => {
+                let head_oid = self.repo_snapshot.as_ref().and_then(|s| s.head_oid);
+                let caches = &self.diff_caches;
+                if let Some(ann) = self.modal_stack.annotate_mut() {
+                    let mut scroll = ann.diff.scroll;
+                    scroll
+                        .set_offset_with(offset, || ann.fallback_diff_max_scroll(head_oid, caches));
+                    ann.diff.scroll = scroll;
+                }
+            }
+            ScrollPane::PushDiff => {
+                let caches = &self.diff_caches;
+                if let Some(pd) = self.modal_stack.push_dialog_mut() {
+                    let mut scroll = pd.diff.scroll;
+                    scroll.set_offset_with(offset, || {
+                        pd.desired_diff_key(caches)
+                            .and_then(|key| caches.peek_diff(&key))
+                            .map_or(usize::MAX, |d| {
+                                d.hunks
+                                    .iter()
+                                    .map(|h| h.lines.len() + 1)
+                                    .sum::<usize>()
+                                    .saturating_sub(1)
+                            })
+                    });
+                    pd.diff.scroll = scroll;
+                }
+            }
+            ScrollPane::ConflictMerge => {
+                if let Some(cm) = self.modal_stack.conflict_merge_mut() {
+                    cm.scroll.set_offset_with(offset, || {
+                        cm.doc
+                            .as_ref()
+                            .map_or(0, |d| d.total_pane_rows().saturating_sub(1))
+                    });
+                }
+            }
+            ScrollPane::TreeBrowserPreview => {
+                if let Some(tb) = self.modal_stack.tree_browser_mut() {
+                    let mut scroll = tb.preview_scroll;
+                    scroll.set_offset_with(offset, || tb.preview_line_count().saturating_sub(1));
+                    tb.preview_scroll = scroll;
+                }
+            }
+            ScrollPane::RebaseDiff => {
+                if let Some(r) = self.modal_stack.rebase_todo_mut()
+                    && r.show_diff
+                {
+                    r.diff_scroll.set_offset(offset);
+                }
+            }
+            ScrollPane::CommitMessageModal => {
+                if let Some(scroll) = self.modal_stack.commit_message_scroll_mut() {
+                    scroll.set_offset(offset);
+                }
+            }
+            ScrollPane::ReflogDiff => {
+                let caches = &self.diff_caches;
+                if let Some(rf) = self.modal_stack.reflog_mut() {
+                    let mut scroll = rf.diff.scroll;
+                    scroll.set_offset_with(offset, || {
+                        rf.desired_diff_key(caches)
+                            .and_then(|k| caches.peek_diff(&k))
+                            .map_or(usize::MAX, |d| {
+                                d.hunks
+                                    .iter()
+                                    .map(|h| h.lines.len() + 1)
+                                    .sum::<usize>()
+                                    .saturating_sub(1)
+                            })
+                    });
+                    rf.diff.scroll = scroll;
+                }
+            }
+            ScrollPane::ApplyPatchPreview => {
+                if let Some(ap) = self.modal_stack.apply_patch_mut() {
+                    let mut scroll = ap.preview_scroll;
+                    scroll.set_offset_with(offset, || ap.preview_line_count().saturating_sub(1));
+                    ap.preview_scroll = scroll;
+                }
+            }
+            ScrollPane::ConflictEditor => {
+                if let Some(cm) = self.modal_stack.conflict_merge_mut()
+                    && let Some(ed) = &mut cm.inline_editor
+                {
+                    let max = ed.lines.len().saturating_sub(1);
+                    ed.v_scroll = offset.min(max);
+                }
+            }
+            ScrollPane::ConflictQueue => {
+                if let Some(cq) = self.modal_stack.conflict_queue_mut() {
+                    cq.scroll.set_offset_detached(offset);
+                }
+            }
+            ScrollPane::ApplyPatch => {
+                if let Some(ap) = self.modal_stack.apply_patch_mut() {
+                    ap.scroll.set_offset_detached(offset);
+                }
+            }
+            ScrollPane::BranchCleanup => {
+                if let Some(bc) = self.modal_stack.branch_cleanup_mut() {
+                    bc.scroll.set_offset_detached(offset);
+                }
+            }
+            ScrollPane::TreeBrowserList => {
+                if let Some(tb) = self.modal_stack.tree_browser_mut() {
+                    tb.scroll.set_offset_detached(offset);
+                }
+            }
+            ScrollPane::TreeBrowserSearch => {
+                if let Some(tb) = self.modal_stack.tree_browser_mut() {
+                    tb.search_scroll.set_offset_detached(offset);
+                }
+            }
+            ScrollPane::PushCommits => {
+                if let Some(pd) = self.modal_stack.push_dialog_mut() {
+                    pd.commit_scroll.set_offset_detached(offset);
+                }
+            }
+            ScrollPane::PushFiles => {
+                if let Some(pd) = self.modal_stack.push_dialog_mut() {
+                    pd.file_scroll.set_offset_detached(offset);
+                }
+            }
+            ScrollPane::Worktrees => {
+                if let Some(ws) = self.modal_stack.worktrees_mut() {
+                    ws.scroll.set_offset_detached(offset);
+                }
+            }
+            ScrollPane::RepoSwitcher => {
+                if let Some(rs) = self.modal_stack.repo_switcher_mut() {
+                    rs.scroll.set_offset_detached(offset);
+                }
+            }
+            ScrollPane::Remotes => {
+                if let Some(rs) = self.modal_stack.remotes_mut() {
+                    rs.scroll.set_offset_detached(offset);
+                }
+            }
         }
     }
 
@@ -671,7 +1027,7 @@ impl AppState {
                     if let Some(pd) = self.modal_stack.push_dialog_mut() {
                         let total = pd.visible_commits().len();
                         pd.commit_scroll
-                            .ensure_visible(pd.selected_commit, total, viewport_h);
+                            .sync_visible(pd.selected_commit, total, viewport_h);
                     }
                 }
                 ScrollPane::PushFiles => {
@@ -681,7 +1037,7 @@ impl AppState {
                         .map_or(0, |pd| pd.selected_file_changes(&self.diff_caches).len());
                     if let Some(pd) = self.modal_stack.push_dialog_mut() {
                         pd.file_scroll
-                            .ensure_visible(pd.selected_file, total, viewport_h);
+                            .sync_visible(pd.selected_file, total, viewport_h);
                     }
                 }
                 ScrollPane::PushDiff => {
@@ -697,13 +1053,13 @@ impl AppState {
                 ScrollPane::ConflictQueue => {
                     if let Some(cq) = self.modal_stack.conflict_queue_mut() {
                         let total = cq.entries.len();
-                        cq.scroll.ensure_visible(cq.selected, total, viewport_h);
+                        cq.scroll.sync_visible(cq.selected, total, viewport_h);
                     }
                 }
                 ScrollPane::TreeBrowserList => {
                     if let Some(tb) = self.modal_stack.tree_browser_mut() {
                         let total = tb.rows.len();
-                        tb.scroll.ensure_visible(tb.selected, total, viewport_h);
+                        tb.scroll.sync_visible(tb.selected, total, viewport_h);
                     }
                 }
                 ScrollPane::TreeBrowserPreview => {
@@ -715,12 +1071,13 @@ impl AppState {
                     if let Some(tb) = self.modal_stack.tree_browser_mut() {
                         let total = tb.search_matches.len();
                         tb.search_scroll
-                            .ensure_visible(tb.search_selected, total, viewport_h);
+                            .sync_visible(tb.search_selected, total, viewport_h);
                     }
                 }
                 ScrollPane::ApplyPatch => {
                     if let Some(ap) = self.modal_stack.apply_patch_mut() {
-                        ap.scroll.bind_bound(viewport_h, max_scroll);
+                        let total = ap.known_files.len();
+                        ap.scroll.sync_visible(ap.selected, total, viewport_h);
                     }
                 }
                 ScrollPane::ApplyPatchPreview => {
@@ -734,14 +1091,14 @@ impl AppState {
                         .as_deref()
                         .map_or(0, |s| s.worktrees.len());
                     if let Some(ws) = self.modal_stack.worktrees_mut() {
-                        ws.scroll.ensure_visible(ws.selected, total, viewport_h);
+                        ws.scroll.sync_visible(ws.selected, total, viewport_h);
                     }
                 }
                 ScrollPane::RepoSwitcher => {
                     if let Some(rs) = self.modal_stack.repo_switcher_mut() {
                         let vis = rs.visible();
                         let (sel_display, total) = rs.display_selection_and_len(&vis);
-                        rs.scroll.ensure_visible(sel_display, total, viewport_h);
+                        rs.scroll.sync_visible(sel_display, total, viewport_h);
                     }
                 }
                 ScrollPane::BranchCleanup => {
@@ -759,7 +1116,7 @@ impl AppState {
                 ScrollPane::Remotes => {
                     let total = self.repo_snapshot.as_deref().map_or(0, |s| s.remotes.len());
                     if let Some(rs) = self.modal_stack.remotes_mut() {
-                        rs.scroll.ensure_visible(rs.selected, total, viewport_h);
+                        rs.scroll.sync_visible(rs.selected, total, viewport_h);
                     }
                 }
                 ScrollPane::RebaseDiff => {

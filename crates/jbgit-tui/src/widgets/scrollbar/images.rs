@@ -8,7 +8,7 @@ use crate::graph::{
     vector::{encode, kitty_id_color, painter::Rgb},
 };
 
-use super::VerticalScrollbar;
+use super::{SUBCELL_UNITS, VerticalScrollbar};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Strip {
@@ -19,6 +19,7 @@ struct Strip {
     top: u32,
     length: u32,
     fg: Rgb,
+    track_fg: Rgb,
     bg: Rgb,
 }
 
@@ -43,7 +44,8 @@ impl Strip {
             return None;
         }
         let length = (u32::from(bar.thumb.height) * u32::from(cell.height)).min(height);
-        let top = ((u64::from(bar.top_units) * u64::from(cell.height) + 512) / 1024) as u32;
+        let units = u64::from(SUBCELL_UNITS);
+        let top = ((u64::from(bar.top_units) * u64::from(cell.height) + units / 2) / units) as u32;
         Some(Self {
             protocol,
             track,
@@ -52,20 +54,25 @@ impl Strip {
             top: top.min(height - length),
             length,
             fg: Rgb::from_color(ctx.theme.fg_muted, Rgb(128, 128, 128)),
+            track_fg: Rgb::from_color(ctx.theme.border_splitter, Rgb(64, 64, 64)),
             bg: Rgb::from_color(ctx.theme.bg_panel, Rgb(32, 32, 32)),
         })
     }
 
     fn paint(self, pixels: &mut Vec<u8>) {
         pixels.clear();
-        // Approximate the heavy vertical box-drawing stroke in the text mode.
+        // Match the text mode's heavy thumb (`┃`) over a slender vertical track (`│`).
         let stroke = self.width.div_ceil(4);
         let left = (self.width - stroke) / 2;
+        let track_stroke = (stroke / 3).max(1);
+        let track_left = (self.width - track_stroke) / 2;
         for y in 0..self.height {
             let active = (self.top..self.top + self.length).contains(&y);
             for x in 0..self.width {
                 let Rgb(r, g, b) = if active && (left..left + stroke).contains(&x) {
                     self.fg
+                } else if !active && (track_left..track_left + track_stroke).contains(&x) {
+                    self.track_fg
                 } else {
                     self.bg
                 };
@@ -111,11 +118,18 @@ impl ScrollbarImages {
         let mut count = 0;
         for bar in ctx.hit_registry.scrollbars() {
             let track = bar.track;
-            // Do not put a bitmap on top of a later modal, tooltip or menu.
+            // Do not put a bitmap on top of a later modal, border, tooltip, or menu:
+            // verify both hit-test ownership (catches higher-z borders that also draw
+            // `│` on `bg_panel`) and untouched buffer cells.
             if !(track.y..track.bottom()).all(|y| {
-                buf.cell((track.x, y)).is_some_and(|c| {
-                    matches!(c.symbol(), "┃" | "│" | "╽" | "╿") && c.bg == ctx.theme.bg_panel
-                })
+                ctx.hit_registry
+                    .hit_test(track.x, y)
+                    .is_some_and(|r| {
+                        matches!(r.target, crate::hit_test::HitTarget::Scrollbar(_, hit) if hit.track == track)
+                    })
+                    && buf.cell((track.x, y)).is_some_and(|c| {
+                        matches!(c.symbol(), "┃" | "│" | "╽" | "╿") && c.bg == ctx.theme.bg_panel
+                    })
             }) {
                 continue;
             }
@@ -238,8 +252,10 @@ mod tests {
                 out
             };
             assert!(!render(&mut images, 0., false).is_empty());
-            // Nine-pixel cell: three centered thumb pixels and clear margins.
+            // Nine-pixel cell: three centered thumb pixels on active rows, and a
+            // centered 1-pixel track line on inactive rows.
             let Rgb(r, g, b) = images.active[0].0.fg;
+            let Rgb(tr, tg, tb) = images.active[0].0.track_fg;
             let (row, _) = images.rgba[..9 * 4].as_chunks::<4>();
             let stroke: Vec<_> = row
                 .iter()
@@ -247,12 +263,48 @@ mod tests {
                 .filter_map(|(x, pixel)| (*pixel == [r, g, b, 255]).then_some(x))
                 .collect();
             assert_eq!(stroke, [3, 4, 5]);
+            let inactive_row_start = (images.active[0].0.length as usize) * 9 * 4;
+            let (inactive_row, _) =
+                images.rgba[inactive_row_start..inactive_row_start + 9 * 4].as_chunks::<4>();
+            let track_px: Vec<_> = inactive_row
+                .iter()
+                .enumerate()
+                .filter_map(|(x, pixel)| (*pixel == [tr, tg, tb, 255]).then_some(x))
+                .collect();
+            assert_eq!(track_px, [4]);
             assert!(render(&mut images, 0., false).is_empty());
             assert!(!render(&mut images, 1. / 24., false).is_empty());
             assert_eq!(images.active[0].0.top, 1);
             let cleanup = render(&mut images, 1. / 24., true);
             assert!(images.active.is_empty());
             assert_eq!(!cleanup.is_empty(), protocol == GraphicsProtocol::Kitty);
+            // A higher-z modal border drawing `│` with `bg_panel` over the track
+            // must also occlude the underlying bitmap scrollbar.
+            {
+                let mut terminal = Terminal::new(TestBackend::new(10, 12)).unwrap();
+                let mut hits = HitTestRegistry::new();
+                let ctx = RenderContext::minimal(&theme, GlyphMode::Unicode, &colors, &mut hits);
+                let mut out = Vec::new();
+                terminal
+                    .draw(|f| {
+                        let bar = VerticalScrollbar::new(area, 240, 0, 12).unwrap();
+                        bar.render(f, &theme);
+                        ctx.hit_registry.register(
+                            bar.track,
+                            1,
+                            HitTarget::Scrollbar(ScrollTarget::Log, bar),
+                        );
+                        // Higher-z modal border at the same column with `│` + `bg_panel`.
+                        ctx.hit_registry
+                            .register(Rect::new(9, 2, 1, 8), 20, HitTarget::DialogBody);
+                        f.buffer_mut()[(9, 5)]
+                            .set_symbol("│")
+                            .set_bg(theme.bg_panel);
+                        images.finish(f.buffer_mut(), &ctx, backend, &mut out);
+                    })
+                    .unwrap();
+                assert!(images.active.is_empty());
+            }
             assert!(!render(&mut images, 11., false).is_empty());
             assert_eq!(images.active[0].0.top, 264);
             let mut out = Vec::new();

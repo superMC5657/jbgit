@@ -77,8 +77,13 @@ pub struct RenderContext<'a> {
     pub hover_target: Option<&'a HitTarget>,
     pub dragging_splitter: Option<SplitterId>,
     pub scrollbar_drag: Option<&'a crate::widgets::scrollbar::ScrollbarDrag>,
-    pub list_offsets:
-        Option<&'a rustc_hash::FxHashMap<crate::widgets::scrollbar::ScrollTarget, usize>>,
+    pub list_offsets: Option<
+        &'a rustc_hash::FxHashMap<
+            crate::widgets::scrollbar::ScrollTarget,
+            crate::widgets::scrollbar::ListViewportOffset,
+        >,
+    >,
+    pub list_selections: Option<&'a mut Vec<(crate::widgets::scrollbar::ScrollTarget, usize)>>,
     /// Graph backend selector; `None` renders with a plain [`crate::graph::CellGridGraphBackend`].
     pub graph_renderer: Option<&'a mut crate::graph::GraphRenderer>,
     pub i18n: Option<&'a crate::i18n::I18n>,
@@ -106,6 +111,7 @@ impl<'a> RenderContext<'a> {
             dragging_splitter: None,
             scrollbar_drag: None,
             list_offsets: None,
+            list_selections: None,
             graph_renderer: None,
             i18n: None,
             config: None,
@@ -132,6 +138,7 @@ impl<'a> RenderContext<'a> {
             dragging_splitter: self.dragging_splitter,
             scrollbar_drag: self.scrollbar_drag,
             list_offsets: self.list_offsets,
+            list_selections: None,
             graph_renderer: None,
             i18n: self.i18n,
             config: self.config,
@@ -153,6 +160,18 @@ impl<'a> RenderContext<'a> {
     pub fn record_scroll_bound(&mut self, pane: ScrollPane, viewport_h: usize, max_scroll: usize) {
         if let Some(bounds) = self.scroll_bounds.as_deref_mut() {
             bounds.push((pane, viewport_h, max_scroll));
+        }
+    }
+
+    /// Records the rendered selection for a list scrollbar target so detached
+    /// scrollbar positions anchor to the current selection until it changes.
+    pub fn record_list_selection(
+        &mut self,
+        target: crate::widgets::scrollbar::ScrollTarget,
+        selected: usize,
+    ) {
+        if let Some(selections) = self.list_selections.as_deref_mut() {
+            selections.push((target, selected));
         }
     }
 

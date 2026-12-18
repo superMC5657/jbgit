@@ -479,7 +479,7 @@ fn render_commits_pane(
     let h = inner.height as usize;
     let selected = pd.selected_commit.min(commits.len() - 1);
     let mut vp = pd.commit_scroll;
-    vp.ensure_visible(selected, commits.len(), h);
+    vp.sync_visible(selected, commits.len(), h);
     let scroll = vp.offset();
     ctx.record_scroll_bound(ScrollPane::PushCommits, h, commits.len().saturating_sub(h));
     let inner = ctx.scrollbar(frame, inner, commits.len(), scroll, ScrollPane::PushCommits);
@@ -637,7 +637,7 @@ fn render_files_pane(
     let h = inner.height as usize;
     let selected = pd.selected_file.min(changes.len() - 1);
     let mut vp = pd.file_scroll;
-    vp.ensure_visible(selected, changes.len(), h);
+    vp.sync_visible(selected, changes.len(), h);
     let scroll = vp.offset();
     ctx.record_scroll_bound(ScrollPane::PushFiles, h, changes.len().saturating_sub(h));
     let inner = ctx.scrollbar(frame, inner, changes.len(), scroll, ScrollPane::PushFiles);

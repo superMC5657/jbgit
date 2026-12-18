@@ -198,6 +198,16 @@ impl AppState {
                 self.needs_redraw = true;
                 return Vec::new();
             }
+            Action::ScrollListViewport(target, offset) => {
+                self.scroll_list_viewport(target, offset);
+                self.needs_redraw = true;
+                return Vec::new();
+            }
+            Action::ScrollPaneTo(pane, offset) => {
+                self.set_pane_scroll(pane, offset);
+                self.needs_redraw = true;
+                return Vec::new();
+            }
             _ => {}
         }
         if matches!(
@@ -655,23 +665,12 @@ impl AppState {
                     _ => {}
                 }
             }
-            Action::ScrollPaneTo(pane, offset) => {
-                // Use absolute positions even if several drag events precede a repaint.
-                self.scroll_pane(pane, isize::MIN);
-                self.scroll_pane(pane, offset as isize);
-            }
+            Action::ScrollListViewport(..) | Action::ScrollPaneTo(..) => {}
             Action::ScrollMessageTo(offset) => {
                 if let Some(ModalLayer::Dialog(d)) = self.modal_stack.last_mut()
                     && let crate::dialogs::Dialog::Message(msg) = d.as_mut()
                 {
                     msg.scroll = Some(offset);
-                }
-            }
-            Action::ScrollConflictEditorTo(offset) => {
-                if let Some(cm) = self.modal_stack.conflict_merge_mut()
-                    && let Some(ed) = &mut cm.inline_editor
-                {
-                    ed.v_scroll = offset;
                 }
             }
             Action::RebaseSelectFile(idx) => {

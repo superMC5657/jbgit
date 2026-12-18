@@ -374,6 +374,13 @@ impl ModalStack {
         }
     }
 
+    pub fn commit_message_scroll(&self) -> Option<&ScrollViewport> {
+        self.layers.iter().rev().find_map(|l| match l {
+            ModalLayer::CommitMessage { scroll, .. } => Some(scroll),
+            _ => None,
+        })
+    }
+
     pub fn commit_message_scroll_mut(&mut self) -> Option<&mut ScrollViewport> {
         self.layers.iter_mut().rev().find_map(|l| match l {
             ModalLayer::CommitMessage { scroll, .. } => Some(scroll),
@@ -434,6 +441,13 @@ impl ModalStack {
         })
     }
 
+    pub fn branch_cleanup(&self) -> Option<&crate::branch_cleanup::BranchCleanupState> {
+        self.layers.iter().rev().find_map(|l| match l {
+            ModalLayer::BranchCleanup(bc) => Some(bc.as_ref()),
+            _ => None,
+        })
+    }
+
     pub fn branch_cleanup_mut(&mut self) -> Option<&mut crate::branch_cleanup::BranchCleanupState> {
         self.layers.iter_mut().rev().find_map(|l| match l {
             ModalLayer::BranchCleanup(bc) => Some(bc.as_mut()),
@@ -455,9 +469,23 @@ impl ModalStack {
         })
     }
 
+    pub fn remotes(&self) -> Option<&crate::remotes_view::RemotesState> {
+        self.layers.iter().rev().find_map(|l| match l {
+            ModalLayer::Remotes(s) => Some(s),
+            _ => None,
+        })
+    }
+
     pub fn remotes_mut(&mut self) -> Option<&mut crate::remotes_view::RemotesState> {
         self.layers.iter_mut().rev().find_map(|l| match l {
             ModalLayer::Remotes(s) => Some(s),
+            _ => None,
+        })
+    }
+
+    pub fn worktrees(&self) -> Option<&crate::worktrees_view::WorktreesState> {
+        self.layers.iter().rev().find_map(|l| match l {
+            ModalLayer::Worktrees(s) => Some(s),
             _ => None,
         })
     }
@@ -469,9 +497,36 @@ impl ModalStack {
         })
     }
 
+    pub fn repo_switcher(&self) -> Option<&crate::repo_switcher::RepoSwitcherState> {
+        self.layers.iter().rev().find_map(|l| match l {
+            ModalLayer::RepoSwitcher(s) => Some(s.as_ref()),
+            _ => None,
+        })
+    }
+
     pub fn repo_switcher_mut(&mut self) -> Option<&mut crate::repo_switcher::RepoSwitcherState> {
         self.layers.iter_mut().rev().find_map(|l| match l {
             ModalLayer::RepoSwitcher(s) => Some(s.as_mut()),
+            _ => None,
+        })
+    }
+
+    pub fn rebase_todo(&self) -> Option<&crate::dialogs::RebaseTodoDialog> {
+        self.layers.iter().rev().find_map(|l| match l {
+            ModalLayer::Dialog(d) => match d.as_ref() {
+                Dialog::RebaseTodo(r) => Some(r),
+                _ => None,
+            },
+            _ => None,
+        })
+    }
+
+    pub fn rebase_todo_mut(&mut self) -> Option<&mut crate::dialogs::RebaseTodoDialog> {
+        self.layers.iter_mut().rev().find_map(|l| match l {
+            ModalLayer::Dialog(d) => match d.as_mut() {
+                Dialog::RebaseTodo(r) => Some(r),
+                _ => None,
+            },
             _ => None,
         })
     }

@@ -1142,7 +1142,7 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
 name = "jbgit-core"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "chrono",
  "criterion",
@@ -1158,7 +1158,7 @@ dependencies = [
 
 [[package]]
 name = "jbgit-engine"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "chrono",
  "crossbeam-channel",
@@ -1180,7 +1180,7 @@ dependencies = [
 
 [[package]]
 name = "jbgit-pilot"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "anyhow",
  "jbgit-core",
@@ -1192,7 +1192,7 @@ dependencies = [
 
 [[package]]
 name = "jbgit-tui"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1202,6 +1202,7 @@ dependencies = [
  "insta",
  "jbgit-core",
  "jbgit-engine",
+ "libc",
  "png",
  "ratatui",
  "rustc-hash",

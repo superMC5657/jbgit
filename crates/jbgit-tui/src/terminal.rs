@@ -38,19 +38,35 @@ impl TerminalGuard {
         let cell = crossterm::terminal::window_size()
             .ok()
             .and_then(|w| CellPixelSize::from_window(w.columns, w.rows, w.width, w.height));
-        let mode = pointer::Mode::detect(cell);
-        let pixels = matches!(mode, pointer::Mode::Sgr(_));
-        if SGR_PIXELS.load(Ordering::SeqCst) != pixels {
-            let seq: &[u8] = if pixels {
-                b"\x1b[?1016h"
-            } else {
-                b"\x1b[?1016l\x1b[?1006h"
-            };
+        let keep_sgr = self.pointer.update_cell(cell);
+        if !keep_sgr && SGR_PIXELS.swap(false, Ordering::SeqCst) {
             let mut out = io::stdout().lock();
-            if out.write_all(seq).and_then(|()| out.flush()).is_err() {
+            let _ = out
+                .write_all(b"\x1b[?1016l\x1b[?1006h")
+                .and_then(|()| out.flush());
+        }
+    }
+
+    fn init_pointer(&mut self) {
+        let cell = crossterm::terminal::window_size()
+            .ok()
+            .and_then(|w| CellPixelSize::from_window(w.columns, w.rows, w.width, w.height));
+        let sgr_probed = pointer::Mode::should_probe_sgr(cell) && probe_sgr_pixels();
+        let mode = pointer::Mode::detect(cell, sgr_probed);
+        let pixels = matches!(mode, pointer::Mode::Sgr(_));
+        if pixels {
+            let mut out = io::stdout().lock();
+            if out
+                .write_all(b"\x1b[?1016h")
+                .and_then(|()| out.flush())
+                .is_ok()
+            {
+                SGR_PIXELS.store(true, Ordering::SeqCst);
+                self.pointer = pointer::Input::new(mode, cell);
                 return;
             }
-            SGR_PIXELS.store(pixels, Ordering::SeqCst);
+            self.pointer = pointer::Input::new(pointer::Mode::Cells, cell);
+            return;
         }
         self.pointer = pointer::Input::new(mode, cell);
     }
@@ -85,7 +101,7 @@ impl TerminalGuard {
             terminal,
             pointer: pointer::Input::new(pointer::Mode::Cells, None),
         };
-        guard.configure_pointer();
+        guard.init_pointer();
         Ok(guard)
     }
 
@@ -155,6 +171,78 @@ fn base64_encode(bytes: &[u8]) -> String {
         }
     }
     b64
+}
+
+#[cfg(unix)]
+fn probe_sgr_pixels() -> bool {
+    use std::time::{Duration, Instant};
+
+    // SAFETY: STDIN_FILENO is always a valid file descriptor constant for isatty.
+    if unsafe { libc::isatty(libc::STDIN_FILENO) } != 1 {
+        return false;
+    }
+    {
+        let mut out = io::stdout().lock();
+        if out
+            .write_all(b"\x1b[?1016$p\x1b[c")
+            .and_then(|()| out.flush())
+            .is_err()
+        {
+            return false;
+        }
+    }
+    let deadline = Instant::now() + Duration::from_millis(50);
+    let mut buf = Vec::with_capacity(64);
+    let mut chunk = [0u8; 64];
+    while buf.len() < 256 {
+        let Some(rem) = deadline.checked_duration_since(Instant::now()) else {
+            break;
+        };
+        let timeout_ms = rem.as_millis().clamp(1, 50) as libc::c_int;
+        let mut pfd = libc::pollfd {
+            fd: libc::STDIN_FILENO,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: `pfd` points to a valid single `pollfd` struct.
+        let ready = unsafe { libc::poll(&mut pfd, 1, timeout_ms) };
+        if ready <= 0 || (pfd.revents & libc::POLLIN) == 0 {
+            break;
+        }
+        // SAFETY: `chunk` is a valid mutable byte buffer of `chunk.len()` bytes.
+        let n = unsafe { libc::read(libc::STDIN_FILENO, chunk.as_mut_ptr().cast(), chunk.len()) };
+        if n <= 0 {
+            break;
+        }
+        buf.extend_from_slice(&chunk[..n as usize]);
+        if has_da1_reply(&buf) {
+            break;
+        }
+    }
+    pointer::parse_decrqm_1016(&buf)
+}
+
+#[cfg(unix)]
+fn has_da1_reply(buf: &[u8]) -> bool {
+    let mut i = 0;
+    while i + 3 <= buf.len() {
+        if buf[i] == 0x1b && buf[i + 1] == b'[' && buf[i + 2] == b'?' {
+            let mut j = i + 3;
+            while j < buf.len() && (buf[j].is_ascii_digit() || buf[j] == b';') {
+                j += 1;
+            }
+            if j < buf.len() && buf[j] == b'c' {
+                return true;
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
+#[cfg(not(unix))]
+fn probe_sgr_pixels() -> bool {
+    false
 }
 
 #[cfg(test)]

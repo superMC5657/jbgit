@@ -133,6 +133,14 @@ pub(crate) struct DiffLineRenderInput<'a> {
 
 const DIFF_LINE_NUM_W: usize = 4;
 
+pub(crate) struct DiffScrollLayout {
+    pub heights: Vec<usize>,
+    pub unified_text_w: usize,
+    pub split_left_w: usize,
+    pub split_right_w: usize,
+    pub total: usize,
+}
+
 /// Measure the same text columns that will be drawn and used for hunk jumps.
 /// Stage has one extra action gutter in each cell.
 pub(crate) fn diff_scroll_layout<'a>(
@@ -143,26 +151,36 @@ pub(crate) fn diff_scroll_layout<'a>(
     truncated: bool,
     stage: bool,
     tab_size: usize,
-) -> ((Vec<usize>, [usize; 3]), usize) {
+) -> DiffScrollLayout {
     let extra = usize::from(stage);
     let min_rows = rows.len() + usize::from(truncated);
-    crate::widgets::scrollbar::wrapped_layout(area, min_rows, |width| {
-        let half = width / 2;
-        let unified = width.saturating_sub(DIFF_LINE_NUM_W * 2 + 3 + extra).max(1);
-        let side = |w: usize| w.saturating_sub(DIFF_LINE_NUM_W + 2 + extra).max(1);
-        let left = side(half);
-        let right = side(width.saturating_sub(half + 1));
-        let widths = [unified, left, right];
-        if !soft_wrap {
-            return ((Vec::new(), widths), min_rows);
-        }
-        let heights: Vec<_> = rows
-            .iter()
-            .map(|&row| diff_row_visual_height(row, &hunk, true, unified, left, right, tab_size))
-            .collect();
-        let total = heights.iter().sum::<usize>() + usize::from(truncated);
-        ((heights, widths), total)
-    })
+    let ((heights, [unified_text_w, split_left_w, split_right_w]), total) =
+        crate::widgets::scrollbar::wrapped_layout(area, min_rows, |width| {
+            let half = width / 2;
+            let unified = width.saturating_sub(DIFF_LINE_NUM_W * 2 + 3 + extra).max(1);
+            let side = |w: usize| w.saturating_sub(DIFF_LINE_NUM_W + 2 + extra).max(1);
+            let left = side(half);
+            let right = side(width.saturating_sub(half + 1));
+            let widths = [unified, left, right];
+            if !soft_wrap {
+                return ((Vec::new(), widths), min_rows);
+            }
+            let heights: Vec<_> = rows
+                .iter()
+                .map(|&row| {
+                    diff_row_visual_height(row, &hunk, true, unified, left, right, tab_size)
+                })
+                .collect();
+            let total = heights.iter().sum::<usize>() + usize::from(truncated);
+            ((heights, widths), total)
+        });
+    DiffScrollLayout {
+        heights,
+        unified_text_w,
+        split_left_w,
+        split_right_w,
+        total,
+    }
 }
 
 fn format_lineno(n: Option<u32>) -> String {
@@ -869,7 +887,13 @@ pub fn render_file_diff_body(
 
     let rows = session.rows_for(diff);
     let tab_size = ctx.diff_tab_size();
-    let ((heights, [unified_text_w, split_left_w, split_right_w]), total) = diff_scroll_layout(
+    let DiffScrollLayout {
+        heights,
+        unified_text_w,
+        split_left_w,
+        split_right_w,
+        total,
+    } = diff_scroll_layout(
         body,
         &rows,
         |i| &diff.hunks[i],

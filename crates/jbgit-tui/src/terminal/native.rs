@@ -6,17 +6,24 @@ mod platform {
     use windows_sys::Win32::{
         Foundation::POINT,
         UI::{
-            Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON},
-            WindowsAndMessaging::GetCursorPos,
+            Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON},
+            WindowsAndMessaging::{GetCursorPos, GetSystemMetrics, SM_SWAPBUTTON},
         },
     };
 
     pub(super) fn pressed_y() -> Option<f64> {
         let mut point = POINT::default();
-        // SAFETY: GetCursorPos writes to a valid, local POINT. Only the high
-        // bit of GetAsyncKeyState represents the current button state.
+        // SAFETY: GetSystemMetrics and GetAsyncKeyState take integer constants;
+        // GetCursorPos writes to a valid, local POINT. Only the high bit of
+        // GetAsyncKeyState represents the current physical button state, so
+        // respect SM_SWAPBUTTON for left-handed mouse configurations.
         unsafe {
-            (GetAsyncKeyState(i32::from(VK_LBUTTON)) < 0 && GetCursorPos(&mut point) != 0)
+            let primary = if GetSystemMetrics(SM_SWAPBUTTON) != 0 {
+                VK_RBUTTON
+            } else {
+                VK_LBUTTON
+            };
+            (GetAsyncKeyState(i32::from(primary)) < 0 && GetCursorPos(&mut point) != 0)
                 .then_some(f64::from(point.y))
         }
     }
@@ -46,18 +53,40 @@ mod platform {
 }
 
 #[cfg(any(windows, target_os = "macos"))]
-pub(super) struct Pointer;
+pub(super) struct Pointer {
+    #[cfg(test)]
+    forced_released: bool,
+}
 
 #[cfg(any(windows, target_os = "macos"))]
 impl Pointer {
     pub(super) fn start() -> Option<Self> {
-        platform::pressed_y().map(|_| Self)
+        platform::pressed_y().map(|_| Self {
+            #[cfg(test)]
+            forced_released: false,
+        })
     }
 
     pub(super) fn sample(&self) -> Option<f64> {
+        #[cfg(test)]
+        if self.forced_released {
+            return None;
+        }
         platform::pressed_y()
     }
+
+    #[cfg(test)]
+    pub(super) fn released() -> Self {
+        Self {
+            forced_released: true,
+        }
+    }
 }
+
+#[cfg(target_os = "linux")]
+const STARTING: i32 = i32::MIN;
+#[cfg(target_os = "linux")]
+const STOPPED: i32 = i32::MAX;
 
 #[cfg(target_os = "linux")]
 pub(super) struct Pointer(std::sync::Arc<std::sync::atomic::AtomicI32>);
@@ -79,7 +108,7 @@ impl Pointer {
         if !(display.starts_with(':') || display.starts_with("unix:")) {
             return None;
         }
-        let y = Arc::new(AtomicI32::new(i32::MIN));
+        let y = Arc::new(AtomicI32::new(STARTING));
         let weak = Arc::downgrade(&y);
         std::thread::Builder::new()
             .name("scroll-x11".into())
@@ -100,7 +129,7 @@ impl Pointer {
                 };
                 let _ = run();
                 if let Some(y) = weak.upgrade() {
-                    y.store(i32::MAX, Ordering::Relaxed);
+                    y.store(STOPPED, Ordering::Relaxed);
                 }
             })
             .ok()?;
@@ -109,13 +138,20 @@ impl Pointer {
 
     pub(super) fn sample(&self) -> Option<f64> {
         match self.0.load(std::sync::atomic::Ordering::Relaxed) {
-            i32::MIN | i32::MAX => None,
+            STARTING | STOPPED => None,
             y => Some(f64::from(y)),
         }
     }
 
     pub(super) fn starting(&self) -> bool {
-        self.0.load(std::sync::atomic::Ordering::Relaxed) == i32::MIN
+        self.0.load(std::sync::atomic::Ordering::Relaxed) == STARTING
+    }
+
+    #[cfg(test)]
+    pub(super) fn released() -> Self {
+        Self(std::sync::Arc::new(std::sync::atomic::AtomicI32::new(
+            STOPPED,
+        )))
     }
 }
 
@@ -129,5 +165,10 @@ impl Pointer {
     }
     pub(super) fn sample(&self) -> Option<f64> {
         None
+    }
+
+    #[cfg(test)]
+    pub(super) fn released() -> Self {
+        Self
     }
 }

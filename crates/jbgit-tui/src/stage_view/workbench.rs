@@ -1568,6 +1568,11 @@ impl CommitWorkbench {
         self.diff_scroll.scroll_by(delta, fallback);
     }
 
+    pub fn set_diff_scroll(&mut self, offset: usize) {
+        let fallback = self.diff_rows().len().saturating_sub(1);
+        self.diff_scroll.set_offset_with(offset, || fallback);
+    }
+
     pub fn bind_diff_viewport(&mut self, viewport_h: usize, max_scroll: usize) {
         self.diff_scroll.bind_bound(viewport_h, max_scroll);
     }

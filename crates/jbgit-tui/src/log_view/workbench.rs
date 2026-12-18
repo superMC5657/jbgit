@@ -362,6 +362,27 @@ impl LogWorkbench {
         }
     }
 
+    pub fn set_pane_scroll(
+        &mut self,
+        pane: ScrollPane,
+        offset: usize,
+        diff_caches: &DiffCacheStore,
+    ) {
+        match pane {
+            ScrollPane::LogDiff => {
+                let mut scroll = self.details.diff.scroll;
+                scroll.set_offset_with(offset, || {
+                    self.details.fallback_diff_max_scroll(diff_caches)
+                });
+                self.details.diff.scroll = scroll;
+            }
+            ScrollPane::LogDetails => {
+                self.details.details_scroll.set_offset(offset);
+            }
+            _ => {}
+        }
+    }
+
     pub fn sync_affected_filter(&mut self) {
         let next =
             if self.presentation.show_only_affected_changes && !self.filter.spec.paths.is_empty() {

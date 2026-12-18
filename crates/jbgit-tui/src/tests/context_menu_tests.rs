@@ -1548,11 +1548,13 @@ fn context_menu_wheel_reaches_clipped_actions_without_running_them() {
             HitTarget::Scrollbar(crate::widgets::scrollbar::ScrollTarget::Menu(0), _)
         )
     });
-    for (y, expected) in [(track.bottom() - 1, last), (track.y, first)] {
+    for (y, expect_last_visible) in [(track.bottom() - 1, true), (track.y, false)] {
         ts.send_mouse(MouseEventKind::Down(MouseButton::Left), track.x, y);
         ts.send_mouse(MouseEventKind::Up(MouseButton::Left), track.x, y);
         let buf = ts.render(94, 18);
-        assert_eq!(top_menu(ts.state()).1, expected);
+        // Scrollbar click scrolls the menu viewport without altering selection.
+        assert_eq!(top_menu(ts.state()).1, first);
+        assert_eq!(ts.hit_center_of(last_item).is_some(), expect_last_visible);
         assert_eq!(buf[(track.x, y)].symbol(), "┃");
         assert!(ts.take_git_ops().is_empty());
     }

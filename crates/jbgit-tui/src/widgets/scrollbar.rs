@@ -11,7 +11,32 @@ use crate::theme::ThemePalette;
 #[cfg(feature = "graphics-protocol")]
 pub(crate) mod images;
 
-/// Each bar drives the same selection or viewport as its surrounding pane.
+/// Sub-cell resolution used for smooth pixel/native thumb positioning.
+pub(crate) const SUBCELL_UNITS: u32 = 1024;
+
+/// Per-list viewport offset state distinguishing wheel-follow hints from
+/// selection-independent scrollbar scrolling.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListViewportOffset {
+    /// Wheel-follow hint: keeps the selected row visible.
+    Follow(usize),
+    /// Free scrollbar scroll: stays independent of `selected` until `selected`
+    /// changes away from `anchor` (populated after the first render).
+    Free {
+        offset: usize,
+        anchor: Option<usize>,
+    },
+}
+
+impl ListViewportOffset {
+    pub const fn offset(self) -> usize {
+        match self {
+            Self::Follow(offset) | Self::Free { offset, .. } => offset,
+        }
+    }
+}
+
+/// Each bar drives the viewport of its surrounding pane or list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ScrollTarget {
     Pane(ScrollPane),
@@ -35,7 +60,6 @@ pub enum ScrollTarget {
     RebaseEntries,
     RebaseFiles,
     Message,
-    ConflictEditor,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -101,8 +125,8 @@ impl From<ScrollPane> for ScrollTarget {
 }
 
 impl RenderContext<'_> {
-    /// Keep the wheel's viewport while the selection stays inside it. Keyboard
-    /// navigation past either edge reveals just the newly selected row.
+    /// Keep a scrollbar-scrolled viewport independent of `selected` until
+    /// selection changes; keep wheel/keyboard viewports anchored around `selected`.
     pub fn list_scrollbar(
         &mut self,
         frame: &mut Frame<'_>,
@@ -111,16 +135,56 @@ impl RenderContext<'_> {
         selected: usize,
         target: ScrollTarget,
     ) -> (Rect, usize, usize) {
+        self.render_list_scrollbar(frame, area, total, selected, target, false)
+    }
+
+    /// Like [`Self::list_scrollbar`], also registering a `HitTarget::ScrollBody`
+    /// over `area` so wheel events anywhere inside the list body route to `target`.
+    pub fn list_scrollbar_with_body(
+        &mut self,
+        frame: &mut Frame<'_>,
+        area: Rect,
+        total: usize,
+        selected: usize,
+        target: ScrollTarget,
+    ) -> (Rect, usize, usize) {
+        self.render_list_scrollbar(frame, area, total, selected, target, true)
+    }
+
+    fn render_list_scrollbar(
+        &mut self,
+        frame: &mut Frame<'_>,
+        area: Rect,
+        total: usize,
+        selected: usize,
+        target: ScrollTarget,
+        register_body: bool,
+    ) -> (Rect, usize, usize) {
         let page = usize::from(area.height);
         let (selected, min) = crate::views::list_viewport(total, selected, page);
-        let offset = self
-            .list_offsets
-            .and_then(|offsets| offsets.get(&target))
-            .copied()
-            .unwrap_or(min)
-            .clamp(min, selected.min(total.saturating_sub(page)));
+        self.record_list_selection(target, selected);
+        let max_off = total.saturating_sub(page);
+        let offset = match self.list_offsets.and_then(|offsets| offsets.get(&target)) {
+            Some(ListViewportOffset::Free { offset, anchor })
+                if anchor.is_none_or(|a| a == selected) =>
+            {
+                (*offset).min(max_off)
+            }
+            Some(entry) => entry.offset().clamp(min, selected.min(max_off)),
+            None => min,
+        };
         (
-            self.scrollbar(frame, area, total, offset, target),
+            self.render_scrollbar(
+                frame,
+                area,
+                ScrollbarSpec {
+                    total,
+                    offset,
+                    page,
+                    target,
+                    register_body,
+                },
+            ),
             selected,
             offset,
         )
@@ -137,19 +201,76 @@ impl RenderContext<'_> {
         offset: usize,
         target: impl Into<ScrollTarget>,
     ) -> Rect {
-        let target = target.into();
-        let page = match target {
-            ScrollTarget::Pane(ScrollPane::Remotes | ScrollPane::Worktrees) => {
-                (area.height / 2).max(1)
-            }
-            _ => area.height,
-        };
-        let Some(mut bar) = VerticalScrollbar::new(area, total, offset, usize::from(page)) else {
+        self.render_scrollbar(
+            frame,
+            area,
+            ScrollbarSpec {
+                total,
+                offset,
+                page: usize::from(area.height),
+                target: target.into(),
+                register_body: false,
+            },
+        )
+    }
+
+    /// Like [`Self::scrollbar`], using an explicit logical page size (e.g.
+    /// two-line list rows where `page = area.height / 2`).
+    #[must_use]
+    pub fn scrollbar_with_page(
+        &mut self,
+        frame: &mut Frame<'_>,
+        area: Rect,
+        total: usize,
+        offset: usize,
+        page: usize,
+        target: impl Into<ScrollTarget>,
+    ) -> Rect {
+        self.render_scrollbar(
+            frame,
+            area,
+            ScrollbarSpec {
+                total,
+                offset,
+                page: page.max(1),
+                target: target.into(),
+                register_body: false,
+            },
+        )
+    }
+
+    /// Like [`Self::scrollbar`], also registering a `HitTarget::ScrollBody`
+    /// over `area` so wheel events anywhere inside the pane route to `target`.
+    #[must_use]
+    pub fn scrollbar_with_body(
+        &mut self,
+        frame: &mut Frame<'_>,
+        area: Rect,
+        total: usize,
+        offset: usize,
+        target: impl Into<ScrollTarget>,
+    ) -> Rect {
+        self.render_scrollbar(
+            frame,
+            area,
+            ScrollbarSpec {
+                total,
+                offset,
+                page: usize::from(area.height),
+                target: target.into(),
+                register_body: true,
+            },
+        )
+    }
+
+    fn render_scrollbar(&mut self, frame: &mut Frame<'_>, area: Rect, spec: ScrollbarSpec) -> Rect {
+        let Some(mut bar) = VerticalScrollbar::new(area, spec.total, spec.offset, spec.page) else {
             return area;
         };
         if let Some(drag) = self.scrollbar_drag
-            && drag.target == target
-            && drag.bar.track == bar.track
+            && drag.target == spec.target
+            && drag.bar.track.x == bar.track.x
+            && drag.bar.track.y == bar.track.y
             && let Some(top) = drag.top
         {
             bar.set_top(top);
@@ -160,20 +281,25 @@ impl RenderContext<'_> {
             .hit_registry
             .hit_test(bar.track.x, bar.track.y)
             .map_or(1, |r| r.z_index.saturating_add(1));
-        if matches!(
-            target,
-            ScrollTarget::Message | ScrollTarget::ConflictEditor | ScrollTarget::RebaseFiles
-        ) {
+        if spec.register_body {
             self.hit_registry
-                .register(area, z, HitTarget::ScrollBody(target, bar));
+                .register(area, z, HitTarget::ScrollBody(spec.target, bar));
         }
         self.hit_registry
-            .register(bar.track, z, HitTarget::Scrollbar(target, bar));
+            .register(bar.track, z, HitTarget::Scrollbar(spec.target, bar));
         Rect {
             width: area.width - 1,
             ..area
         }
     }
+}
+
+struct ScrollbarSpec {
+    total: usize,
+    offset: usize,
+    page: usize,
+    target: ScrollTarget,
+    register_body: bool,
 }
 
 /// Round intermediate positions, but reserve the last step for the actual end.
@@ -219,7 +345,8 @@ impl VerticalScrollbar {
             track,
             thumb,
             fraction: (top % 8) as u8,
-            top_units: scroll_indicator(scroll, max_scroll, (h - thumb_h) * 1024) as u32,
+            top_units: scroll_indicator(scroll, max_scroll, (h - thumb_h) * SUBCELL_UNITS as usize)
+                as u32,
             max_scroll,
             offset: scroll.min(max_scroll),
             page,
@@ -231,10 +358,19 @@ impl VerticalScrollbar {
     }
 
     fn set_top(&mut self, top: f64) {
-        self.top_units = (top.clamp(0., self.travel()) * 1024.).round() as u32;
-        let eighths = (self.top_units + 64) / 128;
+        self.top_units = (top.clamp(0., self.travel()) * f64::from(SUBCELL_UNITS)).round() as u32;
+        let eighths = (self.top_units + SUBCELL_UNITS / 16) / (SUBCELL_UNITS / 8);
         self.thumb.y = self.track.y + (eighths / 8) as u16;
         self.fraction = (eighths % 8) as u8;
+    }
+
+    /// Returns a copy repositioned to the track click's target offset so a
+    /// subsequent drag back over the click row restores the clicked position.
+    pub(crate) fn at_click(mut self, row: u16, grab: u16, offset: usize) -> Self {
+        self.thumb.y = self.thumb_top(row, grab);
+        self.fraction = 0;
+        self.offset = offset.min(self.max_scroll);
+        self
     }
 
     pub fn render(self, frame: &mut Frame<'_>, theme: &ThemePalette) {

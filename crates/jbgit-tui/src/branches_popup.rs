@@ -914,23 +914,6 @@ pub fn render_branches_popup(
             );
         }
     }
-    if scroll > 0 {
-        frame.render_widget(
-            Paragraph::new(Span::styled("▴", Style::default().fg(ctx.theme.fg_muted))),
-            Rect::new(rect.right().saturating_sub(3), rect.y + 2, 1, 1),
-        );
-    }
-    if scroll + (list.height as usize) < rows.len() {
-        frame.render_widget(
-            Paragraph::new(Span::styled("▾", Style::default().fg(ctx.theme.fg_muted))),
-            Rect::new(
-                rect.right().saturating_sub(3),
-                rect.bottom().saturating_sub(1),
-                1,
-                1,
-            ),
-        );
-    }
 }
 
 fn branch_spans(

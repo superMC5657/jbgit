@@ -988,7 +988,7 @@ fn render_file_list_pane(
 
     let max_scroll = s.known_files.len().saturating_sub(list_h.max(1));
     let mut vp = s.scroll;
-    vp.ensure_visible(s.selected, s.known_files.len(), list_h);
+    vp.sync_visible(s.selected, s.known_files.len(), list_h);
     let first = vp.offset().min(max_scroll);
     let area = ctx.scrollbar(
         frame,

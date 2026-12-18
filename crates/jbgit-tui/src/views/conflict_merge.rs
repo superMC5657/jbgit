@@ -716,12 +716,12 @@ pub fn render_conflict_merge_modal(
             max_ed_scroll,
         );
         let v_scroll = ed.v_scroll.min(max_ed_scroll);
-        let editor_area = ctx.scrollbar(
+        let editor_area = ctx.scrollbar_with_body(
             frame,
             Rect::new(inner.x, ed_y + 1, inner.width, vis_rows as u16),
             ed.lines.len(),
             v_scroll,
-            crate::widgets::scrollbar::ScrollTarget::ConflictEditor,
+            crate::app::ScrollPane::ConflictEditor,
         );
         for row_off in 0..vis_rows {
             let line_idx = v_scroll + row_off;

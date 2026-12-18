@@ -109,6 +109,14 @@ impl ConsoleWorkbench {
         self.output_scroll.scroll_by(delta, max_scroll);
     }
 
+    pub fn set_output_scroll(&mut self, offset: usize) {
+        let max_scroll = self.output_max_scroll();
+        if let Some(vh) = self.output_scroll.viewport_height() {
+            self.output_scroll.bind_bound(vh, max_scroll);
+        }
+        self.output_scroll.set_offset_with(offset, || max_scroll);
+    }
+
     pub fn page_step(&self) -> isize {
         self.output_scroll.page_step(10)
     }

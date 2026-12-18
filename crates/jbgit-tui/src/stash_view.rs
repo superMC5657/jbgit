@@ -95,6 +95,15 @@ impl StashWorkbench {
         self.diff.scroll = scroll;
     }
 
+    pub fn set_diff_scroll(&mut self, offset: usize, store: &DiffCacheStore) {
+        let mut scroll = self.diff.scroll;
+        scroll.set_offset_with(offset, || {
+            let diff = self.diff_key(store).and_then(|k| store.peek_diff(&k));
+            self.diff.fallback_max_scroll(diff)
+        });
+        self.diff.scroll = scroll;
+    }
+
     pub fn bind_diff_viewport(&mut self, viewport_h: usize, max_scroll: usize) {
         self.diff.scroll.bind_bound(viewport_h, max_scroll);
     }

@@ -8,7 +8,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.3.1"
+version = "0.3.2"
 edition = "2024"
 license = "Apache-2.0"
 
@@ -18,6 +18,7 @@ jbgit-engine = { path = "crates/jbgit-engine" }
 
 anyhow = "1.0"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+core-graphics = "0.25"
 crossbeam-channel = "0.5"
 crossterm = { version = "0.29", features = ["event-stream"] }
 fixedbitset = "0.5"
@@ -26,6 +27,7 @@ getrandom = "0.3"
 git2 = { version = "0.21", default-features = false }
 imara-diff = "0.2"
 insta = "1"
+libc = "0.2"
 notify = "8"
 notify-debouncer-mini = "0.7"
 nucleo-matcher = "0.3"
@@ -46,6 +48,7 @@ toml = "0.8"
 toml_edit = "0.22"
 unicode-width = "0.2"
 windows-sys = "0.61"
+x11rb = "0.13.2"
 zeroize = "1"
 criterion = { version = "0.8", default-features = false }
 

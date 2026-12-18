@@ -1008,7 +1008,7 @@ fn render_search_pane(
     }
 
     let mut vp = s.search_scroll;
-    vp.ensure_visible(s.search_selected, s.search_matches.len(), list_h);
+    vp.sync_visible(s.search_selected, s.search_matches.len(), list_h);
     let first = vp.offset();
     let width = ctx
         .scrollbar(
@@ -1102,7 +1102,7 @@ fn render_tree_pane(
         return;
     }
     let mut vp = s.scroll;
-    vp.ensure_visible(s.selected, s.rows.len(), h);
+    vp.sync_visible(s.selected, s.rows.len(), h);
     let first = vp.offset();
     let area = ctx.scrollbar(
         frame,

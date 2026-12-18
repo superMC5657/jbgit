@@ -6,7 +6,7 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Paragraph, Wrap};
+use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 use unicode_width::UnicodeWidthStr;
 
 use crate::app::{AppState, RenderContext, ScrollPane};
@@ -1861,59 +1861,38 @@ fn render_message(
         .fg(ctx.theme.fg_bright)
         .bg(ctx.theme.bg_selection_focused);
     let cursor_span = Span::styled("▏", Style::default().fg(ctx.theme.border_focused));
-    let lines: Vec<Line<'_>> = d
-        .text
-        .split('\n')
-        .enumerate()
-        .map(|(i, l)| {
-            let fg = if i == 0 {
-                ctx.theme.fg_bright
-            } else {
-                ctx.theme.fg_primary
-            };
-            let text_style = Style::default().fg(fg);
-            if d.selected_all && !d.text.is_empty() {
-                Line::from(vec![Span::raw(" "), Span::styled(l.to_string(), sel_style)])
-            } else if i == cur_line {
-                let split_b = l
-                    .char_indices()
-                    .nth(cur_col)
-                    .map_or(l.len(), |(idx, _)| idx);
-                let (before, after) = l.split_at(split_b);
-                let mut spans = vec![
-                    Span::styled(format!(" {before}"), text_style),
-                    cursor_span.clone(),
-                ];
-                if !after.is_empty() {
-                    spans.push(Span::styled(after.to_string(), text_style));
-                }
-                Line::from(spans)
-            } else {
-                Line::from(Span::styled(format!(" {l}"), text_style))
-            }
-        })
-        .collect();
-    let paragraph = Paragraph::new(lines)
-        .wrap(Wrap { trim: false })
-        .style(Style::default().bg(ctx.theme.bg_panel));
     let min_rows = d.text.split('\n').count();
-    let (_, total) = crate::widgets::scrollbar::wrapped_layout(text_area, min_rows, |width| {
-        ((), paragraph.line_count(width as u16))
-    });
+    let ((lines, cursor_visual_row), total) =
+        crate::widgets::scrollbar::wrapped_layout(text_area, min_rows, |width| {
+            let (lines, cur_vis) = wrap_message_lines(
+                &d.text,
+                cur_line,
+                cur_col,
+                d.selected_all,
+                width,
+                Style::default().fg(ctx.theme.fg_bright),
+                Style::default().fg(ctx.theme.fg_primary),
+                sel_style,
+                &cursor_span,
+            );
+            let total = lines.len();
+            ((lines, cur_vis), total)
+        });
     let height = usize::from(text_area.height);
     let scroll = d
         .scroll
-        .unwrap_or_else(|| (cur_line + 1).saturating_sub(height))
+        .unwrap_or_else(|| (cursor_visual_row + 1).saturating_sub(height))
         .min(total.saturating_sub(height));
-    let text_area = ctx.scrollbar(
+    let text_area = ctx.scrollbar_with_body(
         frame,
         text_area,
         total,
         scroll,
         crate::widgets::scrollbar::ScrollTarget::Message,
     );
+    let visible: Vec<Line<'static>> = lines.into_iter().skip(scroll).take(height).collect();
     frame.render_widget(
-        paragraph.scroll((scroll.min(u16::MAX as usize) as u16, 0)),
+        Paragraph::new(visible).style(Style::default().bg(ctx.theme.bg_panel)),
         text_area,
     );
     frame.render_widget(
@@ -1960,6 +1939,120 @@ fn render_message(
         ],
         z,
     );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn wrap_message_lines(
+    text: &str,
+    cur_line: usize,
+    cur_col: usize,
+    selected_all: bool,
+    width: usize,
+    first_style: Style,
+    body_style: Style,
+    sel_style: Style,
+    cursor_span: &Span<'static>,
+) -> (Vec<Line<'static>>, usize) {
+    use unicode_width::UnicodeWidthChar;
+
+    let inner_w = width.saturating_sub(1).max(1);
+    let mut out = Vec::new();
+    let mut cursor_visual_row = 0usize;
+
+    for (i, line_str) in text.split('\n').enumerate() {
+        let style = if selected_all && !text.is_empty() {
+            sel_style
+        } else if i == 0 {
+            first_style
+        } else {
+            body_style
+        };
+        let show_cursor = !(selected_all && !text.is_empty()) && i == cur_line;
+
+        if !show_cursor {
+            if line_str.is_empty() {
+                if i == cur_line {
+                    cursor_visual_row = out.len();
+                }
+                out.push(Line::from(Span::raw(" ")));
+                continue;
+            }
+            let mut buf = String::new();
+            let mut used = 0usize;
+            for ch in line_str.chars() {
+                let cw = ch.width().unwrap_or(0);
+                if used + cw > inner_w && used > 0 {
+                    out.push(Line::from(vec![
+                        Span::raw(" "),
+                        Span::styled(std::mem::take(&mut buf), style),
+                    ]));
+                    used = 0;
+                }
+                buf.push(ch);
+                used += cw;
+            }
+            if i == cur_line {
+                cursor_visual_row = out.len();
+            }
+            out.push(Line::from(vec![Span::raw(" "), Span::styled(buf, style)]));
+            continue;
+        }
+
+        let mut spans: Vec<Span<'static>> = vec![Span::raw(" ")];
+        let mut buf = String::new();
+        let mut used = 0usize;
+        let mut cursor_placed = false;
+
+        let flush = |out: &mut Vec<Line<'static>>,
+                     spans: &mut Vec<Span<'static>>,
+                     buf: &mut String,
+                     used: &mut usize| {
+            if !buf.is_empty() {
+                spans.push(Span::styled(std::mem::take(buf), style));
+            }
+            out.push(Line::from(std::mem::replace(spans, vec![Span::raw(" ")])));
+            *used = 0;
+        };
+
+        for (char_idx, ch) in line_str.chars().enumerate() {
+            if char_idx == cur_col {
+                if used + 1 > inner_w && used > 0 {
+                    flush(&mut out, &mut spans, &mut buf, &mut used);
+                }
+                if !buf.is_empty() {
+                    spans.push(Span::styled(std::mem::take(&mut buf), style));
+                }
+                cursor_visual_row = out.len();
+                spans.push(cursor_span.clone());
+                used += 1;
+                cursor_placed = true;
+            }
+            let cw = ch.width().unwrap_or(0);
+            if used + cw > inner_w && used > 0 {
+                flush(&mut out, &mut spans, &mut buf, &mut used);
+            }
+            buf.push(ch);
+            used += cw;
+        }
+        if !cursor_placed {
+            if used + 1 > inner_w && used > 0 {
+                flush(&mut out, &mut spans, &mut buf, &mut used);
+            }
+            if !buf.is_empty() {
+                spans.push(Span::styled(std::mem::take(&mut buf), style));
+            }
+            cursor_visual_row = out.len();
+            spans.push(cursor_span.clone());
+        } else if !buf.is_empty() {
+            spans.push(Span::styled(buf, style));
+        }
+        out.push(Line::from(spans));
+    }
+
+    if out.is_empty() {
+        out.push(Line::from(vec![Span::raw(" "), cursor_span.clone()]));
+    }
+    (out, cursor_visual_row)
 }
 
 fn render_rebase(
@@ -2252,7 +2345,7 @@ fn render_rebase_preview(
 
     let sel_file = d.selected_file.min(bundle.changes.len() - 1);
     if !d.show_diff {
-        let (list, _, start) = ctx.list_scrollbar(
+        let (list, _, start) = ctx.list_scrollbar_with_body(
             frame,
             Rect::new(area.x, area.y + 1, area.width, body_h as u16),
             bundle.changes.len(),

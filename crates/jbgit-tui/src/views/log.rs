@@ -1269,17 +1269,37 @@ fn render_commits_table(
         .graph
         .selected_idx
         .min(nav_total.saturating_sub(1));
-    let commit_h = if !has_load_more && snap.is_shallow && visible_h >= 2 && selected + 1 == total {
+    ctx.record_list_selection(crate::widgets::scrollbar::ScrollTarget::Log, selected);
+    let free_offset = match ctx
+        .list_offsets
+        .and_then(|offsets| offsets.get(&crate::widgets::scrollbar::ScrollTarget::Log))
+    {
+        Some(crate::widgets::scrollbar::ListViewportOffset::Free { offset, anchor })
+            if anchor.is_none_or(|a| a == selected) =>
+        {
+            Some(*offset)
+        }
+        _ => None,
+    };
+    let at_bottom_shallow = selected + 1 == total
+        || free_offset.is_some_and(|off| off.saturating_add(visible_h) >= nav_total);
+    let commit_h = if !has_load_more && snap.is_shallow && visible_h >= 2 && at_bottom_shallow {
         visible_h - 1
     } else {
         visible_h
     };
     let max_off = nav_total.saturating_sub(commit_h);
-    let mut offset = state.log.graph.scroll_offset.min(max_off);
-    if selected < offset {
-        offset = selected;
-    } else if commit_h > 0 && selected >= offset + commit_h {
-        offset = selected + 1 - commit_h;
+    let mut offset = match free_offset {
+        Some(off) if commit_h < visible_h && off.saturating_add(visible_h) >= nav_total => max_off,
+        Some(off) => off.min(max_off),
+        None => state.log.graph.scroll_offset.min(max_off),
+    };
+    if free_offset.is_none() {
+        if selected < offset {
+            offset = selected;
+        } else if commit_h > 0 && selected >= offset + commit_h {
+            offset = selected + 1 - commit_h;
+        }
     }
 
     let end = (offset + commit_h).min(total);

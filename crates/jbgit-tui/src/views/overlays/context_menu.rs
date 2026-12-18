@@ -314,22 +314,4 @@ pub(super) fn render_context_menu(
             },
         );
     }
-    let arrow_style = Style::default().fg(ctx.theme.fg_accent_link);
-    if scroll > 0 {
-        frame.render_widget(
-            Paragraph::new(Span::styled("▴", arrow_style)),
-            Rect::new(rect.x + rect.width / 2, rect.y, 1, 1),
-        );
-    }
-    if scroll + visible < items.len() {
-        frame.render_widget(
-            Paragraph::new(Span::styled("▾", arrow_style)),
-            Rect::new(
-                rect.x + rect.width / 2,
-                rect.bottom().saturating_sub(1),
-                1,
-                1,
-            ),
-        );
-    }
 }

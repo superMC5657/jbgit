@@ -197,6 +197,7 @@ pub fn render_app(frame: &mut Frame<'_>, state: &mut AppState) {
     let mut hit_registry = std::mem::take(&mut state.hit_registry);
     let mut graph_renderer = std::mem::take(&mut state.log.graph_renderer);
     let mut scroll_bounds = Vec::new();
+    let mut list_selections = Vec::new();
     let mut commit_editor_viewport = None;
     graph_renderer.begin_frame();
 
@@ -214,6 +215,7 @@ pub fn render_app(frame: &mut Frame<'_>, state: &mut AppState) {
                 _ => None,
             },
             list_offsets: Some(&state.list_offsets),
+            list_selections: Some(&mut list_selections),
             graph_renderer: Some(&mut graph_renderer),
             i18n: Some(&state.i18n),
             config: Some(&state.config),
@@ -253,14 +255,34 @@ pub fn render_app(frame: &mut Frame<'_>, state: &mut AppState) {
     }
 
     state.hit_registry = hit_registry;
-    state.list_offsets.retain(|target, offset| {
+    state.list_offsets.retain(|target, entry| {
         if let Some(bar) = state.hit_registry.scrollbar(*target) {
-            *offset = bar.offset;
+            let sel = list_selections
+                .iter()
+                .rev()
+                .find_map(|&(t, s)| (t == *target).then_some(s));
+            *entry = match *entry {
+                crate::widgets::scrollbar::ListViewportOffset::Free { anchor, .. }
+                    if anchor.is_none_or(|a| Some(a) == sel) =>
+                {
+                    crate::widgets::scrollbar::ListViewportOffset::Free {
+                        offset: bar.offset,
+                        anchor: sel,
+                    }
+                }
+                _ => crate::widgets::scrollbar::ListViewportOffset::Follow(bar.offset),
+            };
             true
         } else {
             false
         }
     });
+    if let Some(bar) = state
+        .hit_registry
+        .scrollbar(crate::widgets::scrollbar::ScrollTarget::Log)
+    {
+        state.log.graph.scroll_offset = bar.offset;
+    }
     state.log.graph_renderer = graph_renderer;
     state.bind_rendered_scroll_bounds(&scroll_bounds, commit_editor_viewport);
     for (id, axis, rect) in splitter_containers {

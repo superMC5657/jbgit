@@ -1506,9 +1506,14 @@ fn scrollbar_list_and_output_are_independent_and_hide_when_content_fits() {
         left.x,
         left.bottom() - 1,
     );
-    assert_eq!(ts.state().console.selected_idx(), 35);
+    // Clicking the list scrollbar scrolls to the bottom without changing selection.
+    assert_eq!(ts.state().console.selected_idx(), 2);
     let buf = ts.render(140, 26);
     assert_eq!(buf[(left.x, left.bottom() - 1)].symbol(), "┃");
+    assert!(
+        ts.hit_center_of(|t| matches!(t, HitTarget::ConsoleCommandRow { idx: 35 }))
+            .is_some()
+    );
     ts.send_mouse(MouseEventKind::Down(MouseButton::Left), right.x, right.y);
     ts.send_mouse(
         MouseEventKind::Drag(MouseButton::Left),
@@ -1526,7 +1531,7 @@ fn scrollbar_list_and_output_are_independent_and_hide_when_content_fits() {
         ts.state().console_output_max_scroll()
     );
     assert_eq!(buf[(right.x, right.bottom() - 1)].symbol(), "┃");
-    assert_eq!(ts.state().console.selected_idx(), 35);
+    assert_eq!(ts.state().console.selected_idx(), 2);
     assert_eq!(ts.state().focused_pane, focus);
     ts.render(140, 60);
     assert!(ts.hit_center_of(list).is_none());
@@ -1569,7 +1574,9 @@ fn scrollbar_two_line_remote_rows_reach_last_entry_without_activating() {
         track.bottom() - 1,
     );
     let buf = ts.render(110, 24);
-    assert!(matches!(ts.state().modal_stack.last(),Some(ModalLayer::Remotes(r)) if r.selected==27));
+    assert!(
+        matches!(ts.state().modal_stack.last(), Some(ModalLayer::Remotes(r)) if r.selected == 0)
+    );
     let last = ts.region_of(|t| matches!(t, HitTarget::RemotesRow(27)));
     assert_eq!(last.right(), track.x);
     assert_eq!(buf[(track.x, track.bottom() - 1)].symbol(), "┃");
@@ -1607,7 +1614,15 @@ fn scrollbar_conflict_editor_clamps_on_resize_and_hides_cleanly() {
 
     // At a short terminal height the inline editor overflows and shows a scrollbar.
     ts.render(90, 14);
-    let ed_bar = |t: &HitTarget| matches!(t, HitTarget::Scrollbar(ScrollTarget::ConflictEditor, _));
+    let ed_bar = |t: &HitTarget| {
+        matches!(
+            t,
+            HitTarget::Scrollbar(
+                ScrollTarget::Pane(crate::app::ScrollPane::ConflictEditor),
+                _
+            )
+        )
+    };
     let bar = ts.region_of(ed_bar);
     ts.send_mouse(
         MouseEventKind::Down(MouseButton::Left),
@@ -1818,8 +1833,13 @@ fn scrollbar_rebase_entries_and_files_wheel_steps_one_by_one() {
     ts.send_mouse(MouseEventKind::ScrollUp, files_bar.x, files_bar.y);
     assert_eq!(sel_file(&ts), (0, 1));
 
-    // Wheel on RebaseEntries steps 0 -> 1 -> 0.
+    // Wheel on RebaseEntries scrollbar AND body rows (DialogOption) steps 0 -> 1 -> 0.
     ts.send_mouse(MouseEventKind::ScrollDown, entries_bar.x, entries_bar.y);
+    assert_eq!(sel_file(&ts).0, 1);
+    let row_hit = ts.region_of(|t| matches!(t, HitTarget::DialogOption(1)));
+    ts.send_mouse(MouseEventKind::ScrollDown, row_hit.x + 2, row_hit.y);
+    assert_eq!(sel_file(&ts).0, 2);
+    ts.send_mouse(MouseEventKind::ScrollUp, row_hit.x + 2, row_hit.y);
     assert_eq!(sel_file(&ts).0, 1);
     ts.send_mouse(MouseEventKind::ScrollUp, entries_bar.x, entries_bar.y);
     assert_eq!(sel_file(&ts).0, 0);
@@ -1874,8 +1894,12 @@ fn scrollbar_file_history_reaches_load_more_row() {
     );
     let buf = ts.render(120, 24);
     let fh = ts.state().modal_stack.file_history().unwrap();
-    assert_eq!(fh.selected, 25);
-    assert!(fh.is_on_load_more_row());
+    assert_eq!(fh.selected, 0);
+    assert!(
+        ts.hit_center_of(|t| matches!(t, HitTarget::FileHistoryLoadMore))
+            .is_some(),
+        "Load More tail row must be scrolled into view"
+    );
     assert_eq!(buf[(track.x, track.bottom() - 1)].symbol(), "┃");
 }
 
@@ -1915,11 +1939,24 @@ fn scrollbar_shallow_log_drag_survives_bottom_banner_and_rapid_reversal() {
         track.x,
         track.bottom() - 1,
     );
-    assert_eq!(ts.state().log.graph.selected_idx, 34);
+    assert_eq!(ts.state().log.graph.selected_idx, 0);
+    assert!(ts.state().log.graph.scroll_offset > 0);
     ts.render(120, 20);
+    assert!(
+        ts.hit_center_of(|t| matches!(
+            t,
+            HitTarget::CommitTableRow {
+                visible_row: 34,
+                ..
+            }
+        ))
+        .is_some(),
+        "dragging to bottom must reveal the last commit without altering selection"
+    );
 
     // Without releasing the mouse button, drag back up to the top: must not stall.
     ts.send_mouse(MouseEventKind::Drag(MouseButton::Left), track.x, track.y);
+    assert_eq!(ts.state().log.graph.scroll_offset, 0);
     assert_eq!(ts.state().log.graph.selected_idx, 0);
 
     // Rapid down then partial up BEFORE a repaint: live offset prevents swallowed reversal.
@@ -1985,7 +2022,7 @@ fn scrollbar_tree_browser_list_wheel_and_click_preserve_preview_focus() {
     assert_eq!(tb.scroll.offset(), 1);
     assert_eq!(tb.focus, TreeBrowserFocus::Preview);
 
-    // Track click on TreeBrowserList jumps to the end without stealing Preview focus.
+    // Track click on TreeBrowserList jumps viewport to the end without stealing Preview focus or selection.
     ts.send_mouse(
         MouseEventKind::Down(MouseButton::Left),
         track.x,
@@ -1996,9 +2033,215 @@ fn scrollbar_tree_browser_list_wheel_and_click_preserve_preview_focus() {
         track.x,
         track.bottom() - 1,
     );
+    ts.render(110, 20);
     let tb = ts.state().modal_stack.tree_browser().unwrap();
-    assert_eq!(tb.selected, 29);
+    assert_eq!(tb.selected, 1);
     assert_eq!(tb.focus, TreeBrowserFocus::Preview);
+    assert!(
+        ts.hit_center_of(|t| matches!(t, HitTarget::TreeBrowserRow(29)))
+            .is_some(),
+        "last tree entry must be visible after scrolling to bottom"
+    );
+}
+
+#[test]
+fn scrollbar_drag_preserves_log_multi_selection_and_push_diff_and_file_history_focus() {
+    use crate::hit_test::HitTarget;
+    use crate::log_view::FileHistoryFocus;
+    use crate::widgets::scrollbar::ScrollTarget;
+
+    // 1. Log scrollbar drag preserves multi-selection.
+    let mut snap = super::snapshot();
+    let base = snap.commits.last().unwrap().clone();
+    let mut commits = (*snap.commits).clone();
+    for i in 20..80 {
+        commits.push(jbgit_core::CommitSummary {
+            oid: super::oid(i),
+            subject: format!("commit {i}"),
+            ..base.clone()
+        });
+    }
+    snap.commits = commits.into();
+    let mut ts = TestSession::with_snapshot(snap);
+    ts.dispatch(Action::ExtendLogSelectionTo(3));
+    let selected_before = ts.state().log.graph.selected_rows_vec();
+    assert_eq!(selected_before, vec![0, 1, 2, 3]);
+    ts.render(120, 16);
+    let track = ts.region_of(|t| matches!(t, HitTarget::Scrollbar(ScrollTarget::Log, _)));
+    ts.send_mouse(MouseEventKind::Down(MouseButton::Left), track.x, track.y);
+    ts.send_mouse(
+        MouseEventKind::Drag(MouseButton::Left),
+        track.x,
+        track.bottom() - 1,
+    );
+    ts.send_mouse(
+        MouseEventKind::Up(MouseButton::Left),
+        track.x,
+        track.bottom() - 1,
+    );
+    assert_eq!(ts.state().log.graph.selected_rows_vec(), selected_before);
+    assert!(ts.state().log.graph.scroll_offset > 0);
+
+    // 2. Track click then dragging back across the click row in Mode::Cells must
+    //    not snap back to the pre-click offset.
+    let mid = track.y + track.height / 2;
+    ts.render(120, 16);
+    ts.send_mouse(MouseEventKind::Down(MouseButton::Left), track.x, track.y);
+    ts.send_mouse(MouseEventKind::Up(MouseButton::Left), track.x, track.y);
+    ts.render(120, 16);
+    assert_eq!(ts.state().log.graph.scroll_offset, 0);
+    ts.send_mouse(MouseEventKind::Down(MouseButton::Left), track.x, mid);
+    let clicked_off = ts.state().log.graph.scroll_offset;
+    assert!(clicked_off > 0);
+    ts.send_mouse(MouseEventKind::Drag(MouseButton::Left), track.x, mid + 2);
+    ts.send_mouse(MouseEventKind::Drag(MouseButton::Left), track.x, mid);
+    ts.send_mouse(MouseEventKind::Up(MouseButton::Left), track.x, mid);
+    assert_eq!(ts.state().log.graph.scroll_offset, clicked_off);
+
+    // 3. FileHistory affected-files scrollbar drag preserves focus in History pane.
+    let head = ts.state().repo_snapshot.as_ref().unwrap().commits[0].oid;
+    ts.dispatch(Action::OpenFileHistory {
+        path: "src/app.rs".into(),
+        start_oid: Some(head),
+        follow_renames: true,
+        line_range: None,
+    });
+    let entries = vec![jbgit_core::FileHistoryEntry {
+        oid: head,
+        author_name: "Alice".into(),
+        author_time: 1_700_000_000,
+        summary: "init".into(),
+        path_at_commit: "src/app.rs".into(),
+        old_path: None,
+        kind: jbgit_core::FileStatusKind::Modified,
+        additions: 1,
+        deletions: 0,
+        is_binary: false,
+        range_patch: None,
+    }];
+    ts.deliver_engine_event(jbgit_engine::EngineEvent::FileHistoryLoaded {
+        epoch: 1,
+        bundle: Arc::new(jbgit_core::FileHistoryBundle {
+            key: jbgit_core::FileHistoryKey::new("src/app.rs", Some(head), true, None),
+            entries,
+            truncated: false,
+        }),
+    });
+    let details_key = jbgit_core::DetailsKey::single(head);
+    let changes: Vec<_> = (0..30)
+        .map(|i| jbgit_core::FileChange {
+            path: format!("src/f{i}.rs"),
+            old_path: None,
+            kind: jbgit_core::FileStatusKind::Modified,
+            additions: 1,
+            deletions: 0,
+            is_binary: false,
+            exists_in_workdir: true,
+            old_oid: None,
+            new_oid: None,
+        })
+        .collect();
+    ts.deliver_engine_event(jbgit_engine::EngineEvent::CommitDetailsLoaded {
+        slot: jbgit_core::RequestSlotId::FileHistoryCommitDetails,
+        epoch: 1,
+        bundle: Arc::new(jbgit_core::CommitChangesBundle {
+            key: details_key,
+            details: Vec::new(),
+            changes,
+        }),
+    });
+    ts.state_mut()
+        .modal_stack
+        .file_history_mut()
+        .unwrap()
+        .show_affected_files = true;
+    ts.state_mut().modal_stack.file_history_mut().unwrap().focus = FileHistoryFocus::Commits;
+    ts.render(120, 24);
+    let aff_track = ts.region_of(|t| matches!(t, HitTarget::Scrollbar(ScrollTarget::Affected, _)));
+    ts.send_mouse(
+        MouseEventKind::Down(MouseButton::Left),
+        aff_track.x,
+        aff_track.bottom() - 1,
+    );
+    ts.send_mouse(
+        MouseEventKind::Up(MouseButton::Left),
+        aff_track.x,
+        aff_track.bottom() - 1,
+    );
+    let fh = ts.state().modal_stack.file_history().unwrap();
+    assert_eq!(fh.focus, FileHistoryFocus::Commits);
+    assert_eq!(fh.affected_selected, 0);
+}
+
+#[test]
+fn scrollbar_commit_message_modal_hash_wheel_and_wrapped_message_dialog_editing() {
+    use crate::dialogs::{Dialog, MessageDialog};
+    use crate::hit_test::HitTarget;
+    use crate::widgets::scrollbar::ScrollTarget;
+
+    let mut ts = TestSession::with_snapshot(super::snapshot());
+    let head = ts.state().repo_snapshot.as_ref().unwrap().commits[0].oid;
+    let short_ref = head.short();
+    let msg: String = (0..40)
+        .map(|i| format!("Line {i}: references {short_ref} in commit body"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    ts.state_mut().modal_stack.push(ModalLayer::CommitMessage {
+        oid: head,
+        subject: "Commit with refs".into(),
+        message: msg.into(),
+        scroll: crate::app::ScrollViewport::new(),
+    });
+    ts.render(100, 20);
+    let hash_hit = ts.region_of(|t| matches!(t, HitTarget::DetailsCommitHash { .. }));
+    ts.send_mouse(MouseEventKind::ScrollDown, hash_hit.x, hash_hit.y);
+    assert!(
+        ts.state()
+            .modal_stack
+            .commit_message_scroll()
+            .unwrap()
+            .offset()
+            > 0,
+        "wheel over hash link inside CommitMessageModal must scroll the modal"
+    );
+    assert_eq!(
+        ts.state().log.details.details_scroll.offset(),
+        0,
+        "wheel inside CommitMessageModal must not leak to underlying LogDetails"
+    );
+    ts.dispatch(Action::PopModal);
+
+    // Long single-line MessageDialog with CJK text: typing at the end keeps the
+    // cursor on a visible wrapped row instead of jumping back to row 0.
+    let long_single_line = "中文长文本测试内容".repeat(45);
+    let mut dlg = MessageDialog::new(
+        "Edit message",
+        long_single_line,
+        crate::dialogs::MessageIntent::RewordHead,
+    );
+    dlg.cursor = dlg.text.chars().count();
+    ts.dispatch(Action::OpenDialog(Box::new(Dialog::Message(dlg))));
+    ts.render(60, 14);
+    let bar = ts
+        .state()
+        .hit_registry
+        .scrollbar(ScrollTarget::Message)
+        .expect("wrapped single-line message overflows");
+    assert!(
+        bar.offset > 0,
+        "cursor at end of wrapped line must stay scrolled down"
+    );
+    ts.send_key(KeyCode::Char('!'), KeyModifiers::NONE);
+    ts.render(60, 14);
+    let bar_after = ts
+        .state()
+        .hit_registry
+        .scrollbar(ScrollTarget::Message)
+        .unwrap();
+    assert_eq!(
+        bar_after.offset, bar_after.max_scroll,
+        "typing after wrapping must keep cursor visible at bottom instead of jumping to 0"
+    );
 }
 
 #[test]

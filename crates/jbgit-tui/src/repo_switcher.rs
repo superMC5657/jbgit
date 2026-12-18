@@ -678,7 +678,7 @@ pub fn render_repo_switcher_modal(
 
         let sel = rs.selected.min(vis.len() - 1);
         let mut vp = rs.scroll;
-        vp.ensure_visible(sel_display, display_rows.len(), list_h);
+        vp.sync_visible(sel_display, display_rows.len(), list_h);
         let first = vp.offset();
         let list = ctx.scrollbar(
             frame,

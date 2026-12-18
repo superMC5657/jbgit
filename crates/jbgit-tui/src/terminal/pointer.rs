@@ -19,39 +19,46 @@ pub(super) enum Mode {
 }
 
 impl Mode {
-    pub(super) fn detect(cell: Option<CellPixelSize>) -> Self {
-        Self::choose(|key| std::env::var(key).ok(), cell, cfg!(unix))
+    pub(super) fn should_probe_sgr(cell: Option<CellPixelSize>) -> bool {
+        Self::should_probe_sgr_with(|key| std::env::var(key).ok(), cell, cfg!(unix))
     }
 
-    // No extra reader or terminal queries competing with EventStream on stdin.
+    fn should_probe_sgr_with(
+        env: impl Fn(&str) -> Option<String>,
+        cell: Option<CellPixelSize>,
+        vt_input: bool,
+    ) -> bool {
+        if !vt_input || !cell.is_some_and(|c| c.is_usable()) {
+            return false;
+        }
+        let pref = env("JBGIT_MOUSE").unwrap_or_default();
+        if matches!(pref.as_str(), "cell" | "native" | "sgr") {
+            return false;
+        }
+        !is_mux(&env) && is_pixel_terminal(&env)
+    }
+
+    pub(super) fn detect(cell: Option<CellPixelSize>, sgr_probed: bool) -> Self {
+        Self::choose(|key| std::env::var(key).ok(), cell, cfg!(unix), sgr_probed)
+    }
+
+    // Auto-enabling SGR 1016 requires both a known pixel-capable environment
+    // and an affirmative DECRQM (`\x1b[?1016$p`) startup probe, preventing
+    // coordinate corruption when env vars are inherited by non-1016 terminals.
     fn choose(
         env: impl Fn(&str) -> Option<String>,
         cell: Option<CellPixelSize>,
         vt_input: bool,
+        sgr_probed: bool,
     ) -> Self {
         let pref = env("JBGIT_MOUSE").unwrap_or_default();
-        let term = env("TERM").unwrap_or_default();
-        let program = env("TERM_PROGRAM").unwrap_or_default();
-        let mux = env("TMUX").is_some()
-            || env("STY").is_some()
-            || env("ZELLIJ").is_some()
-            || term.starts_with("screen")
-            || term.starts_with("tmux");
-        if pref == "cell" || mux {
+        if pref == "cell" || is_mux(&env) {
             return Self::Cells;
         }
-        let pixel_terminal = matches!(term.as_str(), "xterm-kitty" | "xterm-ghostty")
-            || matches!(program.as_str(), "WezTerm" | "ghostty")
-            || env("KITTY_WINDOW_ID").is_some()
-            || env("XTERM_VERSION").is_some_and(|v| {
-                v.split_once('(')
-                    .and_then(|(_, s)| s.strip_suffix(')'))
-                    .and_then(|s| s.parse::<u32>().ok())
-                    .is_some_and(|n| n >= 359)
-            });
+        let pixel_terminal = is_pixel_terminal(&env);
         if vt_input
             && pref != "native"
-            && (pixel_terminal || pref == "sgr")
+            && (pref == "sgr" || (pixel_terminal && sgr_probed))
             && let Some(size) = cell.filter(|c| c.is_usable())
         {
             return Self::Sgr(size);
@@ -83,35 +90,97 @@ impl Mode {
     }
 }
 
+fn is_mux(env: &impl Fn(&str) -> Option<String>) -> bool {
+    let term = env("TERM").unwrap_or_default();
+    env("TMUX").is_some()
+        || env("STY").is_some()
+        || env("ZELLIJ").is_some()
+        || term.starts_with("screen")
+        || term.starts_with("tmux")
+}
+
+fn is_pixel_terminal(env: &impl Fn(&str) -> Option<String>) -> bool {
+    let term = env("TERM").unwrap_or_default();
+    let program = env("TERM_PROGRAM").unwrap_or_default();
+    matches!(term.as_str(), "xterm-kitty" | "xterm-ghostty")
+        || matches!(program.as_str(), "WezTerm" | "ghostty")
+        || env("KITTY_WINDOW_ID").is_some()
+        || env("XTERM_VERSION").is_some_and(|v| {
+            v.split_once('(')
+                .and_then(|(_, s)| s.strip_suffix(')'))
+                .and_then(|s| s.parse::<u32>().ok())
+                .is_some_and(|n| n >= 359)
+        })
+}
+
+/// Parses a DECRPM response to `\x1b[?1016$p`. Status `1` (set) or `2` (reset,
+/// settable) indicates the terminal implements SGR-Pixels mouse reporting.
+#[cfg_attr(not(unix), allow(dead_code))]
+pub(super) fn parse_decrqm_1016(reply: &[u8]) -> bool {
+    const PREFIX: &[u8] = b"\x1b[?1016;";
+    let mut rest = reply;
+    while let Some(pos) = rest.windows(PREFIX.len()).position(|w| w == PREFIX) {
+        let after = &rest[pos + PREFIX.len()..];
+        if let Some(end) = after.windows(2).position(|w| w == b"$y") {
+            let status = &after[..end];
+            if status == b"1" || status == b"2" {
+                return true;
+            }
+            rest = &after[end + 2..];
+        } else {
+            break;
+        }
+    }
+    false
+}
+
 #[derive(Debug)]
 struct Anchor {
     start: usize,
     row: u16,
-    y: f64,
+    origin_y: f64,
+    last_y: f64,
+    accumulated: f64,
     last_boundary: Option<(u16, f64)>,
 }
 
 impl Anchor {
-    // Windows console events carry no font metrics. Measure the distance
-    // between successive row crossings, skipping the partial starting cell.
-    fn displacement(&mut self, row: u16, y: f64, height: &mut f64) -> f64 {
-        let rows = f64::from(row) - f64::from(self.row);
-        if let Some((last_row, last_y)) = self.last_boundary {
-            if row != last_row {
-                let measured = (y - last_y) / (f64::from(row) - f64::from(last_row));
-                if (5.0..=256.0).contains(&measured) {
-                    *height = (*height + measured) / 2.;
+    fn new(start: usize, row: u16, y: f64) -> Self {
+        Self {
+            start,
+            row,
+            origin_y: y,
+            last_y: y,
+            accumulated: 0.,
+            last_boundary: None,
+        }
+    }
+
+    // Integrate pointer deltas incrementally so cell-height calibration never
+    // rescales earlier travel. Terminal drag events calibrate cell height and
+    // keep drift within +-1 cell; off-window native polls continue smoothly
+    // across the full track without locking to a stale terminal row.
+    fn displacement(&mut self, row: u16, y: f64, height: &mut f64, from_terminal: bool) -> f64 {
+        if from_terminal {
+            if let Some((last_row, last_y)) = self.last_boundary {
+                if row != last_row {
+                    let measured = (y - last_y) / (f64::from(row) - f64::from(last_row));
+                    if (5.0..=256.0).contains(&measured) {
+                        *height = (*height + measured) / 2.;
+                    }
+                    self.last_boundary = Some((row, y));
                 }
+            } else if row != self.row {
                 self.last_boundary = Some((row, y));
             }
-        } else if row != self.row {
-            self.last_boundary = Some((row, y));
         }
-        // The terminal row remains authoritative across DPI changes and if
-        // the window moves. Keep at most a single cell of fine displacement.
-        // A native sample can precede the terminal event crossing that row.
-        // Never reset the origin based on a delayed terminal report.
-        ((y - self.y) / *height).clamp(rows - 1., rows + 1.)
+        self.accumulated += (y - self.last_y) / *height;
+        self.last_y = y;
+        if from_terminal {
+            let rows = f64::from(row) - f64::from(self.row);
+            self.accumulated = self.accumulated.clamp(rows - 1., rows + 1.);
+        }
+        self.accumulated
     }
 }
 
@@ -124,11 +193,45 @@ pub(crate) struct Input {
 
 impl Input {
     pub(super) fn new(mode: Mode, cell: Option<CellPixelSize>) -> Self {
+        let height = if cfg!(target_os = "macos") && mode == Mode::Native {
+            // CGEvent::location reports 1x Cocoa points whereas TIOCGWINSZ on
+            // Retina displays may report 2x physical pixels.
+            20.
+        } else {
+            cell.map_or(20., |s| f64::from(s.height))
+        };
         Self {
             mode,
-            height: cell.map_or(20., |s| f64::from(s.height)),
+            height,
             anchor: None,
             local: None,
+        }
+    }
+
+    /// Updates pixel cell metrics on resize without enabling SGR 1016 mid-session.
+    /// Returns `true` if SGR 1016 remains active after the update.
+    pub(super) fn update_cell(&mut self, cell: Option<CellPixelSize>) -> bool {
+        match self.mode {
+            Mode::Sgr(_) => {
+                if let Some(size) = cell.filter(|c| c.is_usable()) {
+                    self.mode = Mode::Sgr(size);
+                    self.height = f64::from(size.height);
+                    true
+                } else {
+                    self.mode = Mode::Cells;
+                    self.cancel();
+                    false
+                }
+            }
+            Mode::Native => {
+                if !cfg!(target_os = "macos")
+                    && let Some(size) = cell.filter(|c| c.is_usable())
+                {
+                    self.height = f64::from(size.height);
+                }
+                false
+            }
+            Mode::Cells => false,
         }
     }
 
@@ -165,21 +268,11 @@ impl Input {
                 if let Some(Action::SetDragState(Some(DragState::Scrollbar(drag)))) = actions.last()
                 {
                     if let Some(y) = y {
-                        self.anchor = Some(Anchor {
-                            start: drag.offset,
-                            row,
-                            y,
-                            last_boundary: None,
-                        });
+                        self.anchor = Some(Anchor::new(drag.offset, row, y));
                     } else if self.mode == Mode::Native
                         && let Some(pointer) = Pointer::start()
                     {
-                        self.anchor = pointer.sample().map(|y| Anchor {
-                            start: drag.offset,
-                            row,
-                            y,
-                            last_boundary: None,
-                        });
+                        self.anchor = pointer.sample().map(|y| Anchor::new(drag.offset, row, y));
                         self.local = Some((pointer, state.now() + SAMPLE_PERIOD));
                     }
                 }
@@ -190,12 +283,12 @@ impl Input {
                 let actions = if let (Some(DragState::Scrollbar(drag)), Some(anchor), Some(y)) =
                     (state.drag_state, self.anchor.as_ref(), y)
                 {
-                    let mut actions = drag.precise(state, row, anchor.start, y - anchor.y);
+                    let mut actions = drag.precise(state, row, anchor.start, y - anchor.origin_y);
                     if release {
                         actions.push(Action::SetDragState(None));
                     }
                     actions
-                } else if !release && let Some(actions) = self.sample(state, row) {
+                } else if !release && let Some(actions) = self.sample(state, row, true) {
                     actions
                 } else {
                     route_terminal_event(&event, state)
@@ -205,11 +298,23 @@ impl Input {
                 }
                 actions
             }
+            MouseEventKind::ScrollUp
+            | MouseEventKind::ScrollDown
+            | MouseEventKind::Down(MouseButton::Right | MouseButton::Middle) => {
+                self.cancel();
+                let mut actions = if matches!(state.drag_state, Some(DragState::Scrollbar(_))) {
+                    vec![Action::SetDragState(None)]
+                } else {
+                    Vec::new()
+                };
+                actions.extend(route_terminal_event(&event, state));
+                actions
+            }
             _ => route_terminal_event(&event, state),
         }
     }
 
-    fn sample(&mut self, state: &AppState, row: u16) -> Option<Vec<Action>> {
+    fn sample(&mut self, state: &AppState, row: u16, from_terminal: bool) -> Option<Vec<Action>> {
         let (pointer, _) = self.local.as_ref()?;
         let Some(DragState::Scrollbar(drag)) = state.drag_state else {
             self.cancel();
@@ -221,15 +326,12 @@ impl Input {
                 return None;
             }
             self.cancel();
-            return None;
+            return Some(vec![Action::SetDragState(None)]);
         };
-        let anchor = self.anchor.get_or_insert(Anchor {
-            start: drag.offset,
-            row: drag.row,
-            y,
-            last_boundary: None,
-        });
-        let delta = anchor.displacement(row, y, &mut self.height);
+        let anchor = self
+            .anchor
+            .get_or_insert_with(|| Anchor::new(drag.offset, drag.row, y));
+        let delta = anchor.displacement(row, y, &mut self.height, from_terminal);
         Some(drag.precise(state, row, anchor.start, delta))
     }
 
@@ -242,7 +344,7 @@ impl Input {
         }
         *due = state.now() + SAMPLE_PERIOD;
         if let Some(DragState::Scrollbar(drag)) = state.drag_state {
-            self.sample(state, drag.row).unwrap_or_default()
+            self.sample(state, drag.row, false).unwrap_or_default()
         } else {
             self.cancel();
             vec![]
@@ -264,7 +366,7 @@ mod tests {
 
     #[test]
     fn scrollbar_selects_input_by_transport_and_available_metrics() {
-        let choose = |vars: &[(&str, &str)], size, vt| {
+        let choose = |vars: &[(&str, &str)], size, vt, probed| {
             Mode::choose(
                 |key| {
                     vars.iter()
@@ -273,15 +375,18 @@ mod tests {
                 },
                 size,
                 vt,
+                probed,
             )
         };
         let kitty = [("TERM", "xterm-kitty")];
-        assert_eq!(choose(&kitty, Some(CELL), true), Mode::Sgr(CELL));
-        assert_eq!(choose(&kitty, None, true), Mode::Native);
-        assert_eq!(choose(&kitty, Some(CELL), false), Mode::Native);
+        assert_eq!(choose(&kitty, Some(CELL), true, true), Mode::Sgr(CELL));
+        // Unverified env (e.g. inherited KITTY_WINDOW_ID in a non-1016 terminal) must not enable SGR.
+        assert_eq!(choose(&kitty, Some(CELL), true, false), Mode::Native);
+        assert_eq!(choose(&kitty, None, true, true), Mode::Native);
+        assert_eq!(choose(&kitty, Some(CELL), false, true), Mode::Native);
         for extra in ["TMUX", "STY", "ZELLIJ"] {
             assert_eq!(
-                choose(&[kitty[0], (extra, "1")], Some(CELL), true),
+                choose(&[kitty[0], (extra, "1")], Some(CELL), true, true),
                 Mode::Cells
             );
         }
@@ -289,38 +394,61 @@ mod tests {
             choose(
                 &[("TERM_PROGRAM", "WezTerm"), ("SSH_TTY", "tty")],
                 Some(CELL),
+                true,
                 true
             ),
             Mode::Sgr(CELL)
         );
-        assert_eq!(choose(&[("SSH_TTY", "tty")], Some(CELL), true), Mode::Cells);
         assert_eq!(
-            choose(&[("WAYLAND_DISPLAY", "wayland-0")], Some(CELL), true),
+            choose(
+                &[("TERM_PROGRAM", "WezTerm"), ("SSH_TTY", "tty")],
+                Some(CELL),
+                true,
+                false
+            ),
             Mode::Cells
         );
         assert_eq!(
-            choose(&[kitty[0], ("JBGIT_MOUSE", "cell")], Some(CELL), true),
+            choose(&[("SSH_TTY", "tty")], Some(CELL), true, true),
             Mode::Cells
         );
-        assert_eq!(choose(&[("JBGIT_MOUSE", "sgr")], None, true), Mode::Cells);
+        assert_eq!(
+            choose(&[("WAYLAND_DISPLAY", "wayland-0")], Some(CELL), true, true),
+            Mode::Cells
+        );
+        assert_eq!(
+            choose(&[kitty[0], ("JBGIT_MOUSE", "cell")], Some(CELL), true, true),
+            Mode::Cells
+        );
+        assert_eq!(
+            choose(&[("JBGIT_MOUSE", "sgr")], Some(CELL), true, false),
+            Mode::Sgr(CELL)
+        );
+        assert_eq!(
+            choose(&[("JBGIT_MOUSE", "sgr")], None, true, true),
+            Mode::Cells
+        );
+        assert!(parse_decrqm_1016(b"\x1b[?1016;2$y\x1b[?62;c"));
+        assert!(parse_decrqm_1016(b"\x1b[?1016;1$y"));
+        assert!(!parse_decrqm_1016(b"\x1b[?1016;0$y\x1b[?62;c"));
+        assert!(!parse_decrqm_1016(b"\x1b[?1016;4$y"));
+        assert!(!parse_decrqm_1016(b"\x1b[?62;c"));
     }
 
     #[test]
     fn scrollbar_native_samples_are_continuous_across_cell_boundaries() {
-        let mut anchor = Anchor {
-            start: 0,
-            row: 10,
-            y: -12.,
-            last_boundary: None,
-        };
+        let mut anchor = Anchor::new(0, 10, -12.);
         let mut height = 20.;
-        assert_eq!(anchor.displacement(10, -7., &mut height), 0.25);
-        assert_eq!(anchor.displacement(11, 0., &mut height), 0.6);
-        let position = anchor.displacement(12, 24., &mut height);
+        assert_eq!(anchor.displacement(10, -7., &mut height, true), 0.25);
+        assert_eq!(anchor.displacement(11, 0., &mut height, true), 0.6);
+        let position = anchor.displacement(12, 24., &mut height, true);
         assert_eq!(height, 22.);
         assert!(position > 1. && position < 2.);
-        assert_eq!(anchor.displacement(12, 400., &mut height), 3.);
-        assert_eq!(anchor.displacement(10, -12., &mut height), 0.);
+        // Terminal drag events bound sudden jumps to +-1 cell from the reported row.
+        assert_eq!(anchor.displacement(12, 400., &mut height, true), 3.);
+        // Off-window native polls continue smoothly without clamping to a stale row.
+        let off_window = anchor.displacement(12, 620., &mut height, false);
+        assert!((off_window - 13.).abs() < 1e-6);
     }
 
     fn mouse(kind: MouseEventKind, x: u16, y: u16) -> Event {
@@ -382,5 +510,68 @@ mod tests {
         let wheel = input.route(mouse(MouseEventKind::ScrollDown, x - 9, y), ts.state());
         ts.dispatch_many(wheel);
         assert_eq!(ts.state().log.graph.scroll_offset, final_offset + 1);
+
+        // Scrolling wheel or right-clicking mid-drag cancels the active scrollbar drag.
+        let down = input.route(
+            mouse(MouseEventKind::Down(MouseButton::Left), x, y),
+            ts.state(),
+        );
+        ts.dispatch_many(down);
+        assert!(matches!(
+            ts.state().drag_state,
+            Some(DragState::Scrollbar(_))
+        ));
+        let cancel_actions = input.route(mouse(MouseEventKind::ScrollDown, x - 9, y), ts.state());
+        assert!(matches!(
+            cancel_actions.first(),
+            Some(Action::SetDragState(None))
+        ));
+        ts.dispatch_many(cancel_actions);
+        assert!(ts.state().drag_state.is_none());
+    }
+
+    #[test]
+    fn scrollbar_native_poll_clears_drag_state_when_released_outside_window() {
+        let mut snap = snapshot();
+        let mut commits = (*snap.commits).clone();
+        let original = commits.last().unwrap().clone();
+        for n in 13..=120 {
+            commits.push(jbgit_core::CommitSummary {
+                oid: crate::tests::oid(n),
+                ..original.clone()
+            });
+        }
+        snap.commits = commits.into();
+        let mut ts = TestSession::with_snapshot(snap);
+        ts.render(120, 16);
+        let bar = ts
+            .state()
+            .hit_registry
+            .scrollbar(ScrollTarget::Log)
+            .unwrap();
+        let mut input = Input::new(Mode::Native, None);
+        let down = input.route(
+            mouse(
+                MouseEventKind::Down(MouseButton::Left),
+                bar.track.x,
+                bar.track.y,
+            ),
+            ts.state(),
+        );
+        ts.dispatch_many(down);
+        assert!(matches!(
+            ts.state().drag_state,
+            Some(DragState::Scrollbar(_))
+        ));
+        // Simulate an active native sampler whose button was released outside the terminal.
+        input.local = Some((Pointer::released(), ts.now()));
+        let actions = input.poll(ts.state());
+        assert!(
+            matches!(actions.as_slice(), [Action::SetDragState(None)]),
+            "expected poll to clear drag state on off-window release, got {actions:?}"
+        );
+        ts.dispatch_many(actions);
+        assert!(ts.state().drag_state.is_none());
+        assert!(input.deadline().is_none());
     }
 }

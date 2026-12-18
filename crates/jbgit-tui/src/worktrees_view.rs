@@ -505,9 +505,9 @@ pub fn render_worktrees_modal(
         let selected = ws.selected.min(list.len() - 1);
         let per_page = (list_h / 2).max(1) as usize;
         let mut vp = ws.scroll;
-        vp.ensure_visible(selected, list.len(), per_page);
+        vp.sync_visible(selected, list.len(), per_page);
         let first = vp.offset();
-        let inner = ctx.scrollbar(
+        let inner = ctx.scrollbar_with_page(
             frame,
             Rect {
                 height: list_h,
@@ -515,6 +515,7 @@ pub fn render_worktrees_modal(
             },
             list.len(),
             first,
+            per_page,
             ScrollPane::Worktrees,
         );
         let width = inner.width as usize;

@@ -262,16 +262,21 @@ pub fn render_stage_diff_workbench(
     } else {
         sw.diff_horiz_scroll() as usize
     };
-    let ((heights, [unified_text_w, split_left_w, split_right_w]), total) =
-        crate::views::log_details::diff_scroll_layout(
-            diff_area,
-            &rows,
-            |i| &diff.hunks[i].hunk,
-            sw.diff_soft_wrap(),
-            diff.is_truncated,
-            true,
-            tab_size,
-        );
+    let crate::views::log_details::DiffScrollLayout {
+        heights,
+        unified_text_w,
+        split_left_w,
+        split_right_w,
+        total,
+    } = crate::views::log_details::diff_scroll_layout(
+        diff_area,
+        &rows,
+        |i| &diff.hunks[i].hunk,
+        sw.diff_soft_wrap(),
+        diff.is_truncated,
+        true,
+        tab_size,
+    );
     let max_scroll = total.saturating_sub(h);
     ctx.record_scroll_bound(ScrollPane::StageDiff, h, max_scroll);
     let scroll = sw.diff_scroll().offset().min(max_scroll);

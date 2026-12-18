@@ -66,6 +66,30 @@ fn route_mouse_drag(col: u16, row: u16, state: &AppState) -> Vec<Action> {
     }
 }
 
+fn wheel_arrow_key(delta: isize) -> KeyEvent {
+    KeyEvent::new(
+        if delta > 0 {
+            KeyCode::Down
+        } else {
+            KeyCode::Up
+        },
+        KeyModifiers::NONE,
+    )
+}
+
+fn route_popup_candidate_wheel(
+    top: &crate::app::ModalLayer,
+    delta: isize,
+    state: &AppState,
+) -> Option<Action> {
+    let kind = top.popup_kind()?;
+    let (query_ref, selected) = top.popup_query_and_selected().unwrap_or(("", 0));
+    let max_idx = super::keyboard::popup_candidate_count(kind, query_ref, state).saturating_sub(1);
+    let step = delta / 3;
+    let next = (selected.min(max_idx) as isize + step).clamp(0, max_idx as isize) as usize;
+    Some(Action::PopupSelectCandidate(next))
+}
+
 fn route_mouse_scroll(col: u16, row: u16, delta: isize, state: &AppState) -> Vec<Action> {
     use crate::app::ScrollPane as P;
     use crate::hit_test::HitTarget::Scrollbar as Bar;
@@ -78,6 +102,16 @@ fn route_mouse_scroll(col: u16, row: u16, delta: isize, state: &AppState) -> Vec
             let next = offset
                 .saturating_add_signed(delta.signum())
                 .min(bar.max_scroll);
+            if state.is_viewport_detached(target, bar.page) {
+                return if next != offset {
+                    vec![match target {
+                        T::Pane(pane) => Action::ScrollPaneTo(pane, next),
+                        _ => Action::ScrollListViewport(target, next),
+                    }]
+                } else {
+                    Vec::new()
+                };
+            }
             if next != offset {
                 actions.insert(0, Action::SetListOffset(target, next));
             }
@@ -107,20 +141,23 @@ fn route_mouse_scroll(col: u16, row: u16, delta: isize, state: &AppState) -> Vec
                 );
             }
             Bar(T::RebaseEntries, _) => {
-                let key = KeyEvent::new(
-                    if delta > 0 {
-                        KeyCode::Down
-                    } else {
-                        KeyCode::Up
-                    },
-                    KeyModifiers::NONE,
+                return wheel(
+                    T::RebaseEntries,
+                    vec![Action::DialogKey(wheel_arrow_key(delta))],
                 );
-                return wheel(T::RebaseEntries, vec![Action::DialogKey(key)]);
+            }
+            HitTarget::DialogOption(_) => {
+                if let Some(crate::app::ModalLayer::Dialog(d)) = state.modal_stack.last()
+                    && matches!(d.as_ref(), crate::dialogs::Dialog::RebaseTodo(_))
+                {
+                    return wheel(
+                        T::RebaseEntries,
+                        vec![Action::DialogKey(wheel_arrow_key(delta))],
+                    );
+                }
             }
             Bar(T::RebaseFiles, _) | HitTarget::ScrollBody(T::RebaseFiles, _) => {
-                if let Some(crate::app::ModalLayer::Dialog(d)) = state.modal_stack.last()
-                    && let crate::dialogs::Dialog::RebaseTodo(todo) = d.as_ref()
-                {
+                if let Some(todo) = state.modal_stack.rebase_todo() {
                     let max_idx = todo
                         .desired_details_key()
                         .and_then(|k| state.diff_caches.details.peek(&k))
@@ -132,8 +169,8 @@ fn route_mouse_scroll(col: u16, row: u16, delta: isize, state: &AppState) -> Vec
                 }
                 return Vec::new();
             }
-            Bar(target @ (T::Message | T::ConflictEditor), bar)
-            | HitTarget::ScrollBody(target @ (T::Message | T::ConflictEditor), bar) => {
+            Bar(target @ (T::Message | T::Pane(P::ConflictEditor)), bar)
+            | HitTarget::ScrollBody(target @ (T::Message | T::Pane(P::ConflictEditor)), bar) => {
                 let cap = bar.page.saturating_sub(1).max(1) as isize;
                 let step = delta.clamp(-cap, cap);
                 let base = super::scrollbar::live_offset(state, *target).unwrap_or(bar.offset);
@@ -160,9 +197,10 @@ fn route_mouse_scroll(col: u16, row: u16, delta: isize, state: &AppState) -> Vec
                 if depth != menu_depth {
                     return Vec::new();
                 }
-                let idx = crate::nav::step_selectable(items, *selected, delta, false, |i| {
-                    !i.is_separator()
-                });
+                let idx =
+                    crate::nav::step_selectable(items, *selected, delta.signum(), false, |i| {
+                        !i.is_separator()
+                    });
                 return wheel(
                     T::Menu(*depth),
                     vec![Action::ContextMenuSetSelected { depth: *depth, idx }],
@@ -245,8 +283,16 @@ fn route_mouse_scroll(col: u16, row: u16, delta: isize, state: &AppState) -> Vec
             Bar(T::Pane(P::LogDetails), _)
             | HitTarget::DetailsArea
             | HitTarget::DetailsHash { .. }
-            | HitTarget::DetailsParent { .. }
-            | HitTarget::DetailsCommitHash { .. } => {
+            | HitTarget::DetailsParent { .. } => {
+                return vec![Action::ScrollDetails(delta)];
+            }
+            HitTarget::DetailsCommitHash { .. } => {
+                if matches!(
+                    state.modal_stack.last(),
+                    Some(crate::app::ModalLayer::CommitMessage { .. })
+                ) {
+                    return vec![Action::ScrollCommitMessageModal(delta)];
+                }
                 return vec![Action::ScrollDetails(delta)];
             }
             HitTarget::Pane(PaneId::LogDetailsDiff) => {
@@ -365,14 +411,7 @@ fn route_mouse_scroll(col: u16, row: u16, delta: isize, state: &AppState) -> Vec
                 );
             }
             HitTarget::BranchPopupRow(_) | HitTarget::BranchPopupStar(_) => {
-                let key = KeyEvent::new(
-                    if delta > 0 {
-                        KeyCode::Down
-                    } else {
-                        KeyCode::Up
-                    },
-                    KeyModifiers::NONE,
-                );
+                let key = wheel_arrow_key(delta);
                 return wheel(
                     T::Popup,
                     crate::branches_popup::route_branches_popup_key(&key, state),
@@ -381,26 +420,13 @@ fn route_mouse_scroll(col: u16, row: u16, delta: isize, state: &AppState) -> Vec
             HitTarget::FilterEditorRow(_) => {
                 if let Some(top @ crate::app::ModalLayer::FilterEditor { .. }) =
                     state.modal_stack.last()
-                    && let Some(kind) = top.popup_kind()
+                    && let Some(action) = route_popup_candidate_wheel(top, delta, state)
                 {
-                    let (query_ref, selected) = top.popup_query_and_selected().unwrap_or(("", 0));
-                    let max_idx = super::keyboard::popup_candidate_count(kind, query_ref, state)
-                        .saturating_sub(1);
-                    let step = delta / 3;
-                    let next =
-                        (selected.min(max_idx) as isize + step).clamp(0, max_idx as isize) as usize;
-                    return wheel(T::Popup, vec![Action::PopupSelectCandidate(next)]);
+                    return wheel(T::Popup, vec![action]);
                 }
             }
             Bar(T::Pane(P::RepoSwitcher), _) | HitTarget::RepoSwitcherRow(_) => {
-                let key = KeyEvent::new(
-                    if delta > 0 {
-                        KeyCode::Down
-                    } else {
-                        KeyCode::Up
-                    },
-                    KeyModifiers::NONE,
-                );
+                let key = wheel_arrow_key(delta);
                 return wheel(
                     T::Pane(P::RepoSwitcher),
                     crate::repo_switcher::route_repo_switcher_key(&key, state),
@@ -437,7 +463,8 @@ fn route_mouse_scroll(col: u16, row: u16, delta: isize, state: &AppState) -> Vec
                     }
                     Some(crate::app::ModalLayer::ShortcutsHelp { query, selected }) => {
                         let rows = crate::keymap::build_help_rows(state, query);
-                        let next = crate::keymap::step_help_selection(&rows, *selected, delta);
+                        let next =
+                            crate::keymap::step_help_selection(&rows, *selected, delta.signum());
                         return wheel(
                             T::Popup,
                             vec![Action::PopupSetState {
@@ -447,28 +474,14 @@ fn route_mouse_scroll(col: u16, row: u16, delta: isize, state: &AppState) -> Vec
                         );
                     }
                     Some(crate::app::ModalLayer::BranchesPopup { .. }) => {
-                        let key = KeyEvent::new(
-                            if delta > 0 {
-                                KeyCode::Down
-                            } else {
-                                KeyCode::Up
-                            },
-                            KeyModifiers::NONE,
-                        );
+                        let key = wheel_arrow_key(delta);
                         return wheel(
                             T::Popup,
                             crate::branches_popup::route_branches_popup_key(&key, state),
                         );
                     }
                     Some(crate::app::ModalLayer::RepoSwitcher(_)) => {
-                        let key = KeyEvent::new(
-                            if delta > 0 {
-                                KeyCode::Down
-                            } else {
-                                KeyCode::Up
-                            },
-                            KeyModifiers::NONE,
-                        );
+                        let key = wheel_arrow_key(delta);
                         return wheel(
                             T::Pane(P::RepoSwitcher),
                             crate::repo_switcher::route_repo_switcher_key(&key, state),
@@ -489,17 +502,8 @@ fn route_mouse_scroll(col: u16, row: u16, delta: isize, state: &AppState) -> Vec
                         | crate::app::ModalLayer::ChooseParent { .. }
                         | crate::app::ModalLayer::ChooseChild { .. }),
                     ) => {
-                        if let Some(kind) = top.popup_kind() {
-                            let (query_ref, selected) =
-                                top.popup_query_and_selected().unwrap_or(("", 0));
-                            let max_idx =
-                                super::keyboard::popup_candidate_count(kind, query_ref, state)
-                                    .saturating_sub(1);
-                            let step = delta / 3;
-                            let next = (selected.min(max_idx) as isize + step)
-                                .clamp(0, max_idx as isize)
-                                as usize;
-                            return wheel(T::Popup, vec![Action::PopupSelectCandidate(next)]);
+                        if let Some(action) = route_popup_candidate_wheel(top, delta, state) {
+                            return wheel(T::Popup, vec![action]);
                         }
                     }
                     Some(crate::app::ModalLayer::Dialog(d)) if matches!(d.as_ref(), crate::dialogs::Dialog::RebaseTodo(r) if r.show_diff) =>
@@ -508,15 +512,10 @@ fn route_mouse_scroll(col: u16, row: u16, delta: isize, state: &AppState) -> Vec
                     }
                     Some(crate::app::ModalLayer::Dialog(d)) if matches!(d.as_ref(), crate::dialogs::Dialog::RebaseTodo(r) if !r.show_diff) =>
                     {
-                        let key = KeyEvent::new(
-                            if delta > 0 {
-                                KeyCode::Down
-                            } else {
-                                KeyCode::Up
-                            },
-                            KeyModifiers::NONE,
+                        return wheel(
+                            T::RebaseEntries,
+                            vec![Action::DialogKey(wheel_arrow_key(delta))],
                         );
-                        return wheel(T::RebaseEntries, vec![Action::DialogKey(key)]);
                     }
                     _ => {}
                 }
@@ -563,7 +562,7 @@ fn route_mouse_left_down(
                 out.extend(super::scrollbar::jump(state, target, bar, offset));
             }
             let drag = crate::widgets::scrollbar::ScrollbarDrag {
-                bar,
+                bar: jump.map_or(bar, |offset| bar.at_click(row, grab, offset)),
                 target,
                 grab,
                 row,

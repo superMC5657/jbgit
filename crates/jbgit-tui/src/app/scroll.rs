@@ -4,6 +4,19 @@
 
 use super::apply_scroll_delta;
 
+/// Whether a list's scroll viewport has been explicitly detached from its
+/// selection (e.g. by dragging or clicking its scrollbar).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum DetachedScroll {
+    #[default]
+    None,
+    /// Detached by a scrollbar action; the next passive render/bind anchors it
+    /// to the current selection without snapping back.
+    Pending,
+    /// Stays detached while `cursor_row` remains equal to the anchored selection.
+    Anchored(usize),
+}
+
 /// Bounded vertical scroll state that remembers its latest rendered geometry
 /// (`viewport_h`, `max_scroll`) and clamps every scroll/resize/cursor update
 /// immediately so overscroll dead-zones cannot occur.
@@ -12,6 +25,7 @@ pub struct ScrollViewport {
     offset: usize,
     viewport_h: Option<usize>,
     max_scroll: Option<usize>,
+    detached: DetachedScroll,
 }
 
 impl ScrollViewport {
@@ -20,6 +34,7 @@ impl ScrollViewport {
             offset: 0,
             viewport_h: None,
             max_scroll: None,
+            detached: DetachedScroll::None,
         }
     }
 
@@ -36,6 +51,17 @@ impl ScrollViewport {
     #[inline]
     pub const fn max_scroll(&self) -> Option<usize> {
         self.max_scroll
+    }
+
+    #[inline]
+    pub const fn is_detached_offscreen(&self, page: usize) -> bool {
+        match self.detached {
+            DetachedScroll::None => false,
+            DetachedScroll::Pending => true,
+            DetachedScroll::Anchored(sel) => {
+                sel < self.offset || sel >= self.offset.saturating_add(page)
+            }
+        }
     }
 
     /// Updates the rendered viewport geometry (`viewport_h`, `max_scroll`) and
@@ -74,14 +100,36 @@ impl ScrollViewport {
         };
     }
 
+    /// Sets `offset` directly, clamping against known `max_scroll` or evaluating
+    /// `fallback_max` lazily when unbound.
+    pub fn set_offset_with(
+        &mut self,
+        offset: usize,
+        fallback_max: impl FnOnce() -> usize,
+    ) -> usize {
+        let limit = self.max_scroll.unwrap_or_else(fallback_max);
+        self.offset = offset.min(limit);
+        self.offset
+    }
+
+    /// Sets `offset` directly and detaches the viewport from selection tracking
+    /// until `cursor_row` changes or [`Self::ensure_visible`] is called explicitly.
+    pub fn set_offset_detached(&mut self, offset: usize) {
+        self.set_offset(offset);
+        self.detached = DetachedScroll::Pending;
+    }
+
     pub fn reset(&mut self) {
         self.offset = 0;
         self.max_scroll = None;
+        self.detached = DetachedScroll::None;
     }
 
     /// Adjusts `offset` so `cursor_row` is visible within `viewport_h` (when > 0)
     /// and clamped to `total_lines.saturating_sub(viewport_h)`.
+    /// Explicit navigation clears any detached scrollbar position.
     pub fn ensure_visible(&mut self, cursor_row: usize, total_lines: usize, viewport_h: usize) {
+        self.detached = DetachedScroll::None;
         if viewport_h == 0 {
             self.offset = 0;
             return;
@@ -95,6 +143,31 @@ impl ScrollViewport {
             self.offset = cursor_row + 1 - viewport_h;
         }
         self.offset = self.offset.min(max_scroll);
+    }
+
+    /// Passive render/bind counterpart to [`Self::ensure_visible`]: keeps a
+    /// scrollbar-detached viewport clamped to `max_scroll` without snapping
+    /// back until `cursor_row` actually moves away from its anchored row.
+    pub fn sync_visible(&mut self, cursor_row: usize, total_lines: usize, viewport_h: usize) {
+        if viewport_h == 0 {
+            self.offset = 0;
+            return;
+        }
+        let max_scroll = total_lines.saturating_sub(viewport_h);
+        self.viewport_h = Some(viewport_h);
+        self.max_scroll = Some(max_scroll);
+        match self.detached {
+            DetachedScroll::Pending => {
+                self.detached = DetachedScroll::Anchored(cursor_row);
+                self.offset = self.offset.min(max_scroll);
+            }
+            DetachedScroll::Anchored(sel) if sel == cursor_row => {
+                self.offset = self.offset.min(max_scroll);
+            }
+            DetachedScroll::None | DetachedScroll::Anchored(_) => {
+                self.ensure_visible(cursor_row, total_lines, viewport_h);
+            }
+        }
     }
 
     pub fn page_step(&self, fallback: isize) -> isize {
@@ -168,5 +241,29 @@ mod tests {
             assert!(row >= vp.offset() && row < vp.offset() + 5);
         }
         assert_eq!(vp.offset(), 0);
+    }
+
+    #[test]
+    fn scroll_viewport_detached_survives_sync_until_cursor_moves_or_ensure_visible() {
+        let mut vp = ScrollViewport::new();
+        vp.sync_visible(0, 50, 10);
+        assert_eq!(vp.offset(), 0);
+        // Detaching via scrollbar holds the viewport at 30 across passive syncs.
+        vp.set_offset_detached(30);
+        vp.sync_visible(0, 50, 10);
+        assert_eq!(vp.offset(), 30);
+        assert!(vp.is_detached_offscreen(10));
+        vp.sync_visible(0, 50, 10);
+        assert_eq!(vp.offset(), 30);
+        // Moving cursor via keyboard re-anchors immediately.
+        vp.sync_visible(1, 50, 10);
+        assert_eq!(vp.offset(), 1);
+        assert!(!vp.is_detached_offscreen(10));
+        // Explicit ensure_visible also clears detachment even for the same cursor row.
+        vp.set_offset_detached(35);
+        vp.sync_visible(1, 50, 10);
+        assert_eq!(vp.offset(), 35);
+        vp.ensure_visible(1, 50, 10);
+        assert_eq!(vp.offset(), 1);
     }
 }
