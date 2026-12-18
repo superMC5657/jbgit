@@ -1893,12 +1893,27 @@ fn render_message(
             }
         })
         .collect();
-    let scroll = (cur_line as u16 + 1).saturating_sub(text_area.height);
+    let paragraph = Paragraph::new(lines)
+        .wrap(Wrap { trim: false })
+        .style(Style::default().bg(ctx.theme.bg_panel));
+    let min_rows = d.text.split('\n').count();
+    let (_, total) = crate::widgets::scrollbar::wrapped_layout(text_area, min_rows, |width| {
+        ((), paragraph.line_count(width as u16))
+    });
+    let height = usize::from(text_area.height);
+    let scroll = d
+        .scroll
+        .unwrap_or_else(|| (cur_line + 1).saturating_sub(height))
+        .min(total.saturating_sub(height));
+    let text_area = ctx.scrollbar(
+        frame,
+        text_area,
+        total,
+        scroll,
+        crate::widgets::scrollbar::ScrollTarget::Message,
+    );
     frame.render_widget(
-        Paragraph::new(lines)
-            .wrap(Wrap { trim: false })
-            .scroll((scroll, 0))
-            .style(Style::default().bg(ctx.theme.bg_panel)),
+        paragraph.scroll((scroll.min(u16::MAX as usize) as u16, 0)),
         text_area,
     );
     frame.render_widget(
@@ -1976,11 +1991,13 @@ fn render_rebase(
         let lh = usable_h.saturating_sub(ph + 1);
         (lh, ph)
     };
-    let scroll = if list_h > 0 && d.selected >= list_h {
-        d.selected + 1 - list_h
-    } else {
-        0
-    };
+    let (list, _, scroll) = ctx.list_scrollbar(
+        frame,
+        Rect::new(inner.x, inner.y + 1, inner.width, list_h as u16),
+        d.entries.len(),
+        d.selected,
+        crate::widgets::scrollbar::ScrollTarget::RebaseEntries,
+    );
     frame.render_widget(
         Paragraph::new(Span::styled(
             ctx.t("dialog.rebase.columns").to_string(),
@@ -2038,11 +2055,11 @@ fn render_rebase(
             ),
             Span::styled(oid_col, Style::default().fg(ctx.theme.fg_accent_link)),
             Span::styled(
-                truncate_to_width(subject, inner.width.saturating_sub(24) as usize),
+                truncate_to_width(subject, list.width.saturating_sub(24) as usize),
                 subject_style,
             ),
         ]);
-        let r = Rect::new(inner.x, y, inner.width, 1);
+        let r = Rect::new(inner.x, y, list.width, 1);
         frame.render_widget(
             Paragraph::new(line).style(Style::default().bg(if sel {
                 ctx.theme.bg_selection_focused
@@ -2235,11 +2252,18 @@ fn render_rebase_preview(
 
     let sel_file = d.selected_file.min(bundle.changes.len() - 1);
     if !d.show_diff {
-        let start = if sel_file >= body_h {
-            sel_file + 1 - body_h
-        } else {
-            0
+        let (list, _, start) = ctx.list_scrollbar(
+            frame,
+            Rect::new(area.x, area.y + 1, area.width, body_h as u16),
+            bundle.changes.len(),
+            sel_file,
+            crate::widgets::scrollbar::ScrollTarget::RebaseFiles,
+        );
+        let area = Rect {
+            width: list.width,
+            ..area
         };
+        let w = area.width as usize;
         for (vis, (i, ch)) in bundle
             .changes
             .iter()
@@ -2302,27 +2326,61 @@ fn render_rebase_preview(
         return;
     };
 
-    let mut diff_lines: Vec<Line<'static>> = Vec::new();
+    let total = if diff.is_binary || diff.hunks.is_empty() {
+        1
+    } else {
+        diff.hunks.iter().map(|h| 1 + h.lines.len()).sum()
+    };
+    let max_scroll = total.saturating_sub(body_h);
+    ctx.record_scroll_bound(ScrollPane::RebaseDiff, body_h, max_scroll);
+    let offset = d.diff_scroll.offset().min(max_scroll);
+    let list = ctx.scrollbar(
+        frame,
+        Rect::new(area.x, area.y + 1, area.width, body_h as u16),
+        total,
+        offset,
+        ScrollPane::RebaseDiff,
+    );
+    let line_w = list.width as usize;
+    let mut visible_lines: Vec<Line<'static>> = Vec::with_capacity(body_h);
     if diff.is_binary {
-        diff_lines.push(Line::from(Span::styled(
-            format!(" {}", ctx.t("diff.binary_file")),
-            Style::default().fg(ctx.theme.fg_muted),
-        )));
+        if offset == 0 {
+            visible_lines.push(Line::from(Span::styled(
+                truncate_to_width(&format!(" {}", ctx.t("diff.binary_file")), line_w),
+                Style::default().fg(ctx.theme.fg_muted),
+            )));
+        }
     } else if diff.hunks.is_empty() {
-        diff_lines.push(Line::from(Span::styled(
-            format!(" {}", ctx.t("diff.no_changes")),
-            Style::default().fg(ctx.theme.fg_muted),
-        )));
+        if offset == 0 {
+            visible_lines.push(Line::from(Span::styled(
+                truncate_to_width(&format!(" {}", ctx.t("diff.no_changes")), line_w),
+                Style::default().fg(ctx.theme.fg_muted),
+            )));
+        }
     } else {
         let tab_size = ctx.diff_tab_size();
-        for hunk in &diff.hunks {
-            diff_lines.push(Line::from(Span::styled(
-                truncate_to_width(&hunk.header, w),
-                Style::default()
-                    .fg(ctx.theme.fg_accent_link)
-                    .bg(ctx.theme.bg_panel),
-            )));
-            for dl in &hunk.lines {
+        let mut row_idx = 0usize;
+        'outer: for hunk in &diff.hunks {
+            let hunk_rows = 1 + hunk.lines.len();
+            if row_idx + hunk_rows <= offset {
+                row_idx += hunk_rows;
+                continue;
+            }
+            if row_idx >= offset {
+                visible_lines.push(Line::from(Span::styled(
+                    truncate_to_width(&hunk.header, line_w),
+                    Style::default()
+                        .fg(ctx.theme.fg_accent_link)
+                        .bg(ctx.theme.bg_panel),
+                )));
+                if visible_lines.len() >= body_h {
+                    break;
+                }
+            }
+            row_idx += 1;
+            let skip_in_hunk = offset.saturating_sub(row_idx);
+            row_idx += skip_in_hunk;
+            for dl in hunk.lines.iter().skip(skip_in_hunk) {
                 let (prefix, fg) = match dl.kind {
                     DiffLineKind::Added => ('+', ctx.theme.status_added),
                     DiffLineKind::Deleted => ('-', ctx.theme.status_deleted),
@@ -2331,21 +2389,21 @@ fn render_rebase_preview(
                 };
                 let expanded = crate::syntax::expand_tabs_to_stops(&dl.text, tab_size);
                 let text = format!("{prefix}{expanded}");
-                diff_lines.push(Line::from(Span::styled(
-                    truncate_to_width(&text, w),
+                visible_lines.push(Line::from(Span::styled(
+                    truncate_to_width(&text, line_w),
                     Style::default().fg(fg),
                 )));
+                row_idx += 1;
+                if visible_lines.len() >= body_h {
+                    break 'outer;
+                }
             }
         }
     }
-    let total = diff_lines.len();
-    let max_scroll = total.saturating_sub(body_h);
-    ctx.record_scroll_bound(ScrollPane::RebaseDiff, body_h, max_scroll);
-    let offset = d.diff_scroll.offset().min(max_scroll);
-    for (vis, line) in diff_lines.into_iter().skip(offset).take(body_h).enumerate() {
+    for (vis, line) in visible_lines.into_iter().enumerate() {
         frame.render_widget(
             Paragraph::new(line),
-            Rect::new(area.x, area.y + 1 + vis as u16, area.width, 1),
+            Rect::new(area.x, area.y + 1 + vis as u16, list.width, 1),
         );
     }
 }

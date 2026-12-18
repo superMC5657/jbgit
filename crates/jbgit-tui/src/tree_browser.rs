@@ -44,7 +44,9 @@ pub enum TreeBrowserFocus {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TreeBrowserAction {
     Move(isize),
+    ScrollList(isize),
     Select(usize),
+    SelectPreserveFocus(usize),
     /// Expand a directory / focus the preview of a file.
     Expand,
     /// Collapse a directory (or jump to its parent).
@@ -349,10 +351,25 @@ impl TreeBrowserState {
                     self.sync_list_scroll();
                 }
             }
+            TreeBrowserAction::ScrollList(delta) => {
+                if len > 0 {
+                    self.selected =
+                        (self.selected as isize + delta).clamp(0, len as isize - 1) as usize;
+                    self.preview_scroll.reset();
+                    self.sync_list_scroll();
+                }
+            }
             TreeBrowserAction::Select(i) => {
                 if len > 0 {
                     self.selected = (*i).min(len - 1);
                     self.focus = TreeBrowserFocus::Tree;
+                    self.preview_scroll.reset();
+                    self.sync_list_scroll();
+                }
+            }
+            TreeBrowserAction::SelectPreserveFocus(i) => {
+                if len > 0 {
+                    self.selected = (*i).min(len - 1);
                     self.preview_scroll.reset();
                     self.sync_list_scroll();
                 }
@@ -993,6 +1010,15 @@ fn render_search_pane(
     let mut vp = s.search_scroll;
     vp.ensure_visible(s.search_selected, s.search_matches.len(), list_h);
     let first = vp.offset();
+    let width = ctx
+        .scrollbar(
+            frame,
+            Rect::new(area.x, area.y + 1, area.width, list_h as u16),
+            s.search_matches.len(),
+            first,
+            ScrollPane::TreeBrowserSearch,
+        )
+        .width as usize;
     ctx.record_scroll_bound(
         ScrollPane::TreeBrowserSearch,
         list_h,
@@ -1038,7 +1064,7 @@ fn render_search_pane(
             spans.push(Span::styled(ch.to_string(), style));
             used += cw;
         }
-        let row_rect = Rect::new(area.x, area.y + 1 + v as u16, area.width, 1);
+        let row_rect = Rect::new(area.x, area.y + 1 + v as u16, width as u16, 1);
         frame.render_widget(
             Paragraph::new(Line::from(spans)).style(Style::default().bg(bg)),
             row_rect,
@@ -1078,6 +1104,14 @@ fn render_tree_pane(
     let mut vp = s.scroll;
     vp.ensure_visible(s.selected, s.rows.len(), h);
     let first = vp.offset();
+    let area = ctx.scrollbar(
+        frame,
+        area,
+        s.rows.len(),
+        first,
+        ScrollPane::TreeBrowserList,
+    );
+    let width = area.width as usize;
     ctx.record_scroll_bound(
         ScrollPane::TreeBrowserList,
         h,
@@ -1265,6 +1299,14 @@ fn render_preview_pane(
     let max_scroll = total.saturating_sub(h.max(1));
     ctx.record_scroll_bound(ScrollPane::TreeBrowserPreview, h, max_scroll);
     let first = s.preview_scroll.offset().min(max_scroll);
+    let area = ctx.scrollbar(
+        frame,
+        area,
+        lines.len(),
+        first,
+        ScrollPane::TreeBrowserPreview,
+    );
+    let width = area.width as usize;
     let tab_size = ctx.diff_tab_size();
     let bg = ctx.theme.bg_elevated;
     for (v, (i, src)) in lines.iter().enumerate().skip(first).take(h).enumerate() {

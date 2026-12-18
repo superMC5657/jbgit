@@ -12,9 +12,8 @@ use unicode_width::UnicodeWidthStr;
 use crate::app::{AppState, RenderContext, ScrollPane};
 use crate::hit_test::HitTarget;
 use crate::theme::ThemePalette;
-use crate::views::{
-    list_viewport, render_pane_frame, render_splitter_divider, row_background, truncate_to_width,
-};
+use crate::views::{render_pane_frame, render_splitter_divider, row_background, truncate_to_width};
+use crate::widgets::scrollbar::{ScrollTarget, scroll_indicator};
 
 /// Total rendered lines in the console output detail pane for `entry`
 /// (command header + separator rule + output lines or placeholder line).
@@ -41,18 +40,6 @@ fn console_scroll_view(
         max_scroll,
         scroll,
     }
-}
-
-/// Round intermediate positions, but reserve the last step for the actual end.
-fn scroll_indicator(scroll: usize, max_scroll: usize, steps: usize) -> usize {
-    if max_scroll == 0 || steps == 0 {
-        return 0;
-    }
-    if scroll >= max_scroll {
-        return steps;
-    }
-    let scaled = scroll as u128 * steps as u128 + (max_scroll / 2) as u128;
-    ((scaled / max_scroll as u128) as usize).min(steps - 1)
 }
 
 fn severity_style(severity: ConsoleLineSeverity, theme: &ThemePalette) -> Style {
@@ -182,8 +169,13 @@ fn render_command_list(
     }
 
     let visible_h = area.height as usize;
-    let (selected, offset) =
-        list_viewport(state.console.len(), state.console.selected_idx(), visible_h);
+    let (area, selected, offset) = ctx.list_scrollbar(
+        frame,
+        area,
+        state.console.len(),
+        state.console.selected_idx(),
+        ScrollTarget::Commands,
+    );
 
     let focused = ctx.focused_pane == PaneId::ConsoleCommandList;
 
@@ -314,11 +306,7 @@ fn render_command_output(
         scroll,
     } = console_scroll_view(entry, visible_h, state.console.output_scroll());
     ctx.record_scroll_bound(ScrollPane::ConsoleOutput, visible_h, max_scroll);
-    let show_scrollbar = max_scroll > 0 && area.width >= 4;
-    let content_area = Rect {
-        width: area.width - u16::from(show_scrollbar),
-        ..area
-    };
+    let content_area = ctx.scrollbar(frame, area, total_lines, scroll, ScrollPane::ConsoleOutput);
 
     // Logical rows 0 and 1 are the command and rule. Index directly into the
     // output for the rest so deep scrolls never format off-screen lines.
@@ -344,24 +332,6 @@ fn render_command_output(
         }));
     }
     frame.render_widget(Paragraph::new(lines), content_area);
-
-    if show_scrollbar {
-        let thumb_h = ((visible_h * visible_h) / total_lines).clamp(1, visible_h);
-        let travel = visible_h - thumb_h;
-        let thumb_top = scroll_indicator(scroll, max_scroll, travel);
-        let thumb_end = thumb_top + thumb_h;
-        let track_style = Style::default().fg(ctx.theme.border_splitter);
-        let thumb_style = Style::default().fg(ctx.theme.fg_muted);
-        let sb_x = area.right() - 1;
-        let buf = frame.buffer_mut();
-        for row in 0..visible_h {
-            let y = area.y.saturating_add(row as u16);
-            let is_thumb = row >= thumb_top && row < thumb_end;
-            let cell = &mut buf[(sb_x, y)];
-            cell.set_symbol(if is_thumb { "┃" } else { "│" });
-            cell.set_style(if is_thumb { thumb_style } else { track_style });
-        }
-    }
 }
 
 fn command_header(
@@ -757,7 +727,7 @@ mod tests {
                 state.console.select_row(selected);
                 let time = state.console.selected_entry().unwrap().timestamp_label();
                 for (scroll, pct, last, thumb) in
-                    [(993, "99%", "row-998", "│"), (994, "100%", "row-999", "┃")]
+                    [(993, "99%", "row-998", "╿"), (994, "100%", "row-999", "┃")]
                 {
                     state.console.set_output_scroll_for_test(scroll);
                     let buf = render_tab(&state, 49, 9);

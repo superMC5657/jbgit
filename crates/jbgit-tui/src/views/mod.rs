@@ -94,6 +94,7 @@ pub fn render_app(frame: &mut Frame<'_>, state: &mut AppState) {
     );
 
     if area.width < MIN_TERMINAL_WIDTH || area.height < MIN_TERMINAL_HEIGHT {
+        state.log.graph_renderer.clear_scrollbars();
         let w_s = area.width.to_string();
         let h_s = area.height.to_string();
         let min_w_s = MIN_TERMINAL_WIDTH.to_string();
@@ -208,6 +209,11 @@ pub fn render_app(frame: &mut Frame<'_>, state: &mut AppState) {
             focused_pane,
             hover_target: state.hover_target.as_ref(),
             dragging_splitter,
+            scrollbar_drag: match &state.drag_state {
+                Some(crate::app::DragState::Scrollbar(drag)) => Some(drag),
+                _ => None,
+            },
+            list_offsets: Some(&state.list_offsets),
             graph_renderer: Some(&mut graph_renderer),
             i18n: Some(&state.i18n),
             config: Some(&state.config),
@@ -247,6 +253,14 @@ pub fn render_app(frame: &mut Frame<'_>, state: &mut AppState) {
     }
 
     state.hit_registry = hit_registry;
+    state.list_offsets.retain(|target, offset| {
+        if let Some(bar) = state.hit_registry.scrollbar(*target) {
+            *offset = bar.offset;
+            true
+        } else {
+            false
+        }
+    });
     state.log.graph_renderer = graph_renderer;
     state.bind_rendered_scroll_bounds(&scroll_bounds, commit_editor_viewport);
     for (id, axis, rect) in splitter_containers {

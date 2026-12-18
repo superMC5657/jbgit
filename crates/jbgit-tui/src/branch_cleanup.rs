@@ -292,12 +292,15 @@ pub fn render_branch_cleanup(
             list_area,
         );
     } else {
-        let has_sb = max_scroll > 0 && list_area.width > 6;
-        let row_w = if has_sb {
-            list_area.width.saturating_sub(1)
-        } else {
-            list_area.width
-        };
+        let row_w = ctx
+            .scrollbar(
+                frame,
+                list_area,
+                bc.rows.len(),
+                offset,
+                ScrollPane::BranchCleanup,
+            )
+            .width;
         for (vis, (idx, row)) in bc
             .rows
             .iter()
@@ -370,24 +373,6 @@ pub fn render_branch_cleanup(
             frame.render_widget(Paragraph::new(line).style(Style::default().bg(bg)), r);
             ctx.hit_registry
                 .register(r, z + 1, HitTarget::BranchCleanupRow(idx));
-        }
-        if has_sb {
-            let sb = Rect::new(list_area.right() - 1, list_area.y, 1, list_area.height);
-            let thumb = ((list_h as usize * list_h as usize) / bc.rows.len().max(1)).max(1);
-            let top = (offset * (list_h as usize).saturating_sub(thumb))
-                .checked_div(max_scroll)
-                .unwrap_or(0);
-            for dy in 0..list_h as usize {
-                let ch = if dy >= top && dy < top + thumb {
-                    "█"
-                } else {
-                    "░"
-                };
-                frame.render_widget(
-                    Paragraph::new(Span::styled(ch, Style::default().fg(ctx.theme.fg_muted))),
-                    Rect::new(sb.x, sb.y + dy as u16, 1, 1),
-                );
-            }
         }
     }
 

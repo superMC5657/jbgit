@@ -680,6 +680,14 @@ pub fn render_repo_switcher_modal(
         let mut vp = rs.scroll;
         vp.ensure_visible(sel_display, display_rows.len(), list_h);
         let first = vp.offset();
+        let list = ctx.scrollbar(
+            frame,
+            Rect::new(inner.x, list_top, inner.width, list_h as u16),
+            display_rows.len(),
+            first,
+            ScrollPane::RepoSwitcher,
+        );
+        let width = list.width as usize;
         ctx.record_scroll_bound(
             ScrollPane::RepoSwitcher,
             list_h,
@@ -706,7 +714,7 @@ pub fn render_repo_switcher_modal(
             .clamp(8, 32);
         for (d_idx, d_row) in display_rows.iter().enumerate().skip(first).take(list_h) {
             let y = list_top + (d_idx - first) as u16;
-            let row_rect = Rect::new(inner.x, y, inner.width, 1);
+            let row_rect = Rect::new(inner.x, y, list.width, 1);
             match *d_row {
                 DisplayRow::Separator => {
                     let rule = format!(" {} ", "─".repeat(width.saturating_sub(2)));

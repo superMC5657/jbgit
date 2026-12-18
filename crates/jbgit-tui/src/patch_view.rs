@@ -49,6 +49,7 @@ pub enum ApplyPatchAction {
     DirEditKey(KeyEvent),
     Move(isize),
     Select(usize),
+    SelectPreserveFocus(usize),
     ToggleFile(Option<usize>),
     ToggleAll,
     TogglePreview,
@@ -279,6 +280,14 @@ impl ApplyPatchState {
     }
 
     pub fn select_row(&mut self, idx: usize) {
+        self.select_row_inner(idx, true);
+    }
+
+    pub fn select_row_preserve_focus(&mut self, idx: usize) {
+        self.select_row_inner(idx, false);
+    }
+
+    fn select_row_inner(&mut self, idx: usize, focus_files: bool) {
         let len = self.known_files.len();
         if len == 0 {
             return;
@@ -288,7 +297,9 @@ impl ApplyPatchState {
             self.selected = next;
             self.preview_scroll.reset();
         }
-        self.focus = ApplyPatchFocus::Files;
+        if focus_files {
+            self.focus = ApplyPatchFocus::Files;
+        }
         self.sync_list_scroll();
     }
 
@@ -979,6 +990,14 @@ fn render_file_list_pane(
     let mut vp = s.scroll;
     vp.ensure_visible(s.selected, s.known_files.len(), list_h);
     let first = vp.offset().min(max_scroll);
+    let area = ctx.scrollbar(
+        frame,
+        Rect::new(area.x, y, area.width, list_h as u16),
+        s.known_files.len(),
+        first,
+        ScrollPane::ApplyPatch,
+    );
+    let width = area.width as usize;
     ctx.record_scroll_bound(ScrollPane::ApplyPatch, list_h, max_scroll);
 
     let focused = !s.show_preview || s.focus == ApplyPatchFocus::Files;
@@ -1123,13 +1142,22 @@ fn render_patch_preview_pane(
     let max_scroll = lines.len().saturating_sub(body_h.max(1));
     ctx.record_scroll_bound(ScrollPane::ApplyPatchPreview, body_h, max_scroll);
     let first = s.preview_scroll.offset().min(max_scroll);
+    let width = ctx
+        .scrollbar(
+            frame,
+            Rect::new(area.x, area.y + 1, area.width, body_h as u16),
+            lines.len(),
+            first,
+            ScrollPane::ApplyPatchPreview,
+        )
+        .width as usize;
     let syntax_on = ctx.config.is_none_or(|c| c.jbgit.diff.syntax_highlight);
     let true_color = ctx.theme.true_color;
 
     let tab_size = ctx.diff_tab_size();
     for (v, raw) in lines.iter().skip(first).take(body_h).enumerate() {
         let row_y = area.y + 1 + v as u16;
-        let row_rect = Rect::new(area.x, row_y, area.width, 1);
+        let row_rect = Rect::new(area.x, row_y, width as u16, 1);
 
         let (bg, default_fg, code_body) = if raw.starts_with("@@") {
             (ctx.theme.bg_panel, ctx.theme.fg_accent_link, None)

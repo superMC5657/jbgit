@@ -92,7 +92,8 @@ pub fn activate_top_menu_item(state: &AppState, idx: usize) -> Vec<Action> {
         vec![Action::OpenSubmenu {
             parent: MenuParent {
                 rect,
-                row_y: menu_item_row_y(screen, rect, items, idx),
+                row_y: state.hit_registry.find(|t| matches!(t, HitTarget::MenuItem { menu_depth, item_idx } if *menu_depth == *depth && *item_idx == idx))
+                    .map_or_else(|| menu_item_row_y(screen, rect, items, idx), |r| r.rect.y),
                 item_idx: idx,
             },
             items: children,

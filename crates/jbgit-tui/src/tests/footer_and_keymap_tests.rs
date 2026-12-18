@@ -375,6 +375,8 @@ fn zh_cn_reset_dialog_and_collapsed_branches_stripe_align_cjk_widths() {
         focused_pane: PaneId::LogCommitTable,
         hover_target: None,
         dragging_splitter: None,
+        scrollbar_drag: None,
+        list_offsets: None,
         graph_renderer: None,
         i18n: Some(&state.i18n),
         config: Some(&state.config),

@@ -12,7 +12,7 @@ use ratatui::widgets::Paragraph;
 use unicode_width::UnicodeWidthStr;
 
 use crate::app::{AppState, RenderContext, ScrollPane};
-use crate::diff_session::{DiffRow, diff_row_visual_height};
+use crate::diff_session::DiffRow;
 use crate::hit_test::{DiffHunkActionKind, HitTarget, StageDiffToolbarButton};
 use crate::stage_view::CommitWorkbench;
 use crate::syntax::HighlightedDiff;
@@ -262,14 +262,23 @@ pub fn render_stage_diff_workbench(
     } else {
         sw.diff_horiz_scroll() as usize
     };
+    let ((heights, [unified_text_w, split_left_w, split_right_w]), total) =
+        crate::views::log_details::diff_scroll_layout(
+            diff_area,
+            &rows,
+            |i| &diff.hunks[i].hunk,
+            sw.diff_soft_wrap(),
+            diff.is_truncated,
+            true,
+            tab_size,
+        );
+    let max_scroll = total.saturating_sub(h);
+    ctx.record_scroll_bound(ScrollPane::StageDiff, h, max_scroll);
+    let scroll = sw.diff_scroll().offset().min(max_scroll);
+    let diff_area = ctx.scrollbar(frame, diff_area, total, scroll, ScrollPane::StageDiff);
     let width = diff_area.width as usize;
     let half = width / 2;
     let right_cell_w = width.saturating_sub(half + 1);
-    // Match `render_diff_unified_wrapped_rows` (`DIFF_LINE_NUM_W*2 + 3 + has_gutter = 12`)
-    // and `render_diff_side_wrapped_cells` (`DIFF_LINE_NUM_W + 2 + g_cols = 7`).
-    let unified_text_w = width.saturating_sub(12).max(1);
-    let split_left_w = half.saturating_sub(7).max(1);
-    let split_right_w = right_cell_w.saturating_sub(7).max(1);
     sw.record_diff_wrap_widths(unified_text_w, split_left_w, split_right_w);
     sw.record_diff_tab_size(tab_size);
     let allow_partial = diff.key.side != StageDiffSide::AmendCommit
@@ -463,11 +472,6 @@ pub fn render_stage_diff_workbench(
     };
 
     if !sw.diff_soft_wrap() {
-        let total = rows.len() + usize::from(diff.is_truncated);
-        let max_scroll = total.saturating_sub(h);
-        ctx.record_scroll_bound(ScrollPane::StageDiff, h, max_scroll);
-        let scroll = sw.diff_scroll().offset().min(max_scroll);
-
         for (vis_y, row_idx) in (scroll..total).take(h).enumerate() {
             let rect = Rect::new(diff_area.x, diff_area.y + vis_y as u16, diff_area.width, 1);
             let is_cursor = row_idx == sw.diff_cursor_row();
@@ -647,25 +651,6 @@ pub fn render_stage_diff_workbench(
         }
         return;
     }
-
-    let heights: Vec<usize> = rows
-        .iter()
-        .map(|&r| {
-            diff_row_visual_height(
-                r,
-                |hh| &diff.hunks[hh].hunk,
-                true,
-                unified_text_w,
-                split_left_w,
-                split_right_w,
-                tab_size,
-            )
-        })
-        .collect();
-    let total_vis: usize = heights.iter().sum::<usize>() + usize::from(diff.is_truncated);
-    let max_scroll = total_vis.saturating_sub(h);
-    ctx.record_scroll_bound(ScrollPane::StageDiff, h, max_scroll);
-    let scroll = sw.diff_scroll().offset().min(max_scroll);
 
     let mut cur_vis = 0usize;
     let mut drawn = 0usize;

@@ -15,7 +15,7 @@ use crate::hit_test::{HitTarget, PushActionButtonKind, PushOptionKind};
 use crate::log_view::{PushDialogFocus, PushDialogState};
 use crate::views::log_details::{FileDiffRenderProps, render_file_diff_body};
 use crate::views::overlays::draw_shadow;
-use crate::views::{fit_left_right_spans, list_viewport, row_background, truncate_to_width};
+use crate::views::{fit_left_right_spans, row_background, truncate_to_width};
 
 pub fn render_push_dialog_modal(
     frame: &mut Frame<'_>,
@@ -267,7 +267,16 @@ fn render_target_pane(
 
     // Optional picker/completion list or summary stats
     if pd.picking_remote {
-        for (idx, rm) in pd.remotes.iter().enumerate() {
+        let avail = inner.bottom().saturating_sub(y);
+        let (inner, _, offset) = ctx.list_scrollbar(
+            frame,
+            Rect::new(inner.x, y, inner.width, avail),
+            pd.remotes.len(),
+            pd.remote_idx,
+            crate::widgets::scrollbar::ScrollTarget::RemotePicker,
+        );
+        let w = inner.width as usize;
+        for (idx, rm) in pd.remotes.iter().enumerate().skip(offset) {
             if y >= inner.bottom() {
                 break;
             }
@@ -313,7 +322,14 @@ fn render_target_pane(
         }
         let cands = pd.completion_candidates(state.repo_snapshot.as_deref());
         let avail = inner.bottom().saturating_sub(y) as usize;
-        let (sel, scroll) = list_viewport(cands.len(), pd.completion_selected, avail);
+        let (inner, sel, scroll) = ctx.list_scrollbar(
+            frame,
+            Rect::new(inner.x, y, inner.width, avail as u16),
+            cands.len(),
+            pd.completion_selected,
+            crate::widgets::scrollbar::ScrollTarget::Completion,
+        );
+        let w = inner.width as usize;
         for (vis, (idx, cand)) in cands
             .iter()
             .enumerate()
@@ -466,6 +482,7 @@ fn render_commits_pane(
     vp.ensure_visible(selected, commits.len(), h);
     let scroll = vp.offset();
     ctx.record_scroll_bound(ScrollPane::PushCommits, h, commits.len().saturating_sub(h));
+    let inner = ctx.scrollbar(frame, inner, commits.len(), scroll, ScrollPane::PushCommits);
     let w = inner.width as usize;
 
     for (vis, (idx, c)) in commits.iter().enumerate().skip(scroll).take(h).enumerate() {
@@ -623,6 +640,7 @@ fn render_files_pane(
     vp.ensure_visible(selected, changes.len(), h);
     let scroll = vp.offset();
     ctx.record_scroll_bound(ScrollPane::PushFiles, h, changes.len().saturating_sub(h));
+    let inner = ctx.scrollbar(frame, inner, changes.len(), scroll, ScrollPane::PushFiles);
     let w = inner.width as usize;
 
     for (vis, (idx, ch)) in changes.iter().enumerate().skip(scroll).take(h).enumerate() {

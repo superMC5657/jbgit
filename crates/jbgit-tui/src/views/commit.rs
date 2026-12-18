@@ -12,9 +12,10 @@ use crate::app::{AppState, RenderContext};
 use crate::hit_test::{CommitOptionKind, HitTarget, StageToolbarButton};
 use crate::views::commit_diff::render_stage_diff_workbench;
 use crate::views::{
-    fit_left_right_spans, list_viewport, render_pane_frame, render_splitter_divider,
-    render_toolbar, row_background, truncate_to_width,
+    fit_left_right_spans, render_pane_frame, render_splitter_divider, render_toolbar,
+    row_background, truncate_to_width,
 };
+use crate::widgets::scrollbar::ScrollTarget;
 
 pub fn render_commit_tab(
     frame: &mut Frame<'_>,
@@ -165,8 +166,13 @@ fn render_stage_tree_pane(
     }
 
     let visible_h = list_area.height as usize;
-    let (selected, offset) =
-        list_viewport(rows.len(), state.stage_workbench.selected_idx(), visible_h);
+    let (list_area, selected, offset) = ctx.list_scrollbar(
+        frame,
+        list_area,
+        rows.len(),
+        state.stage_workbench.selected_idx(),
+        ScrollTarget::Stage,
+    );
     let focused = ctx.focused_pane == PaneId::CommitChangesTree;
     let glyphs = ctx.glyph_mode.symbols();
 
@@ -866,17 +872,18 @@ fn render_commit_message_editor(
         return;
     }
 
-    let inner_w = text_area.width.saturating_sub(2) as usize;
-    let (wrapped, (cur_row, cur_col)) = ed.visual_wrapped_lines(inner_w);
     let h = text_area.height as usize;
-    ctx.record_commit_editor_viewport(inner_w, h);
-    let scroll = if cur_row >= ed.scroll_row + h {
-        cur_row + 1 - h
-    } else if cur_row < ed.scroll_row {
-        cur_row
-    } else {
-        ed.scroll_row.min(wrapped.len().saturating_sub(h))
-    };
+    // Keep the leading accent and the end-of-line caret cell separate from
+    // the scrollbar. Only a soft-wrapped overflow needs a second layout.
+    let ((wrapped, (cur_row, cur_col)), total) =
+        crate::widgets::scrollbar::wrapped_layout(text_area, ed.lines.len(), |width| {
+            let layout = ed.visual_wrapped_lines(width - 2);
+            let count = layout.0.len();
+            (layout, count)
+        });
+    let scroll = ed.viewport_for_rows(wrapped.len(), cur_row, h).offset();
+    let text_area = ctx.scrollbar(frame, text_area, total, scroll, ScrollTarget::CommitEditor);
+    ctx.record_commit_editor_viewport(usize::from(text_area.width - 2), h);
 
     for vis_y in 0..h {
         let row_idx = scroll + vis_y;

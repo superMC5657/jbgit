@@ -1,6 +1,7 @@
 pub(crate) mod keyboard;
 pub(crate) mod menus;
 mod mouse;
+mod scrollbar;
 
 use crossterm::event::{Event, KeyEventKind};
 use jbgit_core::{PaneId, WorkspaceTab};

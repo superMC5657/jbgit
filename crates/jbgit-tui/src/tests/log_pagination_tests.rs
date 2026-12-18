@@ -29,6 +29,81 @@ fn paginated_snapshot(count: u8, loaded_limit: usize, has_more_commits: bool) ->
 }
 
 #[test]
+fn scrollbar_wheel_moves_the_viewport_before_selection_reaches_the_edge() {
+    use crate::widgets::scrollbar::ScrollTarget;
+    let mut ts = TestSession::with_snapshot(paginated_snapshot(250, 250, false));
+    let before = ts.render(120, 16);
+    let track = ts.region_of(|t| matches!(t, HitTarget::Scrollbar(ScrollTarget::Log, _)));
+    ts.send_mouse(MouseEventKind::ScrollDown, track.x - 2, track.y);
+    let after = ts.render(120, 16);
+    assert_eq!(ts.state().log.graph.scroll_offset, 1);
+    assert_eq!(ts.state().log.graph.selected_idx, 1);
+    assert_ne!(before[(track.x, track.y)], after[(track.x, track.y)]);
+    ts.send_mouse(MouseEventKind::ScrollUp, track.x, track.y);
+    assert_eq!(ts.state().log.graph.scroll_offset, 0);
+}
+
+#[test]
+fn scrollbar_drag_animates_thumb_and_body_together() {
+    use crate::widgets::scrollbar::ScrollTarget;
+    let mut ts = TestSession::with_snapshot(paginated_snapshot(250, 250, false));
+    let before = ts.render(120, 16);
+    let track = ts.region_of(|t| matches!(t, HitTarget::Scrollbar(ScrollTarget::Log, _)));
+    ts.send_mouse(MouseEventKind::Down(MouseButton::Left), track.x, track.y);
+    ts.send_mouse(
+        MouseEventKind::Drag(MouseButton::Left),
+        track.x,
+        track.y + 1,
+    );
+    let first = ts.render(120, 16);
+    ts.advance_by(Duration::from_millis(16));
+    let second = ts.render(120, 16);
+    let top = (track.x, track.y);
+    assert_eq!(before[top].symbol(), "┃");
+    for frame in [&first, &second] {
+        let end = (track.x, track.y + 1);
+        assert_eq!(frame[top].symbol(), "╽");
+        assert_eq!(frame[end].symbol(), "╿");
+        assert_eq!(frame[top].bg, before[top].bg);
+        assert_eq!(frame[end].bg, before[top].bg);
+    }
+    assert_ne!(before[top], first[top]);
+    assert_ne!(
+        first[top], second[top],
+        "thumb jumped straight to the next cell"
+    );
+}
+
+#[test]
+fn scrollbar_drag_one_cell_keeps_overlapping_log_rows() {
+    use crate::widgets::scrollbar::ScrollTarget;
+    let mut ts = TestSession::with_snapshot(paginated_snapshot(250, 250, false));
+    ts.render(120, 16);
+    let track = ts.region_of(|t| matches!(t, HitTarget::Scrollbar(ScrollTarget::Log, _)));
+    ts.send_mouse(MouseEventKind::Down(MouseButton::Left), track.x, track.y);
+    ts.send_mouse(
+        MouseEventKind::Drag(MouseButton::Left),
+        track.x,
+        track.y + 1,
+    );
+    let buf = ts.render(120, 16);
+    let offset = ts.state().log.graph.scroll_offset;
+    assert_ne!(buf[(track.x, track.y + 1)].symbol(), "│");
+    assert!(
+        (1..usize::from(track.height)).contains(&offset),
+        "one cell moved {offset} rows in a {}-row viewport",
+        track.height
+    );
+    ts.advance_by(Duration::from_millis(16));
+    assert!(ts.state().log.graph.scroll_offset > offset);
+    ts.send_mouse(MouseEventKind::Drag(MouseButton::Left), track.x, track.y);
+    ts.send_mouse(MouseEventKind::Up(MouseButton::Left), track.x, track.y);
+    ts.advance_by(Duration::from_millis(200));
+    assert_eq!(ts.state().log.graph.scroll_offset, 0);
+    assert!(ts.state().drag_state.is_none());
+}
+
+#[test]
 fn load_more_virtual_row_renders_clicks_enters_and_wires_command_catalog() {
     let mut ts = TestSession::with_snapshot(paginated_snapshot(5, 5, true));
     ts.state_mut().commit_page_size = 5;

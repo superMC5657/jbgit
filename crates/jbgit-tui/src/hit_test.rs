@@ -340,6 +340,14 @@ pub enum HitTarget {
         staged_range_idx: Option<usize>,
     },
     CommitEditorArea,
+    ScrollBody(
+        crate::widgets::scrollbar::ScrollTarget,
+        crate::widgets::scrollbar::VerticalScrollbar,
+    ),
+    Scrollbar(
+        crate::widgets::scrollbar::ScrollTarget,
+        crate::widgets::scrollbar::VerticalScrollbar,
+    ),
     CommitEditorLine {
         visual_row: usize,
         text_x: u16,
@@ -486,6 +494,8 @@ impl HitTarget {
                 | HitTarget::DetailsArea
                 | HitTarget::DiffArea
                 | HitTarget::CommitEditorArea
+                | HitTarget::Scrollbar(..)
+                | HitTarget::ScrollBody(..)
                 | HitTarget::CommitEditorLine { .. }
                 | HitTarget::ConsoleOutputArea
                 | HitTarget::StageDiffLine { .. }
@@ -534,6 +544,29 @@ pub struct HitTestRegistry {
 }
 
 impl HitTestRegistry {
+    #[cfg(feature = "graphics-protocol")]
+    pub(crate) fn scrollbars(
+        &self,
+    ) -> impl Iterator<Item = crate::widgets::scrollbar::VerticalScrollbar> + '_ {
+        self.regions.iter().filter_map(|r| match r.target {
+            HitTarget::Scrollbar(_, bar) => Some(bar),
+            _ => None,
+        })
+    }
+
+    pub fn scrollbar(
+        &self,
+        target: crate::widgets::scrollbar::ScrollTarget,
+    ) -> Option<crate::widgets::scrollbar::VerticalScrollbar> {
+        self.regions
+            .iter()
+            .rev()
+            .find_map(|region| match region.target {
+                HitTarget::Scrollbar(owner, bar) if owner == target => Some(bar),
+                _ => None,
+            })
+    }
+
     pub fn new() -> Self {
         Self {
             regions: Vec::with_capacity(128),

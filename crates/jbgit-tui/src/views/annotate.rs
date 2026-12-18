@@ -315,6 +315,7 @@ fn render_code_pane(
     let max_scroll = len.saturating_sub(vh);
     ctx.record_scroll_bound(ScrollPane::Annotate, vh, max_scroll);
     let top = ann.scroll.offset().min(max_scroll);
+    let area = ctx.scrollbar(frame, area, len, top, ScrollPane::Annotate);
 
     let configured_gutter = ctx
         .config

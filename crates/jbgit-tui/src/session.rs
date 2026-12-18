@@ -155,6 +155,7 @@ fn is_resize_input(input: &SessionInput) -> bool {
 #[derive(Debug)]
 pub enum SessionInput {
     Terminal(Event),
+    PollPointer,
     /// Engine event of the currently bound repository.
     Engine(EngineEvent),
     /// Engine event stamped with the repository session generation it was
@@ -181,6 +182,9 @@ pub struct TurnReport {
 /// Host-environment seam separating production OS/terminal I/O from
 /// deterministic in-memory test adapters.
 pub trait SessionHost {
+    fn terminal_guard(&mut self) -> Option<&mut TerminalGuard> {
+        None
+    }
     fn copy_to_clipboard(&mut self, text: &str);
     fn on_resize(&mut self, state: &mut AppState);
     fn handle_terminal_handoff(&mut self, effects: &[Effect], state: &mut AppState) -> bool;
@@ -215,11 +219,18 @@ impl ProdHost {
 }
 
 impl SessionHost for ProdHost {
+    fn terminal_guard(&mut self) -> Option<&mut TerminalGuard> {
+        self.term_guard.as_mut()
+    }
+
     fn copy_to_clipboard(&mut self, text: &str) {
         crate::terminal::copy_to_clipboard(text);
     }
 
     fn on_resize(&mut self, state: &mut AppState) {
+        if let Some(guard) = self.term_guard.as_mut() {
+            guard.configure_pointer();
+        }
         // Font zoom (Ctrl +/-) arrives as a resize: re-calibrate cell pixels.
         let prev_caps = state.log.graph_renderer.capabilities();
         if std::env::var_os("TMUX").is_some() {
@@ -563,12 +574,23 @@ impl TuiSession {
                     host.on_resize(state);
                     report.stopped_for_resize = true;
                 }
-                let actions = route_terminal_event(&ev, state);
+                let actions = match host.terminal_guard() {
+                    Some(guard) => guard.pointer.route(ev, state),
+                    None => route_terminal_event(&ev, state),
+                };
                 let mut effs = Vec::new();
                 for action in actions {
                     effs.extend(state.dispatch(action));
                 }
                 push_effects(effs, state) || is_resize
+            }
+            SessionInput::PollPointer => {
+                if let Some(guard) = host.terminal_guard() {
+                    for action in guard.pointer.poll(state) {
+                        batch_effects.extend(state.dispatch(action));
+                    }
+                }
+                false
             }
             SessionInput::Engine(ev) => {
                 let effs = state.apply_engine_event(ev);

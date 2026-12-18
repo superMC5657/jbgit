@@ -426,7 +426,12 @@ impl FileHistoryState {
         if len == 0 {
             return;
         }
-        self.apply_selection(idx.min(len - 1), extend);
+        let max_idx = if self.has_load_more_row() && !extend {
+            len
+        } else {
+            len - 1
+        };
+        self.apply_selection(idx.min(max_idx), extend);
     }
 
     /// Toggles `Space`-pinned non-adjacent comparison anchor on the current row.

@@ -445,10 +445,18 @@ pub fn render_conflict_merge_modal(
         max_scroll,
     );
     let scroll = cm.scroll.offset().min(max_scroll);
+    let body = ctx.scrollbar(
+        frame,
+        Rect::new(inner.x, body_start_y, inner.width, body_h as u16),
+        doc.total_pane_rows(),
+        scroll,
+        crate::app::ScrollPane::ConflictMerge,
+    );
+    let right_w = right_w.saturating_sub(inner.width - body.width);
     let rows = doc.three_pane_rows_window(scroll, body_h);
     for (vis, row) in rows.iter().enumerate() {
         let y = body_start_y + vis as u16;
-        let line_rect = Rect::new(inner.x, y, inner.width, 1);
+        let line_rect = Rect::new(inner.x, y, body.width, 1);
         let is_active = row.block_idx == Some(cm.selected_block);
         let is_non_conflict = row
             .block_kind
@@ -701,9 +709,23 @@ pub fn render_conflict_merge_modal(
             Rect::new(inner.x, ed_y, inner.width, 1),
         );
         let vis_rows = (editor_panel_h - 1) as usize;
+        let max_ed_scroll = ed.lines.len().saturating_sub(vis_rows);
+        ctx.record_scroll_bound(
+            crate::app::ScrollPane::ConflictEditor,
+            vis_rows,
+            max_ed_scroll,
+        );
+        let v_scroll = ed.v_scroll.min(max_ed_scroll);
+        let editor_area = ctx.scrollbar(
+            frame,
+            Rect::new(inner.x, ed_y + 1, inner.width, vis_rows as u16),
+            ed.lines.len(),
+            v_scroll,
+            crate::widgets::scrollbar::ScrollTarget::ConflictEditor,
+        );
         for row_off in 0..vis_rows {
-            let line_idx = ed.v_scroll + row_off;
-            let row_rect = Rect::new(inner.x, ed_y + 1 + row_off as u16, inner.width, 1);
+            let line_idx = v_scroll + row_off;
+            let row_rect = Rect::new(inner.x, ed_y + 1 + row_off as u16, editor_area.width, 1);
             let Some(line) = ed.lines.get(line_idx) else {
                 frame.render_widget(
                     Paragraph::new("").style(Style::default().bg(ctx.theme.bg_canvas)),
@@ -723,7 +745,7 @@ pub fn render_conflict_merge_modal(
                 text: line,
                 h_scroll: ed.h_scroll,
                 word_ranges: &[],
-                col_w: inner.width,
+                col_w: editor_area.width,
                 base_style: Style::default().fg(ctx.theme.fg_bright).bg(row_bg),
                 word_bg: ctx.theme.diff_add_word_bg,
                 allow_syntax: true,

@@ -14,7 +14,7 @@ use crate::log_view::{ReflogFocus, ReflogState};
 use crate::views::log_details::{FileDiffRenderProps, render_file_diff_body};
 use crate::views::overlays::draw_shadow;
 use crate::views::{
-    fit_left_right_spans, list_viewport, render_splitter_divider_z, render_toolbar, row_background,
+    fit_left_right_spans, render_splitter_divider_z, render_toolbar, row_background,
     truncate_to_width,
 };
 
@@ -318,7 +318,13 @@ fn render_entries_pane(
     }
 
     let now = chrono::Local::now().timestamp();
-    let (selected, offset) = list_viewport(entries.len(), rf.selected, body.height as usize);
+    let (body, selected, offset) = ctx.list_scrollbar(
+        frame,
+        body,
+        entries.len(),
+        rf.selected,
+        crate::widgets::scrollbar::ScrollTarget::Reflog,
+    );
     for (vis_y, idx) in (offset..entries.len())
         .take(body.height as usize)
         .enumerate()
@@ -492,7 +498,13 @@ fn render_changes_pane(
         return;
     }
 
-    let (selected, offset) = list_viewport(rows.len(), rf.changes.selected, body.height as usize);
+    let (body, selected, offset) = ctx.list_scrollbar(
+        frame,
+        body,
+        rows.len(),
+        rf.changes.selected,
+        crate::widgets::scrollbar::ScrollTarget::ReflogChanges,
+    );
     for (vis_y, idx) in (offset..rows.len()).take(body.height as usize).enumerate() {
         let r = &rows[idx];
         let rect = Rect::new(body.x, body.y + vis_y as u16, body.width, 1);

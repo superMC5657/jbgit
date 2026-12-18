@@ -11,8 +11,7 @@ use crate::diff_session::{ChangesExpandState, ChangesTreeSession, DiffCacheStore
 use crate::hit_test::{ChangesToolbarButton, HitTarget};
 use crate::log_view::MAX_AGGREGATED_COMMITS;
 use crate::views::{
-    fit_left_right_spans, list_viewport, render_pane_frame, render_toolbar, row_background,
-    wrap_text,
+    fit_left_right_spans, render_pane_frame, render_toolbar, row_background, wrap_text,
 };
 
 use super::{DiffHost, muted_line};
@@ -392,7 +391,17 @@ fn render_change_rows_inner(
     } = view;
     let focused = ctx.focused_pane == pane;
     let glyphs = ctx.glyph_mode.symbols();
-    let (selected, offset) = list_viewport(rows.len(), selected_idx, area.height as usize);
+    use crate::widgets::scrollbar::ScrollTarget;
+    let (area, selected, offset) = ctx.list_scrollbar(
+        frame,
+        area,
+        rows.len(),
+        selected_idx,
+        match host {
+            DiffHost::Log => ScrollTarget::Changes,
+            DiffHost::Stash => ScrollTarget::StashChanges,
+        },
+    );
     for (vis_y, idx) in (offset..rows.len()).take(area.height as usize).enumerate() {
         let row = &rows[idx];
         let rect = Rect::new(area.x, area.y + vis_y as u16, area.width, 1);

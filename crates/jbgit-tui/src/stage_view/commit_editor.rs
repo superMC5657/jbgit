@@ -26,6 +26,7 @@ pub struct CommitMessageEditor {
     pub selected_all: bool,
     pub scroll_row: usize,
     scroll_vp: ScrollViewport,
+    browsing: bool,
     viewport_width: usize,
     viewport_height: usize,
     // Keep the user's target cell across short rows, empty lines and wide glyphs.
@@ -43,6 +44,7 @@ impl Default for CommitMessageEditor {
             selected_all: false,
             scroll_row: 0,
             scroll_vp: ScrollViewport::new(),
+            browsing: false,
             viewport_width: 0,
             viewport_height: 0,
             preferred_col: None,
@@ -53,20 +55,61 @@ impl Default for CommitMessageEditor {
 }
 
 impl CommitMessageEditor {
-    /// Binds the latest rendered text-area dimensions and immediately clamps
-    /// `scroll_row` so the cursor remains visible inside the viewport.
+    /// Edits and cursor moves already update the bounds between resizes.
     pub fn bind_viewport(&mut self, width: usize, height: usize) {
+        if (self.viewport_width, self.viewport_height) == (width, height) {
+            return;
+        }
         if self.viewport_width != width {
             self.preferred_col = None;
         }
         self.viewport_width = width;
         self.viewport_height = height;
-        self.ensure_cursor_visible();
+        let (rows, (cursor, _)) = self.visual_wrapped_lines(width);
+        self.scroll_vp = self.viewport_for_rows(rows.len(), cursor, height);
+        self.scroll_row = self.scroll_vp.offset();
+    }
+
+    pub(crate) fn viewport_for_rows(
+        &self,
+        total: usize,
+        cursor: usize,
+        height: usize,
+    ) -> ScrollViewport {
+        let mut vp = self.scroll_vp;
+        if self.browsing {
+            // A narrower pane can add many wrapped rows. Keep a manually
+            // reached bottom pinned to the end through that reflow.
+            let at_end = vp.offset() > 0 && vp.max_scroll() == Some(vp.offset());
+            vp.bind_geometry(total, height);
+            if at_end {
+                vp.set_offset(total.saturating_sub(height));
+            }
+        } else {
+            vp.ensure_visible(cursor, total, height);
+        }
+        vp
+    }
+
+    pub(super) fn scroll_by(&mut self, delta: isize) {
+        // A wheel tick must not skip unread rows in a one- or two-row pane.
+        let step = self.scroll_vp.page_step(3);
+        let delta = delta.clamp(-step, step);
+        let offset = self.scroll_vp.scroll_by(delta, 0);
+        self.browsing |= offset != self.scroll_row;
+        self.scroll_row = offset;
+    }
+
+    pub(super) fn scroll_to(&mut self, offset: usize) {
+        self.scroll_vp.set_offset(offset);
+        self.browsing |= self.scroll_vp.offset() != self.scroll_row;
+        self.scroll_row = self.scroll_vp.offset();
     }
 
     /// Recomputes and clamps `scroll_row` against the last known viewport dimensions
     /// so the visual cursor row always stays within `[scroll_row, scroll_row + viewport_height)`.
     pub fn sync_scroll_to_cursor(&mut self) {
+        self.browsing = false;
         self.preferred_col = None;
         self.ensure_cursor_visible();
     }
@@ -107,6 +150,7 @@ impl CommitMessageEditor {
     }
 
     pub fn clear(&mut self) {
+        self.browsing = false;
         self.preferred_col = None;
         if !self.is_empty() {
             self.push_undo();
@@ -378,6 +422,9 @@ impl CommitMessageEditor {
         };
         let (rows, (row, col)) = self.visual_wrapped_lines(width);
         let Some(target) = row.checked_add_signed(delta).filter(|&r| r < rows.len()) else {
+            if self.browsing {
+                self.sync_scroll_to_cursor();
+            }
             return;
         };
         let goal = *self.preferred_col.get_or_insert(col);
@@ -397,6 +444,7 @@ impl CommitMessageEditor {
     }
 
     fn set_visual_cursor(&mut self, rows: &[WrappedEditorLine], row: usize, col: usize) {
+        self.browsing = false;
         let line = &rows[row];
         let continues = rows
             .get(row + 1)
@@ -523,6 +571,23 @@ impl CommitMessageEditor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn commit_editor_wheel_covers_short_views_and_keeps_the_end_on_resize() {
+        let mut ed = CommitMessageEditor::default();
+        ed.bind_viewport(8, 2);
+        ed.set_text("0123456789abcdef0123456789abcdef");
+        assert_eq!(ed.scroll_row, 2);
+        ed.scroll_by(-3);
+        assert_eq!(ed.scroll_row, 1);
+        ed.scroll_by(3);
+        ed.bind_viewport(4, 1);
+        assert_eq!(ed.scroll_row, 7);
+        ed.scroll_by(-3);
+        assert_eq!(ed.scroll_row, 6);
+        ed.move_down();
+        assert_eq!(ed.scroll_row, 7);
+    }
 
     #[test]
     fn commit_editor_vertical_goal_survives_short_rows_and_blank_lines() {

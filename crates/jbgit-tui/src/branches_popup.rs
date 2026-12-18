@@ -277,7 +277,13 @@ pub fn activate_row(state: &AppState, query: &str, idx: usize) -> Vec<Action> {
         return Vec::new();
     };
     let layout = popup_layout(state.terminal_area, rows.len(), idx);
-    let row_y = layout.list.y + (idx.saturating_sub(layout.scroll)) as u16;
+    let row_y = state
+        .hit_registry
+        .find(|t| matches!(t, HitTarget::BranchPopupRow(i) if *i == idx))
+        .map_or_else(
+            || layout.list.y + (idx.saturating_sub(layout.scroll)) as u16,
+            |r| r.rect.y,
+        );
     let parent = MenuParent {
         rect: layout.rect,
         row_y,
@@ -638,7 +644,13 @@ pub fn render_branches_popup(
         Rect::new(rect.x, rect.y + 2, rect.width, 1),
     );
 
-    let list = layout.list;
+    let (list, _, scroll) = ctx.list_scrollbar(
+        frame,
+        layout.list,
+        rows.len(),
+        selected,
+        crate::widgets::scrollbar::ScrollTarget::Popup,
+    );
     if rows.is_empty() {
         frame.render_widget(
             Paragraph::new(Span::styled(
@@ -649,10 +661,11 @@ pub fn render_branches_popup(
         );
         return;
     }
+    let inner_w = list.width as usize;
     for (vis, (idx, row)) in rows
         .iter()
         .enumerate()
-        .skip(layout.scroll)
+        .skip(scroll)
         .take(list.height as usize)
         .enumerate()
     {
@@ -901,13 +914,13 @@ pub fn render_branches_popup(
             );
         }
     }
-    if layout.scroll > 0 {
+    if scroll > 0 {
         frame.render_widget(
             Paragraph::new(Span::styled("▴", Style::default().fg(ctx.theme.fg_muted))),
             Rect::new(rect.right().saturating_sub(3), rect.y + 2, 1, 1),
         );
     }
-    if layout.scroll + (list.height as usize) < rows.len() {
+    if scroll + (list.height as usize) < rows.len() {
         frame.render_widget(
             Paragraph::new(Span::styled("▾", Style::default().fg(ctx.theme.fg_muted))),
             Rect::new(

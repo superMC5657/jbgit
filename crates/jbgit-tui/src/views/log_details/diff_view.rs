@@ -133,6 +133,38 @@ pub(crate) struct DiffLineRenderInput<'a> {
 
 const DIFF_LINE_NUM_W: usize = 4;
 
+/// Measure the same text columns that will be drawn and used for hunk jumps.
+/// Stage has one extra action gutter in each cell.
+pub(crate) fn diff_scroll_layout<'a>(
+    area: Rect,
+    rows: &[DiffRow],
+    hunk: impl Fn(usize) -> &'a jbgit_core::DiffHunk,
+    soft_wrap: bool,
+    truncated: bool,
+    stage: bool,
+    tab_size: usize,
+) -> ((Vec<usize>, [usize; 3]), usize) {
+    let extra = usize::from(stage);
+    let min_rows = rows.len() + usize::from(truncated);
+    crate::widgets::scrollbar::wrapped_layout(area, min_rows, |width| {
+        let half = width / 2;
+        let unified = width.saturating_sub(DIFF_LINE_NUM_W * 2 + 3 + extra).max(1);
+        let side = |w: usize| w.saturating_sub(DIFF_LINE_NUM_W + 2 + extra).max(1);
+        let left = side(half);
+        let right = side(width.saturating_sub(half + 1));
+        let widths = [unified, left, right];
+        if !soft_wrap {
+            return ((Vec::new(), widths), min_rows);
+        }
+        let heights: Vec<_> = rows
+            .iter()
+            .map(|&row| diff_row_visual_height(row, &hunk, true, unified, left, right, tab_size))
+            .collect();
+        let total = heights.iter().sum::<usize>() + usize::from(truncated);
+        ((heights, widths), total)
+    })
+}
+
 fn format_lineno(n: Option<u32>) -> String {
     n.map_or_else(
         || " ".repeat(DIFF_LINE_NUM_W),
@@ -835,19 +867,26 @@ pub fn render_file_diff_body(
     }
     let h = body.height as usize;
 
+    let rows = session.rows_for(diff);
+    let tab_size = ctx.diff_tab_size();
+    let ((heights, [unified_text_w, split_left_w, split_right_w]), total) = diff_scroll_layout(
+        body,
+        &rows,
+        |i| &diff.hunks[i],
+        session.soft_wrap,
+        diff.is_truncated,
+        false,
+        tab_size,
+    );
+    let max_scroll = total.saturating_sub(h);
+    ctx.record_scroll_bound(scroll_pane, h, max_scroll);
+    let scroll = session.scroll.offset().min(max_scroll);
+    let body = ctx.scrollbar(frame, body, total, scroll, scroll_pane);
     let width = body.width as usize;
     let half = width / 2;
-    let unified_text_w = width.saturating_sub(DIFF_LINE_NUM_W * 2 + 3).max(1);
-    let split_left_w = half.saturating_sub(DIFF_LINE_NUM_W + 2).max(1);
-    let split_right_w = width
-        .saturating_sub(half + 1)
-        .saturating_sub(DIFF_LINE_NUM_W + 2)
-        .max(1);
     session.record_wrap_widths(unified_text_w, split_left_w, split_right_w);
 
-    let rows = session.rows_for(diff);
     let theme = ctx.theme;
-    let tab_size = ctx.diff_tab_size();
     session.record_tab_size(tab_size);
     let horiz_scroll = if session.soft_wrap {
         0
@@ -902,14 +941,6 @@ pub fn render_file_diff_body(
     }
 
     if !session.soft_wrap {
-        let mut total = rows.len();
-        if diff.is_truncated {
-            total += 1;
-        }
-        let max_scroll = total.saturating_sub(h);
-        ctx.record_scroll_bound(scroll_pane, h, max_scroll);
-        let scroll = session.scroll.offset().min(max_scroll);
-
         for (vis_y, row_idx) in (scroll..total).take(h).enumerate() {
             let rect = Rect::new(body.x, body.y + vis_y as u16, body.width, 1);
             let (line, row_style) = match rows.get(row_idx) {
@@ -1031,26 +1062,6 @@ pub fn render_file_diff_body(
         }
         return;
     }
-
-    // Soft-wrap mode: compute visual row heights and render visible wrapped sub-rows.
-    let heights: Vec<usize> = rows
-        .iter()
-        .map(|&r| {
-            diff_row_visual_height(
-                r,
-                |hh| &diff.hunks[hh],
-                true,
-                unified_text_w,
-                split_left_w,
-                split_right_w,
-                tab_size,
-            )
-        })
-        .collect();
-    let total_vis: usize = heights.iter().sum::<usize>() + usize::from(diff.is_truncated);
-    let max_scroll = total_vis.saturating_sub(h);
-    ctx.record_scroll_bound(scroll_pane, h, max_scroll);
-    let scroll = session.scroll.offset().min(max_scroll);
 
     let mut cur_vis = 0usize;
     let mut drawn = 0usize;

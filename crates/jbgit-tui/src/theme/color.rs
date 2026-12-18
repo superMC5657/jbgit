@@ -44,7 +44,7 @@ const CUBE_LEVELS: [u8; 6] = [0, 95, 135, 175, 215, 255];
 
 /// xterm palette indices 16..=255 (the 6×6×6 cube + 24 grays). Indices 0..16
 /// are user-themable and therefore never targeted.
-fn xterm_rgb(index: u8) -> (u8, u8, u8) {
+pub(crate) fn xterm_rgb(index: u8) -> (u8, u8, u8) {
     if index >= 232 {
         let v = 8 + 10 * (index - 232);
         return (v, v, v);

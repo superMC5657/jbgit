@@ -205,7 +205,13 @@ pub(super) fn render_context_menu(
         .register(rect, z + 1, HitTarget::MenuBody { menu_depth: depth });
 
     let visible = inner.height as usize;
-    let scroll = menu_scroll(selected, visible, items.len());
+    let (inner, _, scroll) = ctx.list_scrollbar(
+        frame,
+        inner,
+        items.len(),
+        selected,
+        crate::widgets::scrollbar::ScrollTarget::Menu(depth),
+    );
     let has_icons = menu_has_icons(items);
 
     for (vis, (idx, item)) in items
@@ -219,11 +225,18 @@ pub(super) fn render_context_menu(
         if item.is_separator() {
             frame.render_widget(
                 Paragraph::new(Span::styled(
-                    format!("├{}┤", "─".repeat(inner.width as usize)),
+                    format!("├{}", "─".repeat(inner.width as usize)),
                     Style::default().fg(ctx.theme.border_splitter),
                 ))
                 .style(Style::default().bg(ctx.theme.bg_elevated)),
-                Rect::new(rect.x, y, rect.width, 1),
+                Rect::new(rect.x, y, inner.width + 1, 1),
+            );
+            frame.render_widget(
+                Paragraph::new(Span::styled(
+                    "┤",
+                    Style::default().fg(ctx.theme.border_splitter),
+                )),
+                Rect::new(rect.right() - 1, y, 1, 1),
             );
             continue;
         }

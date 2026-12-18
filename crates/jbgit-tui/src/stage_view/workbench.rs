@@ -2904,6 +2904,8 @@ impl CommitWorkbench {
                 self.editor.delete_to_line_start();
                 self.mark_draft_dirty(ctx.now);
             }
+            Action::CommitEditorScroll(delta) => self.editor.scroll_by(*delta),
+            Action::CommitEditorScrollTo(offset) => self.editor.scroll_to(*offset),
             Action::CommitEditorMove(kind) => match kind {
                 EditorMoveKind::ToVisualCell { row, col } => self.editor.place_cursor(*row, *col),
                 EditorMoveKind::Left => self.editor.move_left(),

@@ -423,6 +423,16 @@ async fn run_tui(target_path: PathBuf) -> Result<()> {
             let _ = session.write_graphics_emission(&mut std::io::stdout());
         }
 
+        let pointer_deadline = host
+            .term_guard
+            .as_ref()
+            .and_then(TerminalGuard::pointer_deadline);
+        let pointer_sleep = async {
+            match pointer_deadline {
+                Some(at) => tokio::time::sleep_until(tokio::time::Instant::from_std(at)).await,
+                None => std::future::pending::<()>().await,
+            }
+        };
         let debounce_sleep = async {
             match session.next_deadline() {
                 Some(at) => tokio::time::sleep_until(tokio::time::Instant::from_std(at)).await,
@@ -484,6 +494,9 @@ async fn run_tui(target_path: PathBuf) -> Result<()> {
                 },
                 Some(ui_input) = ui_async_rx.recv() => {
                     allow_coalesce = !session.ingest_into_batch(ui_input, Instant::now(), &mut batch_effects, &mut host, &mut report);
+                }
+                _ = pointer_sleep => {
+                    session.ingest_into_batch(SessionInput::PollPointer, Instant::now(), &mut batch_effects, &mut host, &mut report);
                 }
                 _ = debounce_sleep => {
                     session.ingest_into_batch(SessionInput::FlushPendingDetails, Instant::now(), &mut batch_effects, &mut host, &mut report);

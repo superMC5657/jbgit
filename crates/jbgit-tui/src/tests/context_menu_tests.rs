@@ -1542,6 +1542,20 @@ fn context_menu_wheel_reaches_clipped_actions_without_running_them() {
     let last = items.iter().rposition(|item| !item.is_separator()).unwrap();
     let last_item = |t: &HitTarget| matches!(t, HitTarget::MenuItem { menu_depth: 0, item_idx } if *item_idx == last);
     assert!(ts.hit_center_of(last_item).is_none());
+    let track = ts.region_of(|t| {
+        matches!(
+            t,
+            HitTarget::Scrollbar(crate::widgets::scrollbar::ScrollTarget::Menu(0), _)
+        )
+    });
+    for (y, expected) in [(track.bottom() - 1, last), (track.y, first)] {
+        ts.send_mouse(MouseEventKind::Down(MouseButton::Left), track.x, y);
+        ts.send_mouse(MouseEventKind::Up(MouseButton::Left), track.x, y);
+        let buf = ts.render(94, 18);
+        assert_eq!(top_menu(ts.state()).1, expected);
+        assert_eq!(buf[(track.x, y)].symbol(), "┃");
+        assert!(ts.take_git_ops().is_empty());
+    }
     let r = ts.region_of(|t| matches!(t, HitTarget::MenuItem { .. }));
     for _ in 0..last {
         ts.send_mouse(MouseEventKind::ScrollDown, r.x, r.y);

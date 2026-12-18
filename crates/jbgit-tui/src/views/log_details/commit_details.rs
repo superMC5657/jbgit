@@ -150,12 +150,14 @@ pub(super) fn render_commit_details(
                         .add_modifier(Modifier::BOLD),
                 )),
                 Line::from(Span::styled(
-                    ctx.t("view.log_details.loading_details"),
+                    ctx.t("view.log_details.loading_details").to_owned(),
                     Style::default().fg(ctx.theme.fg_muted),
                 )),
             ];
             let fallback_max = lines.len().saturating_sub(h);
-            frame.render_widget(Paragraph::new(lines), area);
+            let offset = details.details_scroll.offset().min(fallback_max);
+            let area = ctx.scrollbar(frame, area, lines.len(), offset, ScrollPane::LogDetails);
+            frame.render_widget(Paragraph::new(lines).scroll((offset as u16, 0)), area);
             ctx.record_scroll_bound(ScrollPane::LogDetails, h, fallback_max);
         } else {
             ctx.record_scroll_bound(ScrollPane::LogDetails, h, 0);
@@ -167,50 +169,66 @@ pub(super) fn render_commit_details(
         return;
     };
 
-    let width = area.width as usize;
-    let mut lines: Vec<Line<'static>> = Vec::new();
-    let mut hits: Vec<LineHit> = Vec::new();
-
-    if bundle.details.len() > 1 {
-        let count_s = bundle.details.len().to_string();
-        lines.push(Line::from(Span::styled(
-            ctx.t_fmt("view.log_details.commits_selected", &[("count", &count_s)]),
-            Style::default()
-                .fg(ctx.theme.fg_bright)
-                .add_modifier(Modifier::BOLD),
-        )));
-        lines.push(Line::from(""));
-        for d in &bundle.details {
-            let short = d.oid.short();
-            let subject = d.message.lines().next().unwrap_or("").to_string();
-            hits.push(LineHit {
-                line_idx: lines.len(),
-                x: 1,
-                width: short.width() as u16,
-                target: HitTarget::DetailsParent { oid: d.oid },
-            });
-            lines.push(Line::from(vec![
-                Span::styled(
-                    format!(" {short}"),
-                    Style::default().fg(ctx.theme.fg_accent_link),
-                ),
-                Span::styled(
-                    format!(" {}", truncate_to_width(&subject, width.saturating_sub(10))),
-                    Style::default().fg(ctx.theme.fg_primary),
-                ),
-            ]));
-        }
-    } else if let Some(d) = bundle.details.first() {
-        let links = state
+    let min_rows = if bundle.details.len() > 1 {
+        bundle.details.len() + 2
+    } else {
+        bundle
+            .details
+            .first()
+            .map_or(0, |d| 4 + d.message.lines().count())
+    };
+    let single_links = (bundle.details.len() == 1).then(|| {
+        state
             .log
             .commit_links
-            .details(state.repo_snapshot.as_ref(), bundle);
-        build_single_details(d, state, ctx, width, &mut lines, &mut hits, &links);
-    }
+            .details(state.repo_snapshot.as_ref(), bundle)
+    });
+    let ((lines, hits), total) =
+        crate::widgets::scrollbar::wrapped_layout(area, min_rows, |width| {
+            let mut lines: Vec<Line<'static>> = Vec::new();
+            let mut hits: Vec<LineHit> = Vec::new();
 
-    let max_scroll = lines.len().saturating_sub(h);
+            if bundle.details.len() > 1 {
+                let count_s = bundle.details.len().to_string();
+                lines.push(Line::from(Span::styled(
+                    ctx.t_fmt("view.log_details.commits_selected", &[("count", &count_s)]),
+                    Style::default()
+                        .fg(ctx.theme.fg_bright)
+                        .add_modifier(Modifier::BOLD),
+                )));
+                lines.push(Line::from(""));
+                for d in &bundle.details {
+                    let short = d.oid.short();
+                    let subject = d.message.lines().next().unwrap_or("").to_string();
+                    hits.push(LineHit {
+                        line_idx: lines.len(),
+                        x: 1,
+                        width: short.width() as u16,
+                        target: HitTarget::DetailsParent { oid: d.oid },
+                    });
+                    lines.push(Line::from(vec![
+                        Span::styled(
+                            format!(" {short}"),
+                            Style::default().fg(ctx.theme.fg_accent_link),
+                        ),
+                        Span::styled(
+                            format!(" {}", truncate_to_width(&subject, width.saturating_sub(10))),
+                            Style::default().fg(ctx.theme.fg_primary),
+                        ),
+                    ]));
+                }
+            } else if let Some(d) = bundle.details.first()
+                && let Some(links) = &single_links
+            {
+                build_single_details(d, state, ctx, width, &mut lines, &mut hits, links);
+            }
+            let total = lines.len();
+            ((lines, hits), total)
+        });
+    let max_scroll = total.saturating_sub(h);
     ctx.record_scroll_bound(ScrollPane::LogDetails, h, max_scroll);
     let scroll = details.details_scroll.offset().min(max_scroll);
+    let area = ctx.scrollbar(frame, area, total, scroll, ScrollPane::LogDetails);
     for (vis_y, idx) in (scroll..lines.len()).take(h).enumerate() {
         let rect = Rect::new(area.x, area.y + vis_y as u16, area.width, 1);
         frame.render_widget(Paragraph::new(lines[idx].clone()), rect);

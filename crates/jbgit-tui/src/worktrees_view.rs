@@ -507,6 +507,17 @@ pub fn render_worktrees_modal(
         let mut vp = ws.scroll;
         vp.ensure_visible(selected, list.len(), per_page);
         let first = vp.offset();
+        let inner = ctx.scrollbar(
+            frame,
+            Rect {
+                height: list_h,
+                ..inner
+            },
+            list.len(),
+            first,
+            ScrollPane::Worktrees,
+        );
+        let width = inner.width as usize;
         ctx.record_scroll_bound(
             ScrollPane::Worktrees,
             per_page,

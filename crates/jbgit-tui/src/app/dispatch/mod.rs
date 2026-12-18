@@ -181,9 +181,24 @@ impl AppState {
     }
 
     pub fn dispatch(&mut self, action: Action) -> Vec<Effect> {
-        if let Action::MouseMove { col, row } = action {
-            self.handle_mouse_move(col, row);
-            return Vec::new();
+        // Updating the drag anchor or viewport alone doesn't invalidate Git
+        // data. Only the accompanying selection action needs reconciliation.
+        match action {
+            Action::MouseMove { col, row } => {
+                self.handle_mouse_move(col, row);
+                return Vec::new();
+            }
+            Action::SetDragState(drag) => {
+                self.drag_state = drag;
+                self.needs_redraw = true;
+                return Vec::new();
+            }
+            Action::SetListOffset(target, offset) => {
+                self.set_list_offset(target, offset);
+                self.needs_redraw = true;
+                return Vec::new();
+            }
+            _ => {}
         }
         if matches!(
             action,
@@ -470,6 +485,7 @@ impl AppState {
                             }
                         }
                         crate::dialogs::Dialog::Message(msg) => {
+                            msg.scroll = None;
                             let norm = text.replace("\r\n", "\n").replace('\r', "\n");
                             if !norm.is_empty() {
                                 msg.insert_str(&norm);
@@ -639,10 +655,44 @@ impl AppState {
                     _ => {}
                 }
             }
+            Action::ScrollPaneTo(pane, offset) => {
+                // Use absolute positions even if several drag events precede a repaint.
+                self.scroll_pane(pane, isize::MIN);
+                self.scroll_pane(pane, offset as isize);
+            }
+            Action::ScrollMessageTo(offset) => {
+                if let Some(ModalLayer::Dialog(d)) = self.modal_stack.last_mut()
+                    && let crate::dialogs::Dialog::Message(msg) = d.as_mut()
+                {
+                    msg.scroll = Some(offset);
+                }
+            }
+            Action::ScrollConflictEditorTo(offset) => {
+                if let Some(cm) = self.modal_stack.conflict_merge_mut()
+                    && let Some(ed) = &mut cm.inline_editor
+                {
+                    ed.v_scroll = offset;
+                }
+            }
+            Action::RebaseSelectFile(idx) => {
+                if let Some(ModalLayer::Dialog(d)) = self.modal_stack.last_mut()
+                    && let crate::dialogs::Dialog::RebaseTodo(todo) = d.as_mut()
+                {
+                    let max_idx = todo
+                        .desired_details_key()
+                        .and_then(|k| self.diff_caches.details.peek(&k))
+                        .map_or(0, |b| b.changes.len().saturating_sub(1));
+                    todo.selected_file = idx.min(max_idx);
+                    self.sync_rebase_todo_preview(&mut effects);
+                }
+            }
             Action::DialogKey(key) => {
                 let i18n = self.i18n.clone();
                 let outcome = match self.modal_stack.last_mut() {
                     Some(ModalLayer::Dialog(d)) => {
+                        if let crate::dialogs::Dialog::Message(msg) = d.as_mut() {
+                            msg.scroll = None;
+                        }
                         crate::dialogs::route_dialog_key(d, &key, &i18n, &self.config.keymap)
                     }
                     _ => crate::dialogs::DialogKey::None,
@@ -855,9 +905,6 @@ impl AppState {
                     row,
                 });
             }
-            Action::SetDragState(drag) => {
-                self.drag_state = drag;
-            }
             Action::DragSplitter { col, row } => {
                 if let Some(super::DragState::Splitter {
                     splitter_id,
@@ -1046,6 +1093,11 @@ impl AppState {
                 });
             }
             Action::Resize | Action::TickSpinner => {
+                if matches!(action, Action::Resize)
+                    && matches!(self.drag_state, Some(super::DragState::Scrollbar(_)))
+                {
+                    self.drag_state = None;
+                }
                 if matches!(action, Action::TickSpinner) {
                     self.spinner_frame = self.spinner_frame.wrapping_add(1);
                     if !self.credentials.is_empty() {

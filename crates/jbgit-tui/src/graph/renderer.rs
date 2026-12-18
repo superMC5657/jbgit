@@ -284,6 +284,8 @@ pub struct GraphRenderer {
     grid: CellGridGraphBackend,
     #[cfg(feature = "graphics-protocol")]
     vector: Option<PixelVectorGraphBackend>,
+    #[cfg(feature = "graphics-protocol")]
+    scrollbars: crate::widgets::scrollbar::images::ScrollbarImages,
     emission: Vec<u8>,
 }
 
@@ -314,6 +316,8 @@ impl GraphRenderer {
             grid: CellGridGraphBackend::new(),
             #[cfg(feature = "graphics-protocol")]
             vector: None,
+            #[cfg(feature = "graphics-protocol")]
+            scrollbars: Default::default(),
             emission: Vec::new(),
         }
     }
@@ -385,6 +389,7 @@ impl GraphRenderer {
     /// Forces the next vector frame to re-rasterize and re-transmit (after the
     /// terminal was cleared or re-entered, e.g. around an external editor).
     pub fn invalidate(&mut self) {
+        self.clear_scrollbars();
         #[cfg(feature = "graphics-protocol")]
         if let Some(v) = self.vector.as_mut() {
             v.invalidate();
@@ -394,6 +399,7 @@ impl GraphRenderer {
     /// Marks Sixel/iTerm2 emission stale after a terminal resize without
     /// discarding cached raster strips or Kitty virtual placements.
     pub fn invalidate_emission(&mut self) {
+        self.clear_scrollbars();
         #[cfg(feature = "graphics-protocol")]
         if let Some(v) = self.vector.as_mut() {
             v.invalidate_emission();
@@ -418,8 +424,16 @@ impl GraphRenderer {
         if let Some(v) = self.vector.as_mut() {
             v.finish_frame(buf, terminal_area, ctx, &mut self.grid, &mut self.emission);
         }
+        #[cfg(feature = "graphics-protocol")]
+        self.scrollbars
+            .finish(buf, ctx, self.resolved(), &mut self.emission);
         #[cfg(not(feature = "graphics-protocol"))]
         let _ = (buf, terminal_area, ctx);
+    }
+
+    pub(crate) fn clear_scrollbars(&mut self) {
+        #[cfg(feature = "graphics-protocol")]
+        self.scrollbars.clear(&mut self.emission);
     }
 
     /// Writes (and clears) the queued image escape sequences.
@@ -435,9 +449,15 @@ impl GraphRenderer {
     /// Escapes that release terminal-side image memory before exit.
     pub fn shutdown_sequence(&mut self) -> Vec<u8> {
         #[cfg(feature = "graphics-protocol")]
-        if let Some(v) = self.vector.as_mut() {
-            return v.shutdown_sequence();
+        {
+            let mut out = Vec::new();
+            self.scrollbars.clear(&mut out);
+            if let Some(v) = self.vector.as_mut() {
+                out.extend(v.shutdown_sequence());
+            }
+            out
         }
+        #[cfg(not(feature = "graphics-protocol"))]
         Vec::new()
     }
 }

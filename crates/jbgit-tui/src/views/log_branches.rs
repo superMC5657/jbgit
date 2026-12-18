@@ -12,9 +12,7 @@ use unicode_width::UnicodeWidthStr;
 use crate::app::{AppState, RenderContext};
 use crate::hit_test::{BranchesToolbarButton, HitTarget};
 use crate::log_view::FilterField;
-use crate::views::{
-    fit_left_right_spans, list_viewport, render_pane_frame, row_background, truncate_to_width,
-};
+use crate::views::{fit_left_right_spans, render_pane_frame, row_background, truncate_to_width};
 
 /// Collapsed pane: a 2-column clickable stripe (`ExpandStripeButton`).
 pub fn render_branches_stripe(frame: &mut Frame<'_>, area: Rect, ctx: &mut RenderContext<'_>) {
@@ -227,7 +225,13 @@ pub fn render_branches_pane(
     let focused = ctx.focused_pane == PaneId::LogBranchesTree;
     let glyphs = ctx.glyph_mode.symbols();
     let visible_h = list_area.height as usize;
-    let (selected, offset) = list_viewport(pane.rows.len(), pane.selected, visible_h);
+    let (list_area, selected, offset) = ctx.list_scrollbar(
+        frame,
+        list_area,
+        pane.rows.len(),
+        pane.selected,
+        crate::widgets::scrollbar::ScrollTarget::Branches,
+    );
     let filter_names = &state.log.filter.spec.branch.include;
 
     for (vis_y, row_idx) in (offset..pane.rows.len()).take(visible_h).enumerate() {

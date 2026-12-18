@@ -1363,6 +1363,37 @@ mod app_level {
 
     #[test]
     fn context_menu_and_branches_popup_are_never_covered_by_sixel_tracks() {
+        use crate::widgets::scrollbar::ScrollTarget;
+
+        // Only the overlay's own scrollbar may emit an image. Check its
+        // position and raster extent, then compare every other cell to the
+        // grid reference, including the graph behind the overlay.
+        fn assert_overlay(state: &mut AppState, mut buf: Buffer, out: &[u8], target: ScrollTarget) {
+            let track = state.hit_registry.scrollbar(target).map(|bar| bar.track);
+            let reference = draw_grid(state, buf.area.width, buf.area.height);
+            if let Some(track) = track {
+                assert_eq!(count(out, b"\x1bP"), 1);
+                let header = format!(
+                    "\x1b7\x1b[{};{}H\x1bP0;1;0q\"1;1;{};{}#",
+                    track.y + 1,
+                    track.x + 1,
+                    CELL.width,
+                    track.height * CELL.height
+                );
+                assert!(
+                    out.starts_with(header.as_bytes()),
+                    "unexpected Sixel placement"
+                );
+                for y in track.y..track.bottom() {
+                    assert_eq!(buf[(track.x, y)].fg, OVERLAY_MARKER_FG);
+                    buf[(track.x, y)] = reference[(track.x, y)].clone();
+                }
+            } else {
+                assert!(out.is_empty(), "no bitmap may cover the overlay");
+            }
+            assert_eq!(buf, reference);
+        }
+
         let (w, h) = (90u16, 24u16);
         let mut state = state();
         state.log.graph_renderer = GraphRenderer::new(
@@ -1389,8 +1420,7 @@ mod app_level {
             Some(ModalLayer::ContextMenu { .. })
         ));
         let (buf, out) = draw(&mut state, w, h);
-        assert!(out.is_empty(), "no bitmap may be drawn over the open menu");
-        assert_eq!(buf, draw_grid(&mut state, w, h), "menu frame == grid frame");
+        assert_overlay(&mut state, buf, &out, ScrollTarget::Menu(0));
 
         // Closing the menu brings the image straight back.
         key(&mut state, KeyCode::Esc, KeyModifiers::NONE);
@@ -1405,13 +1435,11 @@ mod app_level {
             Some(ModalLayer::BranchesPopup { .. })
         ));
         let (buf, out) = draw(&mut state, w, h);
-        let reference = draw_grid(&mut state, w, h);
         let covered = graph
             .iter()
             .any(|&(x, y)| buf[(x, y)].fg != OVERLAY_MARKER_FG);
         assert!(covered, "fixture: the popup overlaps the graph column");
-        assert!(out.is_empty(), "popup overlaps the graph: no bitmap");
-        assert_eq!(buf, reference);
+        assert_overlay(&mut state, buf, &out, ScrollTarget::Popup);
     }
 
     fn renderer_submenu(items: &[ContextMenuItem]) -> &[ContextMenuItem] {

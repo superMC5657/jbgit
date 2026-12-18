@@ -13,6 +13,12 @@ use crossterm::terminal::{
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 
+mod native;
+mod pointer;
+
+use crate::graph::renderer::CellPixelSize;
+
+static SGR_PIXELS: AtomicBool = AtomicBool::new(false);
 static KEYBOARD_ENHANCED: AtomicBool = AtomicBool::new(false);
 static TERMINAL_ACTIVE: AtomicBool = AtomicBool::new(false);
 
@@ -20,9 +26,35 @@ pub type TuiTerminal = Terminal<CrosstermBackend<Stdout>>;
 
 pub struct TerminalGuard {
     terminal: TuiTerminal,
+    pub(crate) pointer: pointer::Input,
 }
 
 impl TerminalGuard {
+    pub fn pointer_deadline(&self) -> Option<std::time::Instant> {
+        self.pointer.deadline()
+    }
+
+    pub(crate) fn configure_pointer(&mut self) {
+        let cell = crossterm::terminal::window_size()
+            .ok()
+            .and_then(|w| CellPixelSize::from_window(w.columns, w.rows, w.width, w.height));
+        let mode = pointer::Mode::detect(cell);
+        let pixels = matches!(mode, pointer::Mode::Sgr(_));
+        if SGR_PIXELS.load(Ordering::SeqCst) != pixels {
+            let seq: &[u8] = if pixels {
+                b"\x1b[?1016h"
+            } else {
+                b"\x1b[?1016l\x1b[?1006h"
+            };
+            let mut out = io::stdout().lock();
+            if out.write_all(seq).and_then(|()| out.flush()).is_err() {
+                return;
+            }
+            SGR_PIXELS.store(pixels, Ordering::SeqCst);
+        }
+        self.pointer = pointer::Input::new(mode, cell);
+    }
+
     pub fn enter() -> io::Result<Self> {
         install_panic_hook();
 
@@ -49,7 +81,12 @@ impl TerminalGuard {
         let mut terminal = Terminal::new(backend)?;
         terminal.clear()?;
 
-        Ok(Self { terminal })
+        let mut guard = Self {
+            terminal,
+            pointer: pointer::Input::new(pointer::Mode::Cells, None),
+        };
+        guard.configure_pointer();
+        Ok(guard)
     }
 
     pub fn terminal_mut(&mut self) -> &mut TuiTerminal {
@@ -70,6 +107,9 @@ pub fn restore_terminal() {
     }
 
     let mut stdout = io::stdout();
+    if SGR_PIXELS.swap(false, Ordering::SeqCst) {
+        let _ = stdout.write_all(b"\x1b[?1016l");
+    }
     if KEYBOARD_ENHANCED.swap(false, Ordering::SeqCst) {
         let _ = execute!(stdout, PopKeyboardEnhancementFlags);
     }

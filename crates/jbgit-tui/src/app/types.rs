@@ -37,7 +37,7 @@ pub fn apply_scroll_delta(current: usize, delta: isize, max_scroll: usize) -> us
 }
 
 /// Identifies each bounded scrollable viewport rendered in a frame.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ScrollPane {
     ConsoleOutput,
     LogDiff,
@@ -65,6 +65,7 @@ pub enum ScrollPane {
     CommitMessageModal,
     ReflogDiff,
     BranchCleanup,
+    ConflictEditor,
 }
 
 pub struct RenderContext<'a> {
@@ -75,6 +76,9 @@ pub struct RenderContext<'a> {
     pub focused_pane: PaneId,
     pub hover_target: Option<&'a HitTarget>,
     pub dragging_splitter: Option<SplitterId>,
+    pub scrollbar_drag: Option<&'a crate::widgets::scrollbar::ScrollbarDrag>,
+    pub list_offsets:
+        Option<&'a rustc_hash::FxHashMap<crate::widgets::scrollbar::ScrollTarget, usize>>,
     /// Graph backend selector; `None` renders with a plain [`crate::graph::CellGridGraphBackend`].
     pub graph_renderer: Option<&'a mut crate::graph::GraphRenderer>,
     pub i18n: Option<&'a crate::i18n::I18n>,
@@ -100,6 +104,8 @@ impl<'a> RenderContext<'a> {
             focused_pane: PaneId::LogCommitTable,
             hover_target: None,
             dragging_splitter: None,
+            scrollbar_drag: None,
+            list_offsets: None,
             graph_renderer: None,
             i18n: None,
             config: None,
@@ -124,6 +130,8 @@ impl<'a> RenderContext<'a> {
             focused_pane: self.focused_pane,
             hover_target: self.hover_target,
             dragging_splitter: self.dragging_splitter,
+            scrollbar_drag: self.scrollbar_drag,
+            list_offsets: self.list_offsets,
             graph_renderer: None,
             i18n: self.i18n,
             config: self.config,
@@ -726,6 +734,7 @@ impl ConflictQueueState {
 
 #[derive(Debug, Clone, Copy)]
 pub enum DragState {
+    Scrollbar(crate::widgets::scrollbar::ScrollbarDrag),
     Splitter {
         splitter_id: SplitterId,
         axis: SplitAxis,

@@ -48,6 +48,7 @@ pub struct AppState {
     // ── Crate-internal coordination state ──
     pub(crate) splitter_containers: FxHashMap<SplitterId, (SplitAxis, Rect)>,
     pub(crate) drag_state: Option<DragState>,
+    pub(crate) list_offsets: FxHashMap<crate::widgets::scrollbar::ScrollTarget, usize>,
     pub(crate) last_click: Option<ClickRecord>,
     pub(crate) hover_pos: Option<(u16, u16)>,
     pub(crate) hover_target: Option<HitTarget>,
@@ -226,6 +227,7 @@ impl AppState {
             modal_stack: ModalStack::new(),
             hit_registry: HitTestRegistry::new(),
             drag_state: None,
+            list_offsets: FxHashMap::default(),
             last_click: None,
             hover_pos: None,
             hover_target: None,
@@ -410,6 +412,43 @@ impl AppState {
         self.console.half_page_step()
     }
 
+    pub(super) fn set_list_offset(
+        &mut self,
+        target: crate::widgets::scrollbar::ScrollTarget,
+        offset: usize,
+    ) {
+        use crate::widgets::scrollbar::ScrollTarget;
+        let stack = &mut self.modal_stack;
+        let viewport = match target {
+            ScrollTarget::Log => {
+                self.log.graph.scroll_offset = offset;
+                return;
+            }
+            ScrollTarget::Pane(pane) => match pane {
+                ScrollPane::TreeBrowserList => stack.tree_browser_mut().map(|s| &mut s.scroll),
+                ScrollPane::TreeBrowserSearch => {
+                    stack.tree_browser_mut().map(|s| &mut s.search_scroll)
+                }
+                ScrollPane::PushCommits => stack.push_dialog_mut().map(|s| &mut s.commit_scroll),
+                ScrollPane::PushFiles => stack.push_dialog_mut().map(|s| &mut s.file_scroll),
+                ScrollPane::ConflictQueue => stack.conflict_queue_mut().map(|s| &mut s.scroll),
+                ScrollPane::BranchCleanup => stack.branch_cleanup_mut().map(|s| &mut s.scroll),
+                ScrollPane::ApplyPatch => stack.apply_patch_mut().map(|s| &mut s.scroll),
+                ScrollPane::Worktrees => stack.worktrees_mut().map(|s| &mut s.scroll),
+                ScrollPane::Remotes => stack.remotes_mut().map(|s| &mut s.scroll),
+                ScrollPane::RepoSwitcher => stack.repo_switcher_mut().map(|s| &mut s.scroll),
+                _ => None,
+            },
+            _ => {
+                self.list_offsets.insert(target, offset);
+                return;
+            }
+        };
+        if let Some(scroll) = viewport {
+            scroll.set_offset(offset);
+        }
+    }
+
     /// Scrolls `pane` by signed `delta`, clamped to its bound or fallback upper bound.
     pub fn scroll_pane(&mut self, pane: ScrollPane, delta: isize) {
         match pane {
@@ -546,6 +585,14 @@ impl AppState {
                 if let Some(bc) = self.modal_stack.branch_cleanup_mut() {
                     let fallback = bc.rows.len().saturating_sub(1);
                     bc.scroll.scroll_by(delta, fallback);
+                }
+            }
+            ScrollPane::ConflictEditor => {
+                if let Some(cm) = self.modal_stack.conflict_merge_mut()
+                    && let Some(ed) = &mut cm.inline_editor
+                {
+                    let fallback = ed.lines.len().saturating_sub(1);
+                    ed.v_scroll = super::apply_scroll_delta(ed.v_scroll, delta, fallback);
                 }
             }
             ScrollPane::TreeBrowserList
@@ -702,6 +749,13 @@ impl AppState {
                         bc.scroll.bind_bound(viewport_h, max_scroll);
                     }
                 }
+                ScrollPane::ConflictEditor => {
+                    if let Some(cm) = self.modal_stack.conflict_merge_mut()
+                        && let Some(ed) = &mut cm.inline_editor
+                    {
+                        ed.v_scroll = ed.v_scroll.min(max_scroll);
+                    }
+                }
                 ScrollPane::Remotes => {
                     let total = self.repo_snapshot.as_deref().map_or(0, |s| s.remotes.len());
                     if let Some(rs) = self.modal_stack.remotes_mut() {
@@ -754,6 +808,10 @@ impl AppState {
             .pending_key_at
             .map(|t| t + crate::keymap::KEY_CHORD_WINDOW);
         [
+            match self.drag_state {
+                Some(DragState::Scrollbar(drag)) => drag.motion.map(|motion| motion.due),
+                _ => None,
+            },
             self.log.next_deadline(),
             self.stage_workbench.next_deadline(),
             self.modal_stack
@@ -837,6 +895,13 @@ impl AppState {
     }
 
     pub fn flush_pending_at(&mut self, now: Instant, effects: &mut Vec<Effect>) {
+        if let Some(DragState::Scrollbar(drag)) = self.drag_state
+            && drag.motion.is_some_and(|motion| motion.due <= now)
+        {
+            for action in drag.advance(self, now) {
+                effects.extend(self.dispatch(action));
+            }
+        }
         if self
             .pending_key_at
             .is_some_and(|t| now.saturating_duration_since(t) >= crate::keymap::KEY_CHORD_WINDOW)

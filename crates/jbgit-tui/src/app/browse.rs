@@ -196,6 +196,11 @@ impl AppState {
                     s.select_row(*idx);
                 }
             }
+            ApplyPatchAction::SelectPreserveFocus(idx) => {
+                if let Some(s) = self.modal_stack.apply_patch_mut() {
+                    s.select_row_preserve_focus(*idx);
+                }
+            }
             ApplyPatchAction::ToggleFile(idx) => {
                 if let Some(s) = self.modal_stack.apply_patch_mut()
                     && s.toggle_file_checked(*idx)

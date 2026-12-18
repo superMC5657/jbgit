@@ -807,6 +807,7 @@ pub enum MessageIntent {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MessageDialog {
+    pub scroll: Option<usize>,
     pub title: String,
     pub text: String,
     /// Cursor position as a Unicode scalar (`char`) index into `text`.
@@ -819,6 +820,7 @@ impl MessageDialog {
     pub fn new(title: impl Into<String>, text: String, intent: MessageIntent) -> Self {
         let cursor = text.chars().count();
         Self {
+            scroll: None,
             title: title.into(),
             text,
             cursor,

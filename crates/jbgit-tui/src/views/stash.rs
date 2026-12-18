@@ -16,7 +16,7 @@ use crate::views::log_details::{
     ChangesBrowserProps, DiffHost, DiffPreviewProps, render_changes_browser, render_diff_preview,
 };
 use crate::views::{
-    fit_left_right_spans, list_viewport, render_pane_frame, render_splitter_divider, row_background,
+    fit_left_right_spans, render_pane_frame, render_splitter_divider, row_background,
 };
 
 pub fn render_stash_tab(
@@ -127,7 +127,13 @@ fn render_stash_list(
         return;
     }
     let focused = ctx.focused_pane == PaneId::StashList;
-    let (sel, offset) = list_viewport(stashes.len(), state.stash.selected(), list.height as usize);
+    let (list, sel, offset) = ctx.list_scrollbar(
+        frame,
+        list,
+        stashes.len(),
+        state.stash.selected(),
+        crate::widgets::scrollbar::ScrollTarget::Stashes,
+    );
     let now = chrono::Local::now().timestamp();
     for (vis, (i, s)) in stashes
         .iter()

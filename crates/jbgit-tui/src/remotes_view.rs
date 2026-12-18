@@ -277,6 +277,17 @@ pub fn render_remotes_modal(
         let mut vp = rs.scroll;
         vp.ensure_visible(selected, list.len(), per_page);
         let first = vp.offset();
+        let inner = ctx.scrollbar(
+            frame,
+            Rect {
+                height: list_h,
+                ..inner
+            },
+            list.len(),
+            first,
+            ScrollPane::Remotes,
+        );
+        let w = inner.width as usize;
         ctx.record_scroll_bound(
             ScrollPane::Remotes,
             per_page,

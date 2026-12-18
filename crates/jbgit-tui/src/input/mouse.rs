@@ -17,7 +17,9 @@ pub(crate) fn route_mouse(mouse: MouseEvent, state: &AppState) -> Vec<Action> {
     match mouse.kind {
         MouseEventKind::Drag(MouseButton::Left) => route_mouse_drag(col, row, state),
         MouseEventKind::Up(MouseButton::Left) => {
-            if state.drag_state.is_some() {
+            if let Some(DragState::Scrollbar(drag)) = state.drag_state {
+                drag.release(state, row)
+            } else if state.drag_state.is_some() {
                 vec![Action::SetDragState(None)]
             } else {
                 Vec::new()
@@ -42,6 +44,7 @@ pub(crate) fn route_mouse(mouse: MouseEvent, state: &AppState) -> Vec<Action> {
 
 fn route_mouse_drag(col: u16, row: u16, state: &AppState) -> Vec<Action> {
     match state.drag_state {
+        Some(DragState::Scrollbar(drag)) => drag.move_to(state, row),
         Some(DragState::Splitter { .. }) => vec![Action::DragSplitter { col, row }],
         Some(DragState::LogSelection) => {
             if let Some(region) = state.hit_registry.hit_test(col, row) {
@@ -64,10 +67,86 @@ fn route_mouse_drag(col: u16, row: u16, state: &AppState) -> Vec<Action> {
 }
 
 fn route_mouse_scroll(col: u16, row: u16, delta: isize, state: &AppState) -> Vec<Action> {
+    use crate::app::ScrollPane as P;
+    use crate::hit_test::HitTarget::Scrollbar as Bar;
+    use crate::widgets::scrollbar::ScrollTarget as T;
+    let wheel = |target, mut actions: Vec<Action>| {
+        if !actions.is_empty()
+            && let Some(bar) = state.hit_registry.scrollbar(target)
+        {
+            let offset = super::scrollbar::live_offset(state, target).unwrap_or(bar.offset);
+            let next = offset
+                .saturating_add_signed(delta.signum())
+                .min(bar.max_scroll);
+            if next != offset {
+                actions.insert(0, Action::SetListOffset(target, next));
+            }
+        }
+        actions
+    };
     // Route wheel to panel under cursor, NOT necessarily keyboard-focused pane!
     if let Some(region) = state.hit_registry.hit_test(col, row) {
         match &region.target {
-            HitTarget::MenuItem { menu_depth, .. } | HitTarget::MenuBody { menu_depth } => {
+            Bar(T::Pane(P::CommitMessageModal), _) => {
+                return vec![Action::ScrollCommitMessageModal(delta)];
+            }
+            Bar(T::Pane(P::RebaseDiff), _) => return vec![Action::ScrollRebaseDiff(delta)],
+            Bar(T::Links, _) | HitTarget::CommitLinkRow(_) => {
+                return wheel(T::Links, vec![Action::MoveCommitLink(delta.signum())]);
+            }
+            Bar(T::Completion, _) | HitTarget::PushCompletionItem(_) => {
+                return wheel(
+                    T::Completion,
+                    vec![Action::PushEditTargetMoveCompletion(delta.signum())],
+                );
+            }
+            Bar(T::RemotePicker, _) | HitTarget::PushRemoteOption(_) => {
+                return wheel(
+                    T::RemotePicker,
+                    vec![Action::PushMoveRemotePicker(delta.signum())],
+                );
+            }
+            Bar(T::RebaseEntries, _) => {
+                let key = KeyEvent::new(
+                    if delta > 0 {
+                        KeyCode::Down
+                    } else {
+                        KeyCode::Up
+                    },
+                    KeyModifiers::NONE,
+                );
+                return wheel(T::RebaseEntries, vec![Action::DialogKey(key)]);
+            }
+            Bar(T::RebaseFiles, _) | HitTarget::ScrollBody(T::RebaseFiles, _) => {
+                if let Some(crate::app::ModalLayer::Dialog(d)) = state.modal_stack.last()
+                    && let crate::dialogs::Dialog::RebaseTodo(todo) = d.as_ref()
+                {
+                    let max_idx = todo
+                        .desired_details_key()
+                        .and_then(|k| state.diff_caches.details.peek(&k))
+                        .map_or(0, |b| b.changes.len().saturating_sub(1));
+                    let step = delta / 3;
+                    let next = (todo.selected_file.min(max_idx) as isize + step)
+                        .clamp(0, max_idx as isize) as usize;
+                    return wheel(T::RebaseFiles, vec![Action::RebaseSelectFile(next)]);
+                }
+                return Vec::new();
+            }
+            Bar(target @ (T::Message | T::ConflictEditor), bar)
+            | HitTarget::ScrollBody(target @ (T::Message | T::ConflictEditor), bar) => {
+                let cap = bar.page.saturating_sub(1).max(1) as isize;
+                let step = delta.clamp(-cap, cap);
+                let base = super::scrollbar::live_offset(state, *target).unwrap_or(bar.offset);
+                return super::scrollbar::jump(
+                    state,
+                    *target,
+                    *bar,
+                    base.saturating_add_signed(step).min(bar.max_scroll),
+                );
+            }
+            Bar(T::Menu(menu_depth), _)
+            | HitTarget::MenuItem { menu_depth, .. }
+            | HitTarget::MenuBody { menu_depth } => {
                 let Some(crate::app::ModalLayer::ContextMenu {
                     items,
                     selected,
@@ -84,39 +163,55 @@ fn route_mouse_scroll(col: u16, row: u16, delta: isize, state: &AppState) -> Vec
                 let idx = crate::nav::step_selectable(items, *selected, delta, false, |i| {
                     !i.is_separator()
                 });
-                return vec![Action::ContextMenuSetSelected { depth: *depth, idx }];
+                return wheel(
+                    T::Menu(*depth),
+                    vec![Action::ContextMenuSetSelected { depth: *depth, idx }],
+                );
             }
-            HitTarget::TreeBrowserRow(_) => {
-                return vec![Action::TreeBrowser(
-                    crate::tree_browser::TreeBrowserAction::Move(delta / 3),
-                )];
+            Bar(T::Pane(P::TreeBrowserList), _) | HitTarget::TreeBrowserRow(_) => {
+                return wheel(
+                    T::Pane(P::TreeBrowserList),
+                    vec![Action::TreeBrowser(
+                        crate::tree_browser::TreeBrowserAction::ScrollList(delta / 3),
+                    )],
+                );
             }
-            HitTarget::TreeBrowserPreview => {
+            Bar(T::Pane(P::TreeBrowserPreview), _) | HitTarget::TreeBrowserPreview => {
                 return vec![Action::TreeBrowser(
                     crate::tree_browser::TreeBrowserAction::ScrollPreview(delta),
                 )];
             }
-            HitTarget::TreeBrowserSearchRow(_) => {
-                return vec![Action::TreeBrowser(
-                    crate::tree_browser::TreeBrowserAction::SearchMove(delta / 3),
-                )];
+            Bar(T::Pane(P::TreeBrowserSearch), _) | HitTarget::TreeBrowserSearchRow(_) => {
+                return wheel(
+                    T::Pane(P::TreeBrowserSearch),
+                    vec![Action::TreeBrowser(
+                        crate::tree_browser::TreeBrowserAction::SearchMove(delta / 3),
+                    )],
+                );
             }
-            HitTarget::ApplyPatchFileRow(_) | HitTarget::ApplyPatchFileCheck(_) => {
-                return vec![Action::ApplyPatch(
-                    crate::patch_view::ApplyPatchAction::Move(delta / 3),
-                )];
+            Bar(T::Pane(P::ApplyPatch), _)
+            | HitTarget::ApplyPatchFileRow(_)
+            | HitTarget::ApplyPatchFileCheck(_) => {
+                return wheel(
+                    T::Pane(P::ApplyPatch),
+                    vec![Action::ApplyPatch(
+                        crate::patch_view::ApplyPatchAction::Move(delta / 3),
+                    )],
+                );
             }
-            HitTarget::ApplyPatchPreview => {
+            Bar(T::Pane(P::ApplyPatchPreview), _) | HitTarget::ApplyPatchPreview => {
                 return vec![Action::ApplyPatch(
                     crate::patch_view::ApplyPatchAction::ScrollPreview(delta),
                 )];
             }
-            HitTarget::BranchTreeNode { .. }
+            Bar(T::Branches, _)
+            | HitTarget::BranchTreeNode { .. }
             | HitTarget::BranchTreeToggle { .. }
             | HitTarget::Pane(PaneId::LogBranchesTree) => {
-                return vec![Action::ScrollBranches(delta / 3)];
+                return wheel(T::Branches, vec![Action::ScrollBranches(delta / 3)]);
             }
-            HitTarget::CommitTableRow { .. }
+            Bar(T::Log, _)
+            | HitTarget::CommitTableRow { .. }
             | HitTarget::CommitSignatureCell { .. }
             | HitTarget::LogShallowUnshallow
             | HitTarget::LogChangesHint
@@ -125,14 +220,19 @@ fn route_mouse_scroll(col: u16, row: u16, delta: isize, state: &AppState) -> Vec
             | HitTarget::CommitRefPill { .. }
             | HitTarget::CommitRefOverflow { .. }
             | HitTarget::Pane(PaneId::LogCommitTable) => {
-                return vec![Action::ScrollLog(delta / 3)];
+                return wheel(T::Log, vec![Action::ScrollLog(delta / 3)]);
             }
-            HitTarget::LogChangeRow { .. }
+            Bar(T::Changes, _)
+            | HitTarget::LogChangeRow { .. }
             | HitTarget::ChangesToolbar(_)
             | HitTarget::Pane(PaneId::LogChangesTree) => {
-                return vec![Action::ChangesMove(ChangesHost::Log, delta / 3)];
+                return wheel(
+                    T::Changes,
+                    vec![Action::ChangesMove(ChangesHost::Log, delta / 3)],
+                );
             }
-            HitTarget::DiffArea
+            Bar(T::Pane(P::LogDiff | P::StageDiff), _)
+            | HitTarget::DiffArea
             | HitTarget::StageDiffLine { .. }
             | HitTarget::StageDiffGutter { .. }
             | HitTarget::Pane(PaneId::CommitDiffPreview) => {
@@ -142,82 +242,127 @@ fn route_mouse_scroll(col: u16, row: u16, delta: isize, state: &AppState) -> Vec
                     Action::DiffScroll(DiffScope::Log, delta)
                 }];
             }
-            HitTarget::DetailsArea
+            Bar(T::Pane(P::LogDetails), _)
+            | HitTarget::DetailsArea
             | HitTarget::DetailsHash { .. }
             | HitTarget::DetailsParent { .. }
-            | HitTarget::DetailsCommitHash { .. }
-            | HitTarget::Pane(PaneId::LogDetailsDiff) => {
+            | HitTarget::DetailsCommitHash { .. } => {
+                return vec![Action::ScrollDetails(delta)];
+            }
+            HitTarget::Pane(PaneId::LogDetailsDiff) => {
                 return vec![if state.log_diff_is_visible() {
                     Action::DiffScroll(DiffScope::Log, delta)
                 } else {
                     Action::ScrollDetails(delta)
                 }];
             }
-            HitTarget::ConsoleCommandRow { .. } | HitTarget::Pane(PaneId::ConsoleCommandList) => {
-                return vec![Action::ScrollConsoleList(delta / 3)];
+            Bar(T::Commands, _)
+            | HitTarget::ConsoleCommandRow { .. }
+            | HitTarget::Pane(PaneId::ConsoleCommandList) => {
+                return wheel(T::Commands, vec![Action::ScrollConsoleList(delta / 3)]);
             }
-            HitTarget::ConsoleOutputArea | HitTarget::Pane(PaneId::ConsoleOutputDetail) => {
+            Bar(T::Pane(P::ConsoleOutput), _)
+            | HitTarget::ConsoleOutputArea
+            | HitTarget::Pane(PaneId::ConsoleOutputDetail) => {
                 return vec![Action::ScrollConsoleOutput(delta)];
             }
-            HitTarget::ChangesTreeNode { .. } | HitTarget::Pane(PaneId::CommitChangesTree) => {
-                return vec![Action::ScrollCommitStage(delta / 3)];
+            Bar(T::CommitEditor, _)
+            | HitTarget::CommitEditorArea
+            | HitTarget::CommitEditorLine { .. }
+            | HitTarget::Pane(PaneId::CommitMessageEditor) => {
+                return vec![Action::CommitEditorScroll(delta)];
             }
-            HitTarget::StashRow(_) | HitTarget::Pane(PaneId::StashList) => {
-                return vec![Action::StashMove(delta / 3)];
+            Bar(T::Stage, _)
+            | HitTarget::ChangesTreeNode { .. }
+            | HitTarget::Pane(PaneId::CommitChangesTree) => {
+                return wheel(T::Stage, vec![Action::ScrollCommitStage(delta / 3)]);
             }
-            HitTarget::StashChangeRow(_) | HitTarget::StashChangesToolbar(_) => {
-                return vec![Action::ChangesMove(ChangesHost::Stash, delta / 3)];
+            Bar(T::Stashes, _) | HitTarget::StashRow(_) | HitTarget::Pane(PaneId::StashList) => {
+                return wheel(T::Stashes, vec![Action::StashMove(delta / 3)]);
             }
-            HitTarget::Pane(PaneId::StashDiffPreview) => {
+            Bar(T::StashChanges, _)
+            | HitTarget::StashChangeRow(_)
+            | HitTarget::StashChangesToolbar(_) => {
+                return wheel(
+                    T::StashChanges,
+                    vec![Action::ChangesMove(ChangesHost::Stash, delta / 3)],
+                );
+            }
+            Bar(T::Pane(P::StashDiff), _) | HitTarget::Pane(PaneId::StashDiffPreview) => {
                 return vec![Action::DiffScroll(DiffScope::Stash, delta)];
             }
-            HitTarget::FileHistoryRow { .. } | HitTarget::FileHistoryListArea => {
-                return vec![Action::FileHistoryMove {
-                    delta: delta / 3,
-                    extend: false,
-                }];
+            Bar(T::History, _)
+            | HitTarget::FileHistoryRow { .. }
+            | HitTarget::FileHistoryListArea => {
+                return wheel(
+                    T::History,
+                    vec![Action::FileHistoryMove {
+                        delta: delta / 3,
+                        extend: false,
+                    }],
+                );
             }
-            HitTarget::FileHistoryAffectedFileRow { .. } => {
-                return vec![Action::FileHistoryAffectedMove(delta / 3)];
+            Bar(T::Affected, _) | HitTarget::FileHistoryAffectedFileRow { .. } => {
+                return wheel(
+                    T::Affected,
+                    vec![Action::FileHistoryAffectedMove(delta / 3)],
+                );
             }
-            HitTarget::FileHistoryBlobArea => {
+            Bar(T::Pane(P::FileHistoryBlob), _) | HitTarget::FileHistoryBlobArea => {
                 return vec![Action::FileHistoryBlobScroll(delta)];
             }
-            HitTarget::FileHistoryDiffArea => {
+            Bar(T::Pane(P::FileHistoryDiff), _) | HitTarget::FileHistoryDiffArea => {
                 return vec![Action::DiffScroll(DiffScope::FileHistory, delta)];
             }
-            HitTarget::ReflogRow { .. } | HitTarget::ReflogListArea => {
-                return vec![Action::ReflogMove(delta / 3)];
+            Bar(T::Reflog, _) | HitTarget::ReflogRow { .. } | HitTarget::ReflogListArea => {
+                return wheel(T::Reflog, vec![Action::ReflogMove(delta / 3)]);
             }
-            HitTarget::ReflogChangeRow { .. } | HitTarget::ReflogChangesArea => {
-                return vec![Action::ReflogChangesMove(delta / 3)];
+            Bar(T::ReflogChanges, _)
+            | HitTarget::ReflogChangeRow { .. }
+            | HitTarget::ReflogChangesArea => {
+                return wheel(T::ReflogChanges, vec![Action::ReflogChangesMove(delta / 3)]);
             }
-            HitTarget::ReflogDiffArea => {
+            Bar(T::Pane(P::ReflogDiff), _) | HitTarget::ReflogDiffArea => {
                 return vec![Action::ReflogDiffScroll(delta)];
             }
-            HitTarget::AnnotateLine { .. } | HitTarget::AnnotateArea => {
+            Bar(T::Pane(P::Annotate), _)
+            | HitTarget::AnnotateLine { .. }
+            | HitTarget::AnnotateArea => {
                 return vec![Action::AnnotateScroll(delta)];
             }
-            HitTarget::AnnotateDiffArea => {
+            Bar(T::Pane(P::AnnotateDiff), _) | HitTarget::AnnotateDiffArea => {
                 return vec![Action::DiffScroll(DiffScope::Annotate, delta)];
             }
-            HitTarget::PushCommitRow(_) | HitTarget::PushCommitListArea => {
-                return vec![Action::PushMoveCommit(delta / 3)];
+            Bar(T::Pane(P::PushCommits), _)
+            | HitTarget::PushCommitRow(_)
+            | HitTarget::PushCommitListArea => {
+                return wheel(
+                    T::Pane(P::PushCommits),
+                    vec![Action::PushMoveCommit(delta / 3)],
+                );
             }
-            HitTarget::PushFileRow(_) | HitTarget::PushFileListArea => {
-                return vec![Action::PushMoveFile(delta / 3)];
+            Bar(T::Pane(P::PushFiles), _)
+            | HitTarget::PushFileRow(_)
+            | HitTarget::PushFileListArea => {
+                return wheel(T::Pane(P::PushFiles), vec![Action::PushMoveFile(delta / 3)]);
             }
-            HitTarget::PushDiffArea => {
+            Bar(T::Pane(P::PushDiff), _) | HitTarget::PushDiffArea => {
                 return vec![Action::DiffScroll(DiffScope::Push, delta)];
             }
-            HitTarget::ConflictQueueRow(_) => {
-                return vec![Action::ConflictQueueMove(delta / 3)];
+            Bar(T::Pane(P::ConflictQueue), _) | HitTarget::ConflictQueueRow(_) => {
+                return wheel(
+                    T::Pane(P::ConflictQueue),
+                    vec![Action::ConflictQueueMove(delta / 3)],
+                );
             }
-            HitTarget::ConflictMergeBlock(_) => {
+            Bar(T::Pane(P::ConflictMerge), _) | HitTarget::ConflictMergeBlock(_) => {
                 return vec![Action::ConflictScroll(delta)];
             }
-            HitTarget::BranchCleanupRow(_) => {
-                return vec![Action::BranchCleanupMove(delta / 3)];
+            Bar(T::Pane(P::BranchCleanup), _) | HitTarget::BranchCleanupRow(_) => {
+                return wheel(
+                    T::Pane(P::BranchCleanup),
+                    vec![Action::BranchCleanupMove(delta / 3)],
+                );
             }
             HitTarget::BranchPopupRow(_) | HitTarget::BranchPopupStar(_) => {
                 let key = KeyEvent::new(
@@ -228,7 +373,10 @@ fn route_mouse_scroll(col: u16, row: u16, delta: isize, state: &AppState) -> Vec
                     },
                     KeyModifiers::NONE,
                 );
-                return crate::branches_popup::route_branches_popup_key(&key, state);
+                return wheel(
+                    T::Popup,
+                    crate::branches_popup::route_branches_popup_key(&key, state),
+                );
             }
             HitTarget::FilterEditorRow(_) => {
                 if let Some(top @ crate::app::ModalLayer::FilterEditor { .. }) =
@@ -241,10 +389,10 @@ fn route_mouse_scroll(col: u16, row: u16, delta: isize, state: &AppState) -> Vec
                     let step = delta / 3;
                     let next =
                         (selected.min(max_idx) as isize + step).clamp(0, max_idx as isize) as usize;
-                    return vec![Action::PopupSelectCandidate(next)];
+                    return wheel(T::Popup, vec![Action::PopupSelectCandidate(next)]);
                 }
             }
-            HitTarget::RepoSwitcherRow(_) => {
+            Bar(T::Pane(P::RepoSwitcher), _) | HitTarget::RepoSwitcherRow(_) => {
                 let key = KeyEvent::new(
                     if delta > 0 {
                         KeyCode::Down
@@ -253,99 +401,126 @@ fn route_mouse_scroll(col: u16, row: u16, delta: isize, state: &AppState) -> Vec
                     },
                     KeyModifiers::NONE,
                 );
-                return crate::repo_switcher::route_repo_switcher_key(&key, state);
+                return wheel(
+                    T::Pane(P::RepoSwitcher),
+                    crate::repo_switcher::route_repo_switcher_key(&key, state),
+                );
             }
-            HitTarget::WorktreesRow(_) => {
-                return vec![Action::WorktreesMove(delta / 3)];
+            Bar(T::Pane(P::Worktrees), _) | HitTarget::WorktreesRow(_) => {
+                return wheel(
+                    T::Pane(P::Worktrees),
+                    vec![Action::WorktreesMove(delta / 3)],
+                );
             }
-            HitTarget::RemotesRow(_) => {
-                return vec![Action::RemotesMove(delta / 3)];
+            Bar(T::Pane(P::Remotes), _) | HitTarget::RemotesRow(_) => {
+                return wheel(T::Pane(P::Remotes), vec![Action::RemotesMove(delta / 3)]);
             }
-            HitTarget::DialogBody | HitTarget::HelpRow(_) => match state.modal_stack.last() {
-                Some(crate::app::ModalLayer::CommitMessage { .. }) => {
-                    return vec![Action::ScrollCommitMessageModal(delta)];
-                }
-                Some(crate::app::ModalLayer::ConflictResolver(_)) => {
-                    return vec![Action::ConflictScroll(delta)];
-                }
-                Some(crate::app::ModalLayer::ConflictQueue(_)) => {
-                    return vec![Action::ConflictQueueMove(delta / 3)];
-                }
-                Some(crate::app::ModalLayer::BranchCleanup(_)) => {
-                    return vec![Action::BranchCleanupMove(delta / 3)];
-                }
-                Some(crate::app::ModalLayer::ShortcutsHelp { query, selected }) => {
-                    let rows = crate::keymap::build_help_rows(state, query);
-                    let next = crate::keymap::step_help_selection(&rows, *selected, delta);
-                    return vec![Action::PopupSetState {
-                        query: query.clone(),
-                        selected: next,
-                    }];
-                }
-                Some(crate::app::ModalLayer::BranchesPopup { .. }) => {
-                    let key = KeyEvent::new(
-                        if delta > 0 {
-                            KeyCode::Down
-                        } else {
-                            KeyCode::Up
-                        },
-                        KeyModifiers::NONE,
-                    );
-                    return crate::branches_popup::route_branches_popup_key(&key, state);
-                }
-                Some(crate::app::ModalLayer::RepoSwitcher(_)) => {
-                    let key = KeyEvent::new(
-                        if delta > 0 {
-                            KeyCode::Down
-                        } else {
-                            KeyCode::Up
-                        },
-                        KeyModifiers::NONE,
-                    );
-                    return crate::repo_switcher::route_repo_switcher_key(&key, state);
-                }
-                Some(crate::app::ModalLayer::Worktrees(_)) => {
-                    return vec![Action::WorktreesMove(delta / 3)];
-                }
-                Some(crate::app::ModalLayer::Remotes(_)) => {
-                    return vec![Action::RemotesMove(delta / 3)];
-                }
-                Some(
-                    top @ (crate::app::ModalLayer::FilterEditor { .. }
-                    | crate::app::ModalLayer::CommitHistory { .. }
-                    | crate::app::ModalLayer::ChooseParent { .. }
-                    | crate::app::ModalLayer::ChooseChild { .. }),
-                ) => {
-                    if let Some(kind) = top.popup_kind() {
-                        let (query_ref, selected) =
-                            top.popup_query_and_selected().unwrap_or(("", 0));
-                        let max_idx =
-                            super::keyboard::popup_candidate_count(kind, query_ref, state)
-                                .saturating_sub(1);
-                        let step = delta / 3;
-                        let next = (selected.min(max_idx) as isize + step)
-                            .clamp(0, max_idx as isize) as usize;
-                        return vec![Action::PopupSelectCandidate(next)];
+            Bar(T::Popup, _) | HitTarget::DialogBody | HitTarget::HelpRow(_) => {
+                match state.modal_stack.last() {
+                    Some(crate::app::ModalLayer::CommitMessage { .. }) => {
+                        return vec![Action::ScrollCommitMessageModal(delta)];
                     }
+                    Some(crate::app::ModalLayer::ConflictResolver(_)) => {
+                        return vec![Action::ConflictScroll(delta)];
+                    }
+                    Some(crate::app::ModalLayer::ConflictQueue(_)) => {
+                        return wheel(
+                            T::Pane(P::ConflictQueue),
+                            vec![Action::ConflictQueueMove(delta / 3)],
+                        );
+                    }
+                    Some(crate::app::ModalLayer::BranchCleanup(_)) => {
+                        return wheel(
+                            T::Pane(P::BranchCleanup),
+                            vec![Action::BranchCleanupMove(delta / 3)],
+                        );
+                    }
+                    Some(crate::app::ModalLayer::ShortcutsHelp { query, selected }) => {
+                        let rows = crate::keymap::build_help_rows(state, query);
+                        let next = crate::keymap::step_help_selection(&rows, *selected, delta);
+                        return wheel(
+                            T::Popup,
+                            vec![Action::PopupSetState {
+                                query: query.clone(),
+                                selected: next,
+                            }],
+                        );
+                    }
+                    Some(crate::app::ModalLayer::BranchesPopup { .. }) => {
+                        let key = KeyEvent::new(
+                            if delta > 0 {
+                                KeyCode::Down
+                            } else {
+                                KeyCode::Up
+                            },
+                            KeyModifiers::NONE,
+                        );
+                        return wheel(
+                            T::Popup,
+                            crate::branches_popup::route_branches_popup_key(&key, state),
+                        );
+                    }
+                    Some(crate::app::ModalLayer::RepoSwitcher(_)) => {
+                        let key = KeyEvent::new(
+                            if delta > 0 {
+                                KeyCode::Down
+                            } else {
+                                KeyCode::Up
+                            },
+                            KeyModifiers::NONE,
+                        );
+                        return wheel(
+                            T::Pane(P::RepoSwitcher),
+                            crate::repo_switcher::route_repo_switcher_key(&key, state),
+                        );
+                    }
+                    Some(crate::app::ModalLayer::Worktrees(_)) => {
+                        return wheel(
+                            T::Pane(P::Worktrees),
+                            vec![Action::WorktreesMove(delta / 3)],
+                        );
+                    }
+                    Some(crate::app::ModalLayer::Remotes(_)) => {
+                        return wheel(T::Pane(P::Remotes), vec![Action::RemotesMove(delta / 3)]);
+                    }
+                    Some(
+                        top @ (crate::app::ModalLayer::FilterEditor { .. }
+                        | crate::app::ModalLayer::CommitHistory { .. }
+                        | crate::app::ModalLayer::ChooseParent { .. }
+                        | crate::app::ModalLayer::ChooseChild { .. }),
+                    ) => {
+                        if let Some(kind) = top.popup_kind() {
+                            let (query_ref, selected) =
+                                top.popup_query_and_selected().unwrap_or(("", 0));
+                            let max_idx =
+                                super::keyboard::popup_candidate_count(kind, query_ref, state)
+                                    .saturating_sub(1);
+                            let step = delta / 3;
+                            let next = (selected.min(max_idx) as isize + step)
+                                .clamp(0, max_idx as isize)
+                                as usize;
+                            return wheel(T::Popup, vec![Action::PopupSelectCandidate(next)]);
+                        }
+                    }
+                    Some(crate::app::ModalLayer::Dialog(d)) if matches!(d.as_ref(), crate::dialogs::Dialog::RebaseTodo(r) if r.show_diff) =>
+                    {
+                        return vec![Action::ScrollRebaseDiff(delta)];
+                    }
+                    Some(crate::app::ModalLayer::Dialog(d)) if matches!(d.as_ref(), crate::dialogs::Dialog::RebaseTodo(r) if !r.show_diff) =>
+                    {
+                        let key = KeyEvent::new(
+                            if delta > 0 {
+                                KeyCode::Down
+                            } else {
+                                KeyCode::Up
+                            },
+                            KeyModifiers::NONE,
+                        );
+                        return wheel(T::RebaseEntries, vec![Action::DialogKey(key)]);
+                    }
+                    _ => {}
                 }
-                Some(crate::app::ModalLayer::Dialog(d)) if matches!(d.as_ref(), crate::dialogs::Dialog::RebaseTodo(r) if r.show_diff) =>
-                {
-                    return vec![Action::ScrollRebaseDiff(delta)];
-                }
-                Some(crate::app::ModalLayer::Dialog(d)) if matches!(d.as_ref(), crate::dialogs::Dialog::RebaseTodo(r) if !r.show_diff) =>
-                {
-                    let key = KeyEvent::new(
-                        if delta > 0 {
-                            KeyCode::Down
-                        } else {
-                            KeyCode::Up
-                        },
-                        KeyModifiers::NONE,
-                    );
-                    return vec![Action::DialogKey(key)];
-                }
-                _ => {}
-            },
+            }
             _ => {}
         }
     }
@@ -382,6 +557,22 @@ fn route_mouse_left_down(
             depth: menu_depth,
             idx: item_idx,
         }],
+        HitTarget::Scrollbar(target, bar) => {
+            let (grab, jump) = bar.grab(row);
+            if let Some(offset) = jump {
+                out.extend(super::scrollbar::jump(state, target, bar, offset));
+            }
+            let drag = crate::widgets::scrollbar::ScrollbarDrag {
+                bar,
+                target,
+                grab,
+                row,
+                offset: jump.unwrap_or(bar.offset),
+                top: None,
+                motion: None,
+            };
+            vec![Action::SetDragState(Some(DragState::Scrollbar(drag)))]
+        }
         HitTarget::Splitter { id, axis } => {
             if is_double {
                 vec![Action::ResetSplitter(id)]
@@ -878,7 +1069,9 @@ fn route_mouse_right_down(col: u16, row: u16, state: &AppState) -> Vec<Action> {
     }
     if matches!(
         region.target,
-        HitTarget::MenuItem { .. }
+        HitTarget::Scrollbar(..)
+            | HitTarget::ScrollBody(..)
+            | HitTarget::MenuItem { .. }
             | HitTarget::MenuBody { .. }
             | HitTarget::DialogBody
             | HitTarget::DialogOption(_)

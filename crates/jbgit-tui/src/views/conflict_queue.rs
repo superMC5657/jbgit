@@ -188,6 +188,14 @@ pub fn render_conflict_queue_modal(
             Rect::new(inner.x + 1, inner.y + 1, inner.width.saturating_sub(2), 1),
         );
     } else {
+        let body = ctx.scrollbar(
+            frame,
+            Rect::new(inner.x, inner.y + 1, inner.width, body_h as u16),
+            cq.entries.len(),
+            scroll,
+            ScrollPane::ConflictQueue,
+        );
+        let status_w = status_w.saturating_sub(inner.width - body.width);
         for (vis, (idx, entry)) in cq
             .entries
             .iter()
@@ -197,7 +205,7 @@ pub fn render_conflict_queue_modal(
             .enumerate()
         {
             let y = inner.y + 1 + vis as u16;
-            let row_rect = Rect::new(inner.x, y, inner.width, 1);
+            let row_rect = Rect::new(inner.x, y, body.width, 1);
             let is_cur = idx == cq.selected;
             let is_marked = cq.multi_selected.contains(&entry.path);
             let row_bg = if is_cur {

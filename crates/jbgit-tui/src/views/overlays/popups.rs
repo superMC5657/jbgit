@@ -281,11 +281,14 @@ fn render_shortcuts_help_popup(
         );
     } else {
         let vis_h = list_h as usize;
-        let scroll_y = if resolved >= vis_h {
-            (resolved + 1).saturating_sub(vis_h)
-        } else {
-            0
-        };
+        let (list_rect, _, scroll_y) = ctx.list_scrollbar(
+            frame,
+            list_rect,
+            rows.len(),
+            resolved,
+            crate::widgets::scrollbar::ScrollTarget::Popup,
+        );
+        let inner = list_rect;
         let key_col_w = 22usize;
         let mut lines: Vec<Line<'_>> = Vec::with_capacity(vis_h);
 
@@ -495,7 +498,7 @@ fn render_filter_editor_popup(
     selection_touched: bool,
     z: u8,
 ) {
-    let mut lines = vec![
+    let header_lines = vec![
         Line::from(vec![
             Span::styled(" › ", Style::default().fg(ctx.theme.fg_accent_link)),
             Span::styled(
@@ -522,6 +525,11 @@ fn render_filter_editor_popup(
             Style::default().fg(ctx.theme.fg_muted),
         )),
     ];
+    let header_h = inner.height.min(3);
+    frame.render_widget(
+        Paragraph::new(header_lines),
+        Rect::new(inner.x, inner.y, inner.width, header_h),
+    );
     let has_favorites = !state
         .log
         .favorite_branch_names(state.repo_snapshot.as_ref())
@@ -535,8 +543,14 @@ fn render_filter_editor_popup(
         history,
     );
     let room = inner.height.saturating_sub(3) as usize;
-    let sel = selected.min(suggestions.len().saturating_sub(1));
-    let start = sel.saturating_sub(room.saturating_sub(1));
+    let (list, sel, start) = ctx.list_scrollbar(
+        frame,
+        Rect::new(inner.x, inner.y + 3, inner.width, room as u16),
+        suggestions.len(),
+        selected,
+        crate::widgets::scrollbar::ScrollTarget::Popup,
+    );
+    let mut row_lines = Vec::with_capacity(room);
     let any_row_hovered = matches!(ctx.hover_target, Some(HitTarget::FilterEditorRow(_)));
     for (vis_idx, (idx, s)) in suggestions
         .iter()
@@ -547,9 +561,9 @@ fn render_filter_editor_popup(
     {
         let target = HitTarget::FilterEditorRow(idx);
         let hovered = ctx.hover_target == Some(&target);
-        let row_y = inner.y.saturating_add(3 + vis_idx as u16);
+        let row_y = list.y.saturating_add(vis_idx as u16);
         ctx.hit_registry.register(
-            Rect::new(inner.x, row_y, inner.width, 1),
+            Rect::new(list.x, row_y, list.width, 1),
             z.saturating_add(2),
             target,
         );
@@ -560,19 +574,19 @@ fn render_filter_editor_popup(
         } else {
             ctx.theme.bg_elevated
         };
-        lines.push(pad_line_bg(
+        row_lines.push(pad_line_bg(
             Line::from(Span::styled(
                 format!(
                     "   {}",
-                    truncate_to_width(s, inner.width.saturating_sub(4) as usize)
+                    truncate_to_width(s, list.width.saturating_sub(4) as usize)
                 ),
                 Style::default().fg(ctx.theme.fg_primary),
             )),
-            inner.width,
+            list.width,
             bg,
         ));
     }
-    frame.render_widget(Paragraph::new(lines), inner);
+    frame.render_widget(Paragraph::new(row_lines), list);
 }
 
 fn render_goto_revision_popup(
@@ -635,7 +649,7 @@ fn render_choose_adjacent_popup(
     frame: &mut Frame<'_>,
     inner: Rect,
     state: &AppState,
-    ctx: &RenderContext<'_>,
+    ctx: &mut RenderContext<'_>,
     is_parent: bool,
     selected: usize,
 ) {
@@ -663,12 +677,24 @@ fn render_choose_adjacent_popup(
             .collect()
     };
 
+    let (inner, _, offset) = ctx.list_scrollbar(
+        frame,
+        inner,
+        candidates.len(),
+        selected,
+        crate::widgets::scrollbar::ScrollTarget::Popup,
+    );
     if let Some(snap) = &state.repo_snapshot
         && !candidates.is_empty()
     {
         let now = chrono::Local::now().timestamp();
         let sel = selected.min(candidates.len().saturating_sub(1));
-        for (idx, oid) in candidates.iter().enumerate() {
+        for (idx, oid) in candidates
+            .iter()
+            .enumerate()
+            .skip(offset)
+            .take(inner.height as usize)
+        {
             let commit = snap.commits.iter().find(|c| c.oid == *oid);
             let bg = if idx == sel {
                 ctx.theme.bg_selection_focused
@@ -797,6 +823,20 @@ pub(super) fn render_commit_message_modal(
         max_scroll,
     );
     let off = scroll.min(max_scroll);
+    let list = ctx.scrollbar(
+        frame,
+        Rect {
+            height: body_h as u16,
+            ..inner
+        },
+        lines.len(),
+        off,
+        crate::app::ScrollPane::CommitMessageModal,
+    );
+    let inner = Rect {
+        width: list.width,
+        ..inner
+    };
 
     for (vis_y, idx) in (off..lines.len()).take(body_h).enumerate() {
         let rect = Rect::new(inner.x, inner.y + vis_y as u16, inner.width, 1);
@@ -858,7 +898,16 @@ pub(super) fn render_commit_links(
         z,
     );
     let visible = inner.height.saturating_sub(1) as usize;
-    let (selected, offset) = crate::views::list_viewport(targets.len(), selected, visible);
+    let (list, selected, offset) = ctx.list_scrollbar(
+        frame,
+        Rect {
+            height: visible as u16,
+            ..inner
+        },
+        targets.len(),
+        selected,
+        crate::widgets::scrollbar::ScrollTarget::Links,
+    );
     let snap = state.repo_snapshot.as_deref();
     for (idx, oid) in targets.iter().enumerate().skip(offset).take(visible) {
         let subject = snap
@@ -875,7 +924,7 @@ pub(super) fn render_commit_links(
             short
         };
         let text = format!(" {hash}  {subject}");
-        let rect = Rect::new(inner.x, inner.y + (idx - offset) as u16, inner.width, 1);
+        let rect = Rect::new(inner.x, inner.y + (idx - offset) as u16, list.width, 1);
         let background = if idx == selected {
             ctx.theme.bg_selection_focused
         } else {
@@ -937,7 +986,7 @@ fn render_commit_history_popup(
     frame: &mut Frame<'_>,
     inner: Rect,
     state: &AppState,
-    ctx: &RenderContext<'_>,
+    ctx: &mut RenderContext<'_>,
     query: &str,
     selected: usize,
 ) {
@@ -950,7 +999,7 @@ fn render_commit_history_popup(
         .enumerate()
         .filter(|(_, m)| q_low.is_empty() || m.to_ascii_lowercase().contains(&q_low))
         .collect();
-    let mut lines = vec![Line::from(vec![
+    let header = Line::from(vec![
         Span::styled(
             ctx.t("popup.commit_history_filter").to_string(),
             Style::default().fg(ctx.theme.fg_muted),
@@ -959,16 +1008,33 @@ fn render_commit_history_popup(
             format!("{query}▏"),
             Style::default().fg(ctx.theme.fg_bright),
         ),
-    ])];
+    ]);
+    if inner.height > 0 {
+        frame.render_widget(
+            Paragraph::new(header),
+            Rect::new(inner.x, inner.y, inner.width, 1),
+        );
+    }
+    let room = inner.height.saturating_sub(2) as usize;
+    let (list, sel, start) = ctx.list_scrollbar(
+        frame,
+        Rect::new(inner.x, inner.y + 1, inner.width, room as u16),
+        filtered.len(),
+        selected,
+        crate::widgets::scrollbar::ScrollTarget::Popup,
+    );
     if filtered.is_empty() {
-        lines.push(Line::from(Span::styled(
-            ctx.t("popup.commit_history_empty").to_string(),
-            Style::default().fg(ctx.theme.fg_muted),
-        )));
+        if inner.height > 1 {
+            frame.render_widget(
+                Paragraph::new(Line::from(Span::styled(
+                    ctx.t("popup.commit_history_empty").to_string(),
+                    Style::default().fg(ctx.theme.fg_muted),
+                ))),
+                Rect::new(inner.x, inner.y + 1, inner.width, 1),
+            );
+        }
     } else {
-        let sel = selected.min(filtered.len() - 1);
-        let room = inner.height.saturating_sub(2) as usize;
-        let start = sel.saturating_sub(room.saturating_sub(1));
+        let mut row_lines = Vec::with_capacity(room);
         for (vis, (_, msg)) in filtered.iter().enumerate().skip(start).take(room) {
             let is_sel = vis == sel;
             let bg = if is_sel {
@@ -977,11 +1043,11 @@ fn render_commit_history_popup(
                 ctx.theme.bg_elevated
             };
             let first_line = msg.lines().next().unwrap_or("");
-            lines.push(pad_line_bg(
+            row_lines.push(pad_line_bg(
                 Line::from(Span::styled(
                     format!(
                         " {}",
-                        truncate_to_width(first_line, inner.width.saturating_sub(2) as usize)
+                        truncate_to_width(first_line, list.width.saturating_sub(2) as usize)
                     ),
                     Style::default().fg(if is_sel {
                         ctx.theme.fg_bright
@@ -989,12 +1055,12 @@ fn render_commit_history_popup(
                         ctx.theme.fg_primary
                     }),
                 )),
-                inner.width,
+                list.width,
                 bg,
             ));
         }
+        frame.render_widget(Paragraph::new(row_lines), list);
     }
-    frame.render_widget(Paragraph::new(lines), inner);
 }
 
 fn render_three_way_inspector_popup(

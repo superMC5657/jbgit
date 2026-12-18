@@ -1284,6 +1284,16 @@ fn render_commits_table(
 
     let end = (offset + commit_h).min(total);
     let rows_len = end.saturating_sub(offset);
+    let table_area = ctx.scrollbar(
+        frame,
+        Rect {
+            height: commit_h as u16,
+            ..table_area
+        },
+        nav_total,
+        offset,
+        crate::widgets::scrollbar::ScrollTarget::Log,
+    );
 
     let focused = ctx.focused_pane == PaneId::LogCommitTable;
     let presentation = &state.log.presentation;

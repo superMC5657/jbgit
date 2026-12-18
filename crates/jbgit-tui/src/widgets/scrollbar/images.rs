@@ -1,0 +1,263 @@
+//! Post-overlay raster pass. A covered track retains its normal Unicode cells.
+//! Cache only one narrow image per visible scrollbar, never the document.
+use ratatui::{buffer::Buffer, layout::Rect};
+
+use crate::app::RenderContext;
+use crate::graph::{
+    renderer::{CellPixelSize, GraphicsProtocol, ResolvedGraphBackend},
+    vector::{encode, kitty_id_color, painter::Rgb},
+};
+
+use super::VerticalScrollbar;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Strip {
+    protocol: GraphicsProtocol,
+    track: Rect,
+    width: u32,
+    height: u32,
+    top: u32,
+    length: u32,
+    fg: Rgb,
+    bg: Rgb,
+}
+
+impl Strip {
+    fn new(
+        bar: VerticalScrollbar,
+        cell: CellPixelSize,
+        protocol: GraphicsProtocol,
+        ctx: &RenderContext<'_>,
+    ) -> Option<Self> {
+        let track = bar.track;
+        let width = u32::from(cell.width);
+        let mut height = u32::from(track.height) * u32::from(cell.height);
+        if protocol == GraphicsProtocol::Sixel {
+            height -= height % 6;
+        }
+        if height == 0
+            || u64::from(width) * u64::from(height) > 1_048_576
+            || (protocol == GraphicsProtocol::Kitty
+                && usize::from(track.height) > encode::KITTY_DIACRITICS.len())
+        {
+            return None;
+        }
+        let length = (u32::from(bar.thumb.height) * u32::from(cell.height)).min(height);
+        let top = ((u64::from(bar.top_units) * u64::from(cell.height) + 512) / 1024) as u32;
+        Some(Self {
+            protocol,
+            track,
+            width,
+            height,
+            top: top.min(height - length),
+            length,
+            fg: Rgb::from_color(ctx.theme.fg_muted, Rgb(128, 128, 128)),
+            bg: Rgb::from_color(ctx.theme.bg_panel, Rgb(32, 32, 32)),
+        })
+    }
+
+    fn paint(self, pixels: &mut Vec<u8>) {
+        pixels.clear();
+        // Approximate the heavy vertical box-drawing stroke in the text mode.
+        let stroke = self.width.div_ceil(4);
+        let left = (self.width - stroke) / 2;
+        for y in 0..self.height {
+            let active = (self.top..self.top + self.length).contains(&y);
+            for x in 0..self.width {
+                let Rgb(r, g, b) = if active && (left..left + stroke).contains(&x) {
+                    self.fg
+                } else {
+                    self.bg
+                };
+                pixels.extend_from_slice(&[r, g, b, 255]);
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct ScrollbarImages {
+    active: Vec<(Strip, u32)>,
+    rgba: Vec<u8>,
+    png: Vec<u8>,
+    b64: Vec<u8>,
+    sixel: encode::SixelScratch,
+}
+
+impl ScrollbarImages {
+    pub fn clear(&mut self, out: &mut Vec<u8>) {
+        self.truncate(0, out);
+    }
+
+    fn truncate(&mut self, len: usize, out: &mut Vec<u8>) {
+        for (_, id) in self.active.drain(len..) {
+            if id != 0 {
+                encode::kitty_delete(id, out);
+            }
+        }
+    }
+
+    pub fn finish(
+        &mut self,
+        buf: &mut Buffer,
+        ctx: &RenderContext<'_>,
+        backend: ResolvedGraphBackend,
+        out: &mut Vec<u8>,
+    ) {
+        let ResolvedGraphBackend::Vector { protocol, cell_px } = backend else {
+            self.clear(out);
+            return;
+        };
+        let mut count = 0;
+        for bar in ctx.hit_registry.scrollbars() {
+            let track = bar.track;
+            // Do not put a bitmap on top of a later modal, tooltip or menu.
+            if !(track.y..track.bottom()).all(|y| {
+                buf.cell((track.x, y)).is_some_and(|c| {
+                    matches!(c.symbol(), "┃" | "│" | "╽" | "╿") && c.bg == ctx.theme.bg_panel
+                })
+            }) {
+                continue;
+            }
+            let Some(strip) = Strip::new(bar, cell_px, protocol, ctx) else {
+                continue;
+            };
+            let old = self.active.get(count).copied();
+            let id = if let Some((previous, id)) = old
+                && previous == strip
+            {
+                id
+            } else {
+                let prev = old.map_or(0, |(_, id)| id);
+                let Some(id) = self.emit(strip, count, prev, out) else {
+                    continue;
+                };
+                if prev != 0 {
+                    encode::kitty_delete(prev, out);
+                }
+                if count == self.active.len() {
+                    self.active.push((strip, id));
+                } else {
+                    self.active[count] = (strip, id);
+                }
+                id
+            };
+            let mut symbol = [0; 16];
+            for y in track.y..track.bottom() {
+                let c = &mut buf[(track.x, y)];
+                c.reset();
+                c.set_bg(ctx.theme.bg_panel);
+                if id != 0 {
+                    c.set_symbol(encode::kitty_placeholder_into(&mut symbol, y - track.y, 0));
+                    c.set_fg(kitty_id_color(id));
+                } else {
+                    c.set_fg(crate::graph::vector::OVERLAY_MARKER_FG);
+                }
+            }
+            count += 1;
+        }
+        self.truncate(count, out);
+    }
+
+    fn emit(&mut self, strip: Strip, slot: usize, prev: u32, out: &mut Vec<u8>) -> Option<u32> {
+        strip.paint(&mut self.rgba);
+        let track = strip.track;
+        if strip.protocol != GraphicsProtocol::Sixel
+            && !encode::encode_png(&self.rgba, strip.width, strip.height, &mut self.png)
+        {
+            return None;
+        }
+        if strip.protocol == GraphicsProtocol::Kitty {
+            // Two IDs per visible track, outside the DAG renderer's reserved pair.
+            let base = 0x4a_50_00 + slot as u32 * 2;
+            let id = base + u32::from(prev == base);
+            encode::kitty_transmit(&self.png, id, 1, track.height, &mut self.b64, out);
+            return Some(id);
+        }
+        encode::cursor_save_and_move(track.x, track.y, out);
+        if strip.protocol == GraphicsProtocol::Sixel {
+            encode::encode_sixel(&self.rgba, strip.width, strip.height, &mut self.sixel, out);
+        } else {
+            encode::iterm2_inline(&self.png, 1, track.height, &mut self.b64, out);
+        }
+        encode::cursor_restore(out);
+        Some(0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hit_test::{HitTarget, HitTestRegistry};
+    use crate::theme::{GlyphMode, ThemePalette};
+    use crate::widgets::scrollbar::ScrollTarget;
+    use ratatui::{Terminal, backend::TestBackend};
+
+    #[test]
+    fn scrollbar_images_handle_one_pixel_cache_occlusion_and_cleanup() {
+        let theme = ThemePalette::darcula(true);
+        let colors = theme.branch_color_manager();
+        let area = Rect::new(0, 0, 10, 12);
+        for protocol in [
+            GraphicsProtocol::Kitty,
+            GraphicsProtocol::Iterm2,
+            GraphicsProtocol::Sixel,
+        ] {
+            let backend = ResolvedGraphBackend::Vector {
+                protocol,
+                cell_px: CellPixelSize {
+                    width: 9,
+                    height: 24,
+                },
+            };
+            let mut images = ScrollbarImages::default();
+            let render = |images: &mut ScrollbarImages, top: f64, cover: bool| {
+                let mut terminal = Terminal::new(TestBackend::new(10, 12)).unwrap();
+                let mut hits = HitTestRegistry::new();
+                let ctx = RenderContext::minimal(&theme, GlyphMode::Unicode, &colors, &mut hits);
+                let mut out = Vec::new();
+                terminal
+                    .draw(|f| {
+                        let mut bar = VerticalScrollbar::new(area, 240, 0, 12).unwrap();
+                        bar.set_top(top);
+                        bar.render(f, &theme);
+                        ctx.hit_registry.register(
+                            bar.track,
+                            1,
+                            HitTarget::Scrollbar(ScrollTarget::Log, bar),
+                        );
+                        if cover {
+                            f.buffer_mut()[(9, 5)].set_symbol("X");
+                        }
+                        images.finish(f.buffer_mut(), &ctx, backend, &mut out);
+                        if cover {
+                            assert_eq!(f.buffer_mut()[(9, 5)].symbol(), "X");
+                        }
+                    })
+                    .unwrap();
+                out
+            };
+            assert!(!render(&mut images, 0., false).is_empty());
+            // Nine-pixel cell: three centered thumb pixels and clear margins.
+            let Rgb(r, g, b) = images.active[0].0.fg;
+            let (row, _) = images.rgba[..9 * 4].as_chunks::<4>();
+            let stroke: Vec<_> = row
+                .iter()
+                .enumerate()
+                .filter_map(|(x, pixel)| (*pixel == [r, g, b, 255]).then_some(x))
+                .collect();
+            assert_eq!(stroke, [3, 4, 5]);
+            assert!(render(&mut images, 0., false).is_empty());
+            assert!(!render(&mut images, 1. / 24., false).is_empty());
+            assert_eq!(images.active[0].0.top, 1);
+            let cleanup = render(&mut images, 1. / 24., true);
+            assert!(images.active.is_empty());
+            assert_eq!(!cleanup.is_empty(), protocol == GraphicsProtocol::Kitty);
+            assert!(!render(&mut images, 11., false).is_empty());
+            assert_eq!(images.active[0].0.top, 264);
+            let mut out = Vec::new();
+            images.clear(&mut out);
+            assert_eq!(!out.is_empty(), protocol == GraphicsProtocol::Kitty);
+        }
+    }
+}

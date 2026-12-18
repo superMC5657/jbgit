@@ -20,7 +20,7 @@ use crate::syntax::render_diff_line_spans_with_tab;
 use crate::views::log_details::{FileDiffRenderProps, render_file_diff_body};
 use crate::views::overlays::draw_shadow;
 use crate::views::{
-    fit_left_right_spans, list_viewport, render_splitter_divider_z, render_toolbar, row_background,
+    fit_left_right_spans, render_splitter_divider_z, render_toolbar, row_background,
     truncate_to_width,
 };
 
@@ -413,10 +413,12 @@ fn render_list_pane(
     let show_load_more = fh.has_load_more_row();
     let total_rows = vis_len + usize::from(show_load_more);
     let now = chrono::Local::now().timestamp();
-    let (selected, offset) = list_viewport(
+    let (body, selected, offset) = ctx.list_scrollbar(
+        frame,
+        body,
         total_rows,
         fh.selected.min(total_rows.saturating_sub(1)),
-        body.height as usize,
+        crate::widgets::scrollbar::ScrollTarget::History,
     );
     let range = (!fh.compare_with_local)
         .then_some(fh.anchor)
@@ -638,10 +640,12 @@ fn render_affected_files_pane(
         return;
     }
 
-    let (sel, offset) = list_viewport(
+    let (body, sel, offset) = ctx.list_scrollbar(
+        frame,
+        body,
         bundle.changes.len(),
         fh.affected_selected.min(bundle.changes.len() - 1),
-        body.height as usize,
+        crate::widgets::scrollbar::ScrollTarget::Affected,
     );
     for (vis_y, idx) in (offset..bundle.changes.len())
         .take(body.height as usize)
@@ -803,6 +807,13 @@ fn render_repo_version_pane(
             let max_scroll = lines.len().saturating_sub(h);
             ctx.record_scroll_bound(ScrollPane::FileHistoryBlob, h, max_scroll);
             let offset = fh.repo_version_scroll.offset().min(max_scroll);
+            let body = ctx.scrollbar(
+                frame,
+                body,
+                lines.len(),
+                offset,
+                ScrollPane::FileHistoryBlob,
+            );
             let lineno_w = lines.len().max(1).to_string().len().max(3);
             let tab_size = state.config.jbgit.diff.tab_size;
             let code_w = (body.width as usize).saturating_sub(lineno_w + 4);
