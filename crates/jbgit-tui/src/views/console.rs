@@ -549,6 +549,32 @@ mod tests {
     }
 
     #[test]
+    fn cjk_output_never_overwrites_the_scrollbar_column() {
+        let mut state = make_state(GitConsoleEntry {
+            id: 7,
+            started_at: Local::now(),
+            duration_ms: None,
+            command_line: "git status".into(),
+            output_lines: ["abcd界", "abcde界"]
+                .into_iter()
+                .map(|text| ConsoleLine {
+                    stream: ConsoleStream::Stdout,
+                    text: text.into(),
+                })
+                .collect(),
+            exit_code: None,
+        });
+        state.console.set_output_scroll_for_test(2);
+        let buf = render_with_theme(&ThemePalette::darcula(true), 8, 2, |f, area, ctx| {
+            render_command_output(f, area, &state, ctx, classify_console_line);
+        });
+        assert_eq!(buf[(5, 0)].symbol(), "界");
+        assert_eq!(buf[(7, 0)].symbol(), "│");
+        assert_eq!(buf[(6, 1)].symbol(), " ");
+        assert_eq!(buf[(7, 1)].symbol(), "┃");
+    }
+
+    #[test]
     fn narrow_output_scrolls_through_header_rule_and_empty_placeholder() {
         let mut state = make_state(GitConsoleEntry {
             id: 6,

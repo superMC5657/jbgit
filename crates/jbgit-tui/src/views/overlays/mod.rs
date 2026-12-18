@@ -143,11 +143,19 @@ fn render_modal_layer(
                 frame, screen, state, cq, ctx, z,
             );
         }
-        ModalLayer::ThreeWayInspector { range_idx } => {
-            popups::render_three_way_inspector_modal(frame, screen, state, ctx, *range_idx, z);
+        ModalLayer::ThreeWayInspector { range_idx, scroll } => {
+            popups::render_three_way_inspector_modal(
+                frame,
+                screen,
+                state,
+                ctx,
+                *range_idx,
+                scroll.offset(),
+                z,
+            );
         }
-        ModalLayer::HookError { output } => {
-            popups::render_hook_error_modal(frame, screen, ctx, output, z);
+        ModalLayer::HookError { output, scroll } => {
+            popups::render_hook_error_modal(frame, screen, ctx, output, scroll.offset(), z);
         }
         ModalLayer::ContextMenu {
             anchor,

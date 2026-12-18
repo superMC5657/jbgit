@@ -381,7 +381,9 @@ async fn run_tui(target_path: PathBuf) -> Result<()> {
     repo.generation = session.generation();
     tokio::task::spawn_blocking(jbgit_tui::syntax::warmup_syntax_assets);
 
-    let mut host = ProdHost::new(Some(TerminalGuard::enter()?), ui_async_tx);
+    let mut terminal = TerminalGuard::enter()?;
+    let startup_events = terminal.take_startup_events();
+    let mut host = ProdHost::new(Some(terminal), ui_async_tx);
     if repo.handle.is_some() {
         session.step_turn(
             [SessionInput::Action(Action::RefreshAll)],
@@ -391,7 +393,8 @@ async fn run_tui(target_path: PathBuf) -> Result<()> {
         );
     }
 
-    let mut event_stream = EventStream::new();
+    let mut event_stream =
+        futures::stream::iter(startup_events.into_iter().map(Ok)).chain(EventStream::new());
     let initial_caps = if std::env::var_os("TMUX").is_some() {
         tokio::task::spawn_blocking(GraphicsCapabilities::detect)
             .await

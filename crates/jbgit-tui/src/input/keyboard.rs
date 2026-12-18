@@ -271,7 +271,7 @@ pub(super) fn popup_candidate_count(kind: PopupKind, query: &str, state: &AppSta
     }
 }
 
-fn commit_link_key<'a>(
+fn modal_navigation_key<'a>(
     key: &KeyEvent,
     state: &'a AppState,
     picker: bool,
@@ -310,7 +310,7 @@ pub(crate) fn commit_link_hint_key(
         std::slice::from_ref(run),
         |key| {
             route_global_priority_key(&key, state).is_none()
-                && commit_link_key(&key, state, picker, || true) == Some(run)
+                && modal_navigation_key(&key, state, picker, || true) == Some(run)
         },
     )
 }
@@ -325,7 +325,7 @@ fn route_modal_key(key: KeyEvent, state: &AppState) -> Vec<Action> {
         ModalLayer::FileHistory(_) => route_file_history_key(&key, state),
         ModalLayer::Reflog(_) => route_reflog_key(&key, state),
         ModalLayer::CommitLinks { selected, .. } => {
-            match commit_link_key(&key, state, true, || true) {
+            match modal_navigation_key(&key, state, true, || true) {
                 Some(KeyAction::Cancel | KeyAction::ModalClose) => vec![Action::PopModal],
                 Some(KeyAction::CursorDown) => vec![Action::MoveCommitLink(1)],
                 Some(KeyAction::CursorUp) => vec![Action::MoveCommitLink(-1)],
@@ -334,7 +334,7 @@ fn route_modal_key(key: KeyEvent, state: &AppState) -> Vec<Action> {
             }
         }
         ModalLayer::CommitMessage { message, .. } => {
-            match commit_link_key(&key, state, false, || {
+            match modal_navigation_key(&key, state, false, || {
                 state
                     .log
                     .commit_links
@@ -372,18 +372,25 @@ fn route_modal_key(key: KeyEvent, state: &AppState) -> Vec<Action> {
         ModalLayer::TreeBrowser(_) => crate::tree_browser::route_tree_browser_key(&key, state),
         ModalLayer::ConflictResolver(_) => route_conflict_merge_key(&key, state),
         ModalLayer::ConflictQueue(_) => route_conflict_queue_key(&key, state),
-        ModalLayer::ThreeWayInspector { .. } | ModalLayer::HookError { .. } => {
-            let matched =
-                state
-                    .config
-                    .keymap
-                    .match_key_in_scopes(&[KeymapScope::Modal], &key, |a| {
-                        matches!(a, KeyAction::Cancel | KeyAction::Confirm)
-                    });
-            match matched {
-                Some(KeyAction::Cancel | KeyAction::Confirm) => vec![Action::PopModal],
-                _ => Vec::new(),
-            }
+        ModalLayer::ThreeWayInspector { scroll, .. } | ModalLayer::HookError { scroll, .. } => {
+            let page = scroll.page_step(10) as usize;
+            let offset = scroll.offset();
+            let next = match modal_navigation_key(&key, state, false, || true) {
+                Some(KeyAction::Cancel | KeyAction::Confirm | KeyAction::ModalClose) => {
+                    return vec![Action::PopModal];
+                }
+                Some(KeyAction::CursorDown) => offset.saturating_add(1),
+                Some(KeyAction::CursorUp) => offset.saturating_sub(1),
+                Some(KeyAction::PageDown) => offset.saturating_add(page),
+                Some(KeyAction::PageUp) => offset.saturating_sub(page),
+                Some(KeyAction::GotoTop) => 0,
+                Some(KeyAction::GotoBottom) => scroll.max_scroll().unwrap_or(0),
+                _ => return Vec::new(),
+            };
+            vec![Action::ScrollPaneTo(
+                crate::app::ScrollPane::ReadOnlyModal,
+                next,
+            )]
         }
         ModalLayer::BranchesPopup { .. } => {
             crate::branches_popup::route_branches_popup_key(&key, state)

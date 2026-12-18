@@ -4,12 +4,12 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::{Event, MouseButton, MouseEvent, MouseEventKind};
 
-use super::native::Pointer;
+use super::native::{Pointer, Sample, Sampler};
 use crate::app::{Action, AppState, DragState};
 use crate::graph::renderer::CellPixelSize;
 use crate::input::route_terminal_event;
 
-const SAMPLE_PERIOD: Duration = Duration::from_millis(8);
+pub(super) const SAMPLE_PERIOD: Duration = Duration::from_millis(8);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Mode {
@@ -19,10 +19,12 @@ pub(super) enum Mode {
 }
 
 impl Mode {
+    #[cfg(unix)]
     pub(super) fn should_probe_sgr(cell: Option<CellPixelSize>) -> bool {
         Self::should_probe_sgr_with(|key| std::env::var(key).ok(), cell, cfg!(unix))
     }
 
+    #[cfg(unix)]
     fn should_probe_sgr_with(
         env: impl Fn(&str) -> Option<String>,
         cell: Option<CellPixelSize>,
@@ -113,27 +115,6 @@ fn is_pixel_terminal(env: &impl Fn(&str) -> Option<String>) -> bool {
         })
 }
 
-/// Parses a DECRPM response to `\x1b[?1016$p`. Status `1` (set) or `2` (reset,
-/// settable) indicates the terminal implements SGR-Pixels mouse reporting.
-#[cfg_attr(not(unix), allow(dead_code))]
-pub(super) fn parse_decrqm_1016(reply: &[u8]) -> bool {
-    const PREFIX: &[u8] = b"\x1b[?1016;";
-    let mut rest = reply;
-    while let Some(pos) = rest.windows(PREFIX.len()).position(|w| w == PREFIX) {
-        let after = &rest[pos + PREFIX.len()..];
-        if let Some(end) = after.windows(2).position(|w| w == b"$y") {
-            let status = &after[..end];
-            if status == b"1" || status == b"2" {
-                return true;
-            }
-            rest = &after[end + 2..];
-        } else {
-            break;
-        }
-    }
-    false
-}
-
 #[derive(Debug)]
 struct Anchor {
     start: usize,
@@ -188,6 +169,7 @@ pub(crate) struct Input {
     mode: Mode,
     height: f64,
     anchor: Option<Anchor>,
+    sampler: Sampler,
     local: Option<(Pointer, Instant)>,
 }
 
@@ -204,6 +186,7 @@ impl Input {
             mode,
             height,
             anchor: None,
+            sampler: Sampler::default(),
             local: None,
         }
     }
@@ -270,9 +253,11 @@ impl Input {
                     if let Some(y) = y {
                         self.anchor = Some(Anchor::new(drag.offset, row, y));
                     } else if self.mode == Mode::Native
-                        && let Some(pointer) = Pointer::start()
+                        && let Some(pointer) = self.sampler.start()
                     {
-                        self.anchor = pointer.sample().map(|y| Anchor::new(drag.offset, row, y));
+                        if let Sample::Pressed(y) = pointer.sample() {
+                            self.anchor = Some(Anchor::new(drag.offset, row, y));
+                        }
                         self.local = Some((pointer, state.now() + SAMPLE_PERIOD));
                     }
                 }
@@ -320,14 +305,33 @@ impl Input {
             self.cancel();
             return None;
         };
-        let Some(y) = pointer.sample() else {
-            #[cfg(target_os = "linux")]
-            if pointer.starting() {
+        let y = match pointer.sample() {
+            Sample::Pressed(y) => y,
+            #[cfg(any(target_os = "linux", test))]
+            Sample::Starting => {
+                // Once cell interpolation starts, switching to a late native
+                // anchor would stop the gesture short of its destination.
+                if from_terminal && row != drag.row {
+                    self.cancel();
+                }
                 return None;
             }
-            self.cancel();
-            return Some(vec![Action::SetDragState(None)]);
+            Sample::Unavailable => {
+                // Keep the drag alive. The same event can still move it by cells.
+                self.cancel();
+                return None;
+            }
+            Sample::Released => {
+                self.cancel();
+                return Some(vec![Action::SetDragState(None)]);
+            }
         };
+        // The first X11 reply can arrive with a terminal drag already
+        // in progress. There is no native origin to measure that move from.
+        if self.anchor.is_none() && from_terminal && row != drag.row {
+            self.cancel();
+            return None;
+        }
         let anchor = self
             .anchor
             .get_or_insert_with(|| Anchor::new(drag.offset, drag.row, y));
@@ -428,11 +432,6 @@ mod tests {
             choose(&[("JBGIT_MOUSE", "sgr")], None, true, true),
             Mode::Cells
         );
-        assert!(parse_decrqm_1016(b"\x1b[?1016;2$y\x1b[?62;c"));
-        assert!(parse_decrqm_1016(b"\x1b[?1016;1$y"));
-        assert!(!parse_decrqm_1016(b"\x1b[?1016;0$y\x1b[?62;c"));
-        assert!(!parse_decrqm_1016(b"\x1b[?1016;4$y"));
-        assert!(!parse_decrqm_1016(b"\x1b[?62;c"));
     }
 
     #[test]
@@ -531,7 +530,7 @@ mod tests {
     }
 
     #[test]
-    fn scrollbar_native_poll_clears_drag_state_when_released_outside_window() {
+    fn scrollbar_native_poll_falls_back_on_failure_and_stops_on_release() {
         let mut snap = snapshot();
         let mut commits = (*snap.commits).clone();
         let original = commits.last().unwrap().clone();
@@ -563,8 +562,30 @@ mod tests {
             ts.state().drag_state,
             Some(DragState::Scrollbar(_))
         ));
+        // A failed sampler must hand the active drag to ordinary terminal events.
+        input.local = Some((Pointer::Simulated(Sample::Unavailable), ts.now()));
+        let actions = input.poll(ts.state());
+        ts.dispatch_many(actions);
+        assert!(input.deadline().is_none());
+        assert!(matches!(
+            ts.state().drag_state,
+            Some(DragState::Scrollbar(_))
+        ));
+        // An initial position that arrives after moving has no valid origin.
+        input.local = Some((Pointer::Simulated(Sample::Pressed(300.)), ts.now()));
+        let drag = input.route(
+            mouse(
+                MouseEventKind::Drag(MouseButton::Left),
+                bar.track.x,
+                bar.track.bottom() - 1,
+            ),
+            ts.state(),
+        );
+        ts.dispatch_many(drag);
+        assert!(ts.state().log.graph.scroll_offset > 0);
+
         // Simulate an active native sampler whose button was released outside the terminal.
-        input.local = Some((Pointer::released(), ts.now()));
+        input.local = Some((Pointer::Simulated(Sample::Released), ts.now()));
         let actions = input.poll(ts.state());
         assert!(
             matches!(actions.as_slice(), [Action::SetDragState(None)]),

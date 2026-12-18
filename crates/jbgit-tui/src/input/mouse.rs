@@ -169,8 +169,11 @@ fn route_mouse_scroll(col: u16, row: u16, delta: isize, state: &AppState) -> Vec
                 }
                 return Vec::new();
             }
-            Bar(target @ (T::Message | T::Pane(P::ConflictEditor)), bar)
-            | HitTarget::ScrollBody(target @ (T::Message | T::Pane(P::ConflictEditor)), bar) => {
+            Bar(target @ (T::Message | T::Pane(P::ConflictEditor | P::ReadOnlyModal)), bar)
+            | HitTarget::ScrollBody(
+                target @ (T::Message | T::Pane(P::ConflictEditor | P::ReadOnlyModal)),
+                bar,
+            ) => {
                 let cap = bar.page.saturating_sub(1).max(1) as isize;
                 let step = delta.clamp(-cap, cap);
                 let base = super::scrollbar::live_offset(state, *target).unwrap_or(bar.offset);
@@ -556,6 +559,7 @@ fn route_mouse_left_down(
             depth: menu_depth,
             idx: item_idx,
         }],
+        HitTarget::Scrollbar(_, bar) if bar.track.height <= 1 => Vec::new(),
         HitTarget::Scrollbar(target, bar) => {
             let (grab, jump) = bar.grab(row);
             if let Some(offset) = jump {

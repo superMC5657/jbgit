@@ -63,6 +63,7 @@ pub enum ScrollPane {
     Remotes,
     RebaseDiff,
     CommitMessageModal,
+    ReadOnlyModal,
     ReflogDiff,
     BranchCleanup,
     ConflictEditor,

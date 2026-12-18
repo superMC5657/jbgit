@@ -15,6 +15,8 @@ use ratatui::backend::CrosstermBackend;
 
 mod native;
 mod pointer;
+#[cfg(any(unix, test))]
+mod probe;
 
 use crate::graph::renderer::CellPixelSize;
 
@@ -26,10 +28,15 @@ pub type TuiTerminal = Terminal<CrosstermBackend<Stdout>>;
 
 pub struct TerminalGuard {
     terminal: TuiTerminal,
+    startup_events: Vec<crossterm::event::Event>,
     pub(crate) pointer: pointer::Input,
 }
 
 impl TerminalGuard {
+    pub fn take_startup_events(&mut self) -> Vec<crossterm::event::Event> {
+        std::mem::take(&mut self.startup_events)
+    }
+
     pub fn pointer_deadline(&self) -> Option<std::time::Instant> {
         self.pointer.deadline()
     }
@@ -47,11 +54,10 @@ impl TerminalGuard {
         }
     }
 
-    fn init_pointer(&mut self) {
+    fn init_pointer(&mut self, sgr_probed: bool) {
         let cell = crossterm::terminal::window_size()
             .ok()
             .and_then(|w| CellPixelSize::from_window(w.columns, w.rows, w.width, w.height));
-        let sgr_probed = pointer::Mode::should_probe_sgr(cell) && probe_sgr_pixels();
         let mode = pointer::Mode::detect(cell, sgr_probed);
         let pixels = matches!(mode, pointer::Mode::Sgr(_));
         if pixels {
@@ -78,12 +84,30 @@ impl TerminalGuard {
         TERMINAL_ACTIVE.store(true, Ordering::SeqCst);
 
         let mut stdout = io::stdout();
-        execute!(
-            stdout,
-            EnterAlternateScreen,
-            EnableMouseCapture,
-            EnableBracketedPaste
-        )?;
+        execute!(stdout, EnterAlternateScreen, EnableBracketedPaste)?;
+        // Probe before enabling mouse and extended keyboard reports. Never
+        // compete with the running EventStream on return from an editor.
+        #[cfg(unix)]
+        let (sgr_probed, startup_events) = {
+            static SUPPORTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            if let Some(&supported) = SUPPORTED.get() {
+                (supported, Vec::new())
+            } else {
+                let cell = crossterm::terminal::window_size()
+                    .ok()
+                    .and_then(|w| CellPixelSize::from_window(w.columns, w.rows, w.width, w.height));
+                let result = if pointer::Mode::should_probe_sgr(cell) {
+                    probe::run().inspect_err(|_| restore_terminal())?
+                } else {
+                    (false, Vec::new())
+                };
+                let _ = SUPPORTED.set(result.0);
+                result
+            }
+        };
+        #[cfg(not(unix))]
+        let (sgr_probed, startup_events) = (false, Vec::new());
+        execute!(stdout, EnableMouseCapture)?;
 
         if matches!(supports_keyboard_enhancement(), Ok(true)) {
             let flags = KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
@@ -99,9 +123,10 @@ impl TerminalGuard {
 
         let mut guard = Self {
             terminal,
+            startup_events,
             pointer: pointer::Input::new(pointer::Mode::Cells, None),
         };
-        guard.init_pointer();
+        guard.init_pointer(sgr_probed);
         Ok(guard)
     }
 
@@ -173,81 +198,68 @@ fn base64_encode(bytes: &[u8]) -> String {
     b64
 }
 
-#[cfg(unix)]
-fn probe_sgr_pixels() -> bool {
-    use std::time::{Duration, Instant};
-
-    // SAFETY: STDIN_FILENO is always a valid file descriptor constant for isatty.
-    if unsafe { libc::isatty(libc::STDIN_FILENO) } != 1 {
-        return false;
-    }
-    {
-        let mut out = io::stdout().lock();
-        if out
-            .write_all(b"\x1b[?1016$p\x1b[c")
-            .and_then(|()| out.flush())
-            .is_err()
-        {
-            return false;
-        }
-    }
-    let deadline = Instant::now() + Duration::from_millis(50);
-    let mut buf = Vec::with_capacity(64);
-    let mut chunk = [0u8; 64];
-    while buf.len() < 256 {
-        let Some(rem) = deadline.checked_duration_since(Instant::now()) else {
-            break;
-        };
-        let timeout_ms = rem.as_millis().clamp(1, 50) as libc::c_int;
-        let mut pfd = libc::pollfd {
-            fd: libc::STDIN_FILENO,
-            events: libc::POLLIN,
-            revents: 0,
-        };
-        // SAFETY: `pfd` points to a valid single `pollfd` struct.
-        let ready = unsafe { libc::poll(&mut pfd, 1, timeout_ms) };
-        if ready <= 0 || (pfd.revents & libc::POLLIN) == 0 {
-            break;
-        }
-        // SAFETY: `chunk` is a valid mutable byte buffer of `chunk.len()` bytes.
-        let n = unsafe { libc::read(libc::STDIN_FILENO, chunk.as_mut_ptr().cast(), chunk.len()) };
-        if n <= 0 {
-            break;
-        }
-        buf.extend_from_slice(&chunk[..n as usize]);
-        if has_da1_reply(&buf) {
-            break;
-        }
-    }
-    pointer::parse_decrqm_1016(&buf)
-}
-
-#[cfg(unix)]
-fn has_da1_reply(buf: &[u8]) -> bool {
-    let mut i = 0;
-    while i + 3 <= buf.len() {
-        if buf[i] == 0x1b && buf[i + 1] == b'[' && buf[i + 2] == b'?' {
-            let mut j = i + 3;
-            while j < buf.len() && (buf[j].is_ascii_digit() || buf[j] == b';') {
-                j += 1;
-            }
-            if j < buf.len() && buf[j] == b'c' {
-                return true;
-            }
-        }
-        i += 1;
-    }
-    false
-}
-
-#[cfg(not(unix))]
-fn probe_sgr_pixels() -> bool {
-    false
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sgr_probe_replays_user_keys_in_order_and_ignores_terminal_replies() {
+        use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+        let (supported, events) = probe::decode("j\x1b[?1016;2$y中\x1b[B\x1b[?62;4;c\r".as_bytes());
+        assert!(supported);
+        assert_eq!(
+            events,
+            [
+                Event::Key(KeyCode::Char('j').into()),
+                Event::Key(KeyCode::Char('中').into()),
+                Event::Key(KeyCode::Down.into()),
+                Event::Key(KeyCode::Enter.into()),
+            ]
+        );
+        let (supported, events) = probe::decode(b"\x03\x1b[?1016;0$y\x1b[?62;c");
+        assert!(!supported);
+        assert_eq!(
+            events,
+            [Event::Key(KeyEvent::new(
+                KeyCode::Char('c'),
+                KeyModifiers::CONTROL
+            ))]
+        );
+        let (supported, events) = probe::decode(b"\x1b[200~q\x1b[?1016;1$y\x1b[201~");
+        assert!(!supported);
+        assert_eq!(events, [Event::Paste("q\x1b[?1016;1$y".into())]);
+        let (_, keys) = probe::decode(b"\x1bx\x1b[1;5C\x1bOP");
+        assert_eq!(
+            keys,
+            [
+                Event::Key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::ALT)),
+                Event::Key(KeyEvent::new(KeyCode::Right, KeyModifiers::CONTROL)),
+                Event::Key(KeyCode::F(1).into()),
+            ]
+        );
+        for (reply, expected) in [
+            ("\x1b[?1016;1$y", true),
+            ("\x1b[?1016;4$y", false),
+            ("\x1b[?62;c", false),
+        ] {
+            assert_eq!(probe::decode(reply.as_bytes()), (expected, vec![]));
+        }
+        let (supported, events) = probe::decode(b"q");
+        assert!(!supported);
+        assert_eq!(events, [Event::Key(KeyCode::Char('q').into())]);
+    }
+
+    #[test]
+    fn probe_keeps_function_keys_and_never_dispatches_truncated_frames() {
+        use crossterm::event::{Event, KeyCode};
+        assert_eq!(
+            probe::decode(b"\x1b[15~\x1b[19~\x1b[24~").1,
+            [5, 8, 12].map(|n| Event::Key(KeyCode::F(n).into()))
+        );
+        for incomplete in [b"\x1b[?1016;2$".as_slice(), b"\x1b[200~abc", b"\xe4\xb8"] {
+            assert!(probe::decode(incomplete).1.is_empty());
+        }
+    }
 
     #[test]
     fn base64_osc52_payload_matches_reference() {

@@ -976,9 +976,9 @@ fn stage_review_fixes_amend_diff_gutter_click_draft_persistence_and_push_confirm
     });
     ts.dispatch(Action::StageToggleGroupByDir);
     ts.dispatch(Action::SelectCommitStageRow(3));
-    let vcs = b"let x = old_val;\n";
-    let staged = b"let x = staged_val;\n";
-    let local = b"let x = local_val;\n";
+    let vcs = b"old = value;\nsecond old\nlet x = old_val;\n";
+    let staged = b"local = staged;\nsecond staged\nlet x = staged_val;\n";
+    let local = b"local = value;\nsecond local\nlet x = local_val;\n";
     let tracker = jbgit_core::StageLineTracker::new(vcs, staged, local);
     let (hunks, is_truncated) = tracker.build_interactive_hunks(false, DiffContext::Three, 20_000);
     ts.deliver_engine_event(EngineEvent::StageFileDiffLoaded {
@@ -1031,7 +1031,23 @@ fn stage_review_fixes_amend_diff_gutter_click_draft_persistence_and_push_confirm
         ts.state().modal_stack.last(),
         Some(ModalLayer::ThreeWayInspector { .. })
     ));
-    let _ = ts.render(120, 36);
+    let top = ts.render(75, 10);
+    assert!(!super::screen_text(&top).contains("old_val"));
+    // The worktree differs from the index at "value" and from HEAD at "local".
+    // Both words must be highlighted, even though comparisons arrive out of order.
+    let row = (0..10)
+        .find(|&y| super::row_text(&top, y).contains("local = value;"))
+        .unwrap();
+    let x = (0..75).find(|&x| top[(x, row)].symbol() == "l").unwrap();
+    assert_ne!(top[(x, row)].bg, top[(x + 6, row)].bg);
+    assert_eq!(top[(x, row)].bg, top[(x + 8, row)].bg);
+    ts.send_key(KeyCode::PageDown, KeyModifiers::NONE);
+    assert!(super::screen_text(&ts.render(75, 10)).contains("old_val"));
+    ts.render(120, 36);
+    assert_eq!(
+        ts.state().modal_stack.read_only_scroll().unwrap().offset(),
+        0
+    );
     ts.dispatch(Action::PopModal);
     assert!(ts.state().modal_stack.three_way_range_idx().is_none());
 
@@ -2045,7 +2061,7 @@ fn scrollbar_tree_browser_list_wheel_and_click_preserve_preview_focus() {
 }
 
 #[test]
-fn scrollbar_drag_preserves_log_multi_selection_and_push_diff_and_file_history_focus() {
+fn scrollbar_drag_preserves_log_multi_selection_and_file_history_focus() {
     use crate::hit_test::HitTarget;
     use crate::log_view::FileHistoryFocus;
     use crate::widgets::scrollbar::ScrollTarget;
@@ -2171,6 +2187,72 @@ fn scrollbar_drag_preserves_log_multi_selection_and_push_diff_and_file_history_f
     let fh = ts.state().modal_stack.file_history().unwrap();
     assert_eq!(fh.focus, FileHistoryFocus::Commits);
     assert_eq!(fh.affected_selected, 0);
+}
+
+#[test]
+fn stage_scrollbar_drag_keeps_multi_selection() {
+    use crate::widgets::scrollbar::ScrollTarget;
+    let mut ts = TestSession::with_snapshot(super::snapshot());
+    ts.dispatch(Action::SwitchTab(WorkspaceTab::Commit));
+    ts.deliver_engine_event(EngineEvent::StageStatusLoaded {
+        status: Arc::new(StageStatusSnapshot {
+            unstaged: (0..60)
+                .map(|n| StageEntry {
+                    path: format!("file{n}.rs"),
+                    old_path: None,
+                    kind: FileStatusKind::Modified,
+                })
+                .collect(),
+            ..Default::default()
+        }),
+        epoch: 1,
+    });
+    ts.dispatch(Action::SelectCommitStageRow(1));
+    ts.dispatch(Action::StageToggleMulti(1));
+    ts.dispatch(Action::StageToggleMulti(2));
+    let selected = ts.state().stage_workbench.multi_selected().clone();
+    assert_eq!(selected.len(), 2);
+    let cursor = ts.state().stage_workbench.selected_idx();
+    ts.render(120, 22);
+    ts.drag_scrollbar_to_bottom(ScrollTarget::Stage);
+    ts.render(120, 22);
+    let bar = ts
+        .state()
+        .hit_registry
+        .scrollbar(ScrollTarget::Stage)
+        .unwrap();
+    assert_eq!(bar.offset, bar.max_scroll);
+    assert_eq!(ts.state().stage_workbench.multi_selected(), &selected);
+    assert_eq!(ts.state().stage_workbench.selected_idx(), cursor);
+}
+
+#[test]
+fn hook_error_scrollbar_reaches_wrapped_tail_and_preserves_close_keys() {
+    let target = crate::app::ScrollPane::ReadOnlyModal.into();
+    let mut ts = TestSession::with_snapshot(super::snapshot());
+    ts.state_mut().modal_stack.push(ModalLayer::HookError {
+        scroll: crate::app::ScrollViewport::new(),
+        output: format!("{}\nEND_OF_HOOK", "报错".repeat(400)),
+    });
+    let first = ts.render(50, 12);
+    assert!(!super::screen_text(&first).contains("END_OF_HOOK"));
+    let track = ts.state().hit_registry.scrollbar(target).unwrap().track;
+    ts.send_mouse(MouseEventKind::ScrollDown, track.x - 2, track.y);
+    assert_ne!(
+        ts.render(50, 12)[(track.x, track.y)],
+        first[(track.x, track.y)]
+    );
+    ts.send_key(KeyCode::End, KeyModifiers::NONE);
+    assert!(super::screen_text(&ts.render(50, 12)).contains("END_OF_HOOK"));
+    ts.send_key(KeyCode::Home, KeyModifiers::NONE);
+    assert_eq!(
+        ts.render(50, 12)[(track.x, track.y)],
+        first[(track.x, track.y)]
+    );
+    ts.drag_scrollbar_to_bottom(target);
+    assert!(super::screen_text(&ts.render(50, 12)).contains("END_OF_HOOK"));
+    ts.send_key(KeyCode::Enter, KeyModifiers::NONE);
+    assert!(ts.state().modal_stack.last().is_none());
 }
 
 #[test]

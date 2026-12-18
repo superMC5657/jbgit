@@ -482,6 +482,7 @@ impl AppState {
                     .modal_stack
                     .rebase_todo()
                     .map(|r| r.diff_scroll.offset()),
+                P::ReadOnlyModal => self.modal_stack.read_only_scroll().map(|s| s.offset()),
                 P::CommitMessageModal => {
                     self.modal_stack.commit_message_scroll().map(|s| s.offset())
                 }
@@ -714,6 +715,11 @@ impl AppState {
                     r.diff_scroll.set_offset(offset);
                 }
             }
+            ScrollPane::ReadOnlyModal => {
+                if let Some(scroll) = self.modal_stack.read_only_scroll_mut() {
+                    scroll.set_offset(offset);
+                }
+            }
             ScrollPane::CommitMessageModal => {
                 if let Some(scroll) = self.modal_stack.commit_message_scroll_mut() {
                     scroll.set_offset(offset);
@@ -907,6 +913,11 @@ impl AppState {
                     r.diff_scroll.scroll_by(delta, usize::MAX);
                 }
             }
+            ScrollPane::ReadOnlyModal => {
+                if let Some(scroll) = self.modal_stack.read_only_scroll_mut() {
+                    scroll.scroll_by(delta, usize::MAX);
+                }
+            }
             ScrollPane::CommitMessageModal => {
                 if let Some(scroll) = self.modal_stack.commit_message_scroll_mut() {
                     scroll.scroll_by(delta, usize::MAX);
@@ -996,6 +1007,11 @@ impl AppState {
                 ScrollPane::FileHistoryDiff => {
                     if let Some(fh) = self.modal_stack.file_history_mut() {
                         fh.diff.scroll.bind_bound(viewport_h, max_scroll);
+                    }
+                }
+                ScrollPane::ReadOnlyModal => {
+                    if let Some(scroll) = self.modal_stack.read_only_scroll_mut() {
+                        scroll.bind_bound(viewport_h, max_scroll);
                     }
                 }
                 ScrollPane::CommitMessageModal => {

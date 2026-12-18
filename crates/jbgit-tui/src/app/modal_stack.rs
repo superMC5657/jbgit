@@ -79,9 +79,15 @@ pub enum ModalLayer {
     /// Layer 2: multi-file conflict queue table (`Path | Yours | Theirs | Status`).
     ConflictQueue(Box<ConflictQueueState>),
     /// Layer 2: three-way hunk inspector (`HEAD / Staged / Worktree`).
-    ThreeWayInspector { range_idx: Option<usize> },
+    ThreeWayInspector {
+        range_idx: Option<usize>,
+        scroll: ScrollViewport,
+    },
     /// Layer 2: hook or commit failure output modal.
-    HookError { output: String },
+    HookError {
+        output: String,
+        scroll: ScrollViewport,
+    },
     /// Layer 3: right-click / keyboard context menu (supports cascading submenus via `depth`).
     ContextMenu {
         anchor: (u16, u16),
@@ -374,6 +380,24 @@ impl ModalStack {
         }
     }
 
+    pub(crate) fn read_only_scroll(&self) -> Option<&ScrollViewport> {
+        match self.last()? {
+            ModalLayer::HookError { scroll, .. } | ModalLayer::ThreeWayInspector { scroll, .. } => {
+                Some(scroll)
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn read_only_scroll_mut(&mut self) -> Option<&mut ScrollViewport> {
+        match self.last_mut()? {
+            ModalLayer::HookError { scroll, .. } | ModalLayer::ThreeWayInspector { scroll, .. } => {
+                Some(scroll)
+            }
+            _ => None,
+        }
+    }
+
     pub fn commit_message_scroll(&self) -> Option<&ScrollViewport> {
         self.layers.iter().rev().find_map(|l| match l {
             ModalLayer::CommitMessage { scroll, .. } => Some(scroll),
@@ -616,7 +640,7 @@ impl ModalStack {
 
     pub fn three_way_range_idx(&self) -> Option<usize> {
         self.layers.iter().rev().find_map(|l| match l {
-            ModalLayer::ThreeWayInspector { range_idx } => *range_idx,
+            ModalLayer::ThreeWayInspector { range_idx, .. } => *range_idx,
             _ => None,
         })
     }

@@ -371,6 +371,20 @@ impl TestSession {
             .collect()
     }
 
+    pub(super) fn drag_scrollbar_to_bottom(
+        &mut self,
+        target: crate::widgets::scrollbar::ScrollTarget,
+    ) {
+        use crossterm::event::{
+            MouseButton::Left,
+            MouseEventKind::{Down, Drag, Up},
+        };
+        let track = self.state().hit_registry.scrollbar(target).unwrap().track;
+        self.send_mouse(Down(Left), track.x, track.y);
+        self.send_mouse(Drag(Left), track.x, track.bottom() - 1);
+        self.send_mouse(Up(Left), track.x, track.bottom() - 1);
+    }
+
     pub(super) fn region_of(&self, pred: impl Fn(&HitTarget) -> bool) -> Rect {
         self.state()
             .hit_registry

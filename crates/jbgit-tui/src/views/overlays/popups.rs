@@ -1,16 +1,16 @@
 use jbgit_core::word_diff;
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
+use ratatui::widgets::{Block, Borders, Paragraph};
 use unicode_width::UnicodeWidthStr;
 
 use crate::app::{AppState, PopupKind, RenderContext};
 use crate::hit_test::HitTarget;
 use crate::keymap::{KeyAction, help::shortcuts_help_hint};
 use crate::log_view::FilterField;
-use crate::syntax::render_diff_line_spans_with_tab;
+use crate::syntax::{DiffLineRenderOptions, wrap_diff_line_spans_opts, wrapped_line_row_count};
 use crate::views::palette_preview::render_palette_preview;
 use crate::views::truncate_to_width;
 
@@ -143,11 +143,72 @@ pub(super) fn render_three_way_inspector_modal(
     state: &AppState,
     ctx: &mut RenderContext<'_>,
     range_idx: Option<usize>,
+    offset: usize,
     z: u8,
 ) {
     let title = ctx.t("popup.three_way_title").to_string();
     let inner = render_centered_popup_box(frame, screen, ctx, 84, 22, title, z);
-    render_three_way_inspector_popup(frame, inner, state, ctx, range_idx);
+    let mut lines = Vec::new();
+    let (local, staged, head);
+    if let Some(diff) = state.stage_workbench.current_diff()
+        && let Some(range) = state.stage_workbench.three_way_range_for_popup(range_idx)
+    {
+        local = diff.tracker.local_doc.slice_display(range.local_range);
+        staged = diff.tracker.staged_doc.slice_display(range.staged_range);
+        head = diff.tracker.vcs_doc.slice_display(range.vcs_range);
+        let theme = ctx.theme;
+        for (title, color, word_bg, rows, a, b) in [
+            (
+                "popup.three_way_worktree",
+                theme.status_added,
+                theme.diff_add_word_bg,
+                &local,
+                &staged,
+                &head,
+            ),
+            (
+                "popup.three_way_staged",
+                theme.status_modified,
+                theme.diff_mod_bg,
+                &staged,
+                &head,
+                &local,
+            ),
+            (
+                "popup.three_way_head",
+                theme.fg_muted,
+                theme.diff_del_word_bg,
+                &head,
+                &staged,
+                &local,
+            ),
+        ] {
+            lines.push(ReadOnlyLine::plain(
+                format!("── {} ──", ctx.t(title)),
+                Style::default().fg(color).add_modifier(Modifier::BOLD),
+            ));
+            if rows.is_empty() {
+                lines.push(ReadOnlyLine::plain(
+                    ctx.t("popup.three_way_empty").to_owned(),
+                    Style::default().fg(theme.fg_muted),
+                ));
+            }
+            for (i, text) in rows.iter().enumerate() {
+                lines.push(ReadOnlyLine {
+                    text: text.as_str().into(),
+                    style: Style::default().fg(theme.fg_primary),
+                    compare: [a.get(i), b.get(i)],
+                    word_bg: Some(word_bg),
+                });
+            }
+        }
+    } else {
+        lines.push(ReadOnlyLine::plain(
+            ctx.t("popup.three_way_hint").to_owned(),
+            Style::default().fg(ctx.theme.fg_muted),
+        ));
+    }
+    render_read_only_rows(frame, inner, ctx, offset, &lines);
 }
 
 pub(super) fn render_hook_error_modal(
@@ -155,11 +216,33 @@ pub(super) fn render_hook_error_modal(
     screen: Rect,
     ctx: &mut RenderContext<'_>,
     output: &str,
+    offset: usize,
     z: u8,
 ) {
     let title = ctx.t("popup.hook_error_title").to_string();
     let inner = render_centered_popup_box(frame, screen, ctx, 84, 20, title, z);
-    render_hook_error_popup(frame, inner, ctx, output);
+    let error_style = Style::default().fg(ctx.theme.status_conflicted);
+    let mut lines: Vec<_> = output
+        .lines()
+        .map(|line| ReadOnlyLine::plain(line, error_style))
+        .collect();
+    if lines.is_empty() {
+        lines.push(ReadOnlyLine::plain(
+            ctx.t("popup.hook_error_fallback").to_owned(),
+            error_style,
+        ));
+    }
+    let hint = ctx.t_hints(
+        "popup.hook_error_preserved",
+        &ctx.hints(&[crate::config::KeymapScope::Modal])
+            .key("close", crate::keymap::KeyAction::Cancel),
+    );
+    lines.push(ReadOnlyLine::plain("", Style::default()));
+    lines.push(ReadOnlyLine::plain(
+        hint,
+        Style::default().fg(ctx.theme.fg_muted),
+    ));
+    render_read_only_rows(frame, inner, ctx, offset, &lines);
 }
 
 fn render_shortcuts_help_popup(
@@ -1063,139 +1146,91 @@ fn render_commit_history_popup(
     }
 }
 
-fn render_three_way_inspector_popup(
-    frame: &mut Frame<'_>,
-    inner: Rect,
-    state: &AppState,
-    ctx: &RenderContext<'_>,
-    range_idx: Option<usize>,
-) {
-    let mut lines = Vec::new();
-    if let Some(diff) = state.stage_workbench.current_diff()
-        && let Some(range) = state.stage_workbench.three_way_range_for_popup(range_idx)
-    {
-        let max_w = inner.width.saturating_sub(4) as usize;
-        let local_rows = diff.tracker.local_doc.slice_display(range.local_range);
-        let staged_rows = diff.tracker.staged_doc.slice_display(range.staged_range);
-        let vcs_rows = diff.tracker.vcs_doc.slice_display(range.vcs_range);
-
-        let compute_ranges = |primary: &[String], other_a: &[String], other_b: &[String]| {
-            primary
-                .iter()
-                .enumerate()
-                .map(|(idx, line)| {
-                    let mut ranges = Vec::new();
-                    if let Some(a) = other_a.get(idx) {
-                        let (r, _) = word_diff(line, a);
-                        ranges.extend(r);
-                    }
-                    if let Some(b) = other_b.get(idx) {
-                        let (r, _) = word_diff(line, b);
-                        ranges.extend(r);
-                    }
-                    ranges
-                })
-                .collect::<Vec<_>>()
-        };
-
-        let local_word_ranges = compute_ranges(&local_rows, &staged_rows, &vcs_rows);
-        let staged_word_ranges = compute_ranges(&staged_rows, &vcs_rows, &local_rows);
-        let vcs_word_ranges = compute_ranges(&vcs_rows, &staged_rows, &local_rows);
-
-        let mut push_section =
-            |title: &str,
-             color: ratatui::style::Color,
-             word_bg: ratatui::style::Color,
-             rows: &[String],
-             word_ranges: &[Vec<(usize, usize)>]| {
-                lines.push(Line::from(Span::styled(
-                    format!(" ── {title} ──"),
-                    Style::default().fg(color).add_modifier(Modifier::BOLD),
-                )));
-                if rows.is_empty() {
-                    lines.push(Line::from(Span::styled(
-                        ctx.t("popup.three_way_empty").to_string(),
-                        Style::default().fg(ctx.theme.fg_muted),
-                    )));
-                } else {
-                    let base = Style::default().fg(ctx.theme.fg_primary);
-                    for (idx, r) in rows.iter().enumerate() {
-                        let wr = word_ranges.get(idx).map(Vec::as_slice).unwrap_or(&[]);
-                        let mut spans = vec![Span::raw("   ")];
-                        spans.extend(render_diff_line_spans_with_tab(
-                            r,
-                            &[],
-                            wr,
-                            max_w,
-                            ctx.diff_tab_size(),
-                            base,
-                            word_bg,
-                            ctx.theme.true_color,
-                        ));
-                        lines.push(Line::from(spans));
-                    }
-                }
-            };
-        push_section(
-            ctx.t("popup.three_way_worktree"),
-            ctx.theme.status_added,
-            ctx.theme.diff_add_word_bg,
-            &local_rows,
-            &local_word_ranges,
-        );
-        push_section(
-            ctx.t("popup.three_way_staged"),
-            ctx.theme.status_modified,
-            ctx.theme.diff_mod_bg,
-            &staged_rows,
-            &staged_word_ranges,
-        );
-        push_section(
-            ctx.t("popup.three_way_head"),
-            ctx.theme.fg_muted,
-            ctx.theme.diff_del_word_bg,
-            &vcs_rows,
-            &vcs_word_ranges,
-        );
-    } else {
-        lines.push(Line::from(Span::styled(
-            ctx.t("popup.three_way_hint").to_string(),
-            Style::default().fg(ctx.theme.fg_muted),
-        )));
-    }
-    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
+struct ReadOnlyLine<'a> {
+    text: std::borrow::Cow<'a, str>,
+    style: Style,
+    compare: [Option<&'a String>; 2],
+    word_bg: Option<Color>,
 }
 
-fn render_hook_error_popup(
+impl<'a> ReadOnlyLine<'a> {
+    fn plain(text: impl Into<std::borrow::Cow<'a, str>>, style: Style) -> Self {
+        Self {
+            text: text.into(),
+            style,
+            compare: [None; 2],
+            word_bg: None,
+        }
+    }
+
+    fn indent(&self) -> &'static str {
+        if self.word_bg.is_some() { "   " } else { " " }
+    }
+}
+
+fn render_read_only_rows(
     frame: &mut Frame<'_>,
     inner: Rect,
-    ctx: &RenderContext<'_>,
-    output: &str,
+    ctx: &mut RenderContext<'_>,
+    offset: usize,
+    lines: &[ReadOnlyLine<'_>],
 ) {
-    let msg = if output.is_empty() {
-        ctx.t("popup.hook_error_fallback")
-    } else {
-        output
-    };
-    let mut lines: Vec<Line<'_>> = msg
-        .lines()
-        .map(|l| {
-            Line::from(Span::styled(
-                format!(" {l}"),
-                Style::default().fg(ctx.theme.status_conflicted),
-            ))
-        })
-        .collect();
-    lines.push(Line::from(""));
-    lines.push(Line::from(Span::styled(
-        ctx.t_hints(
-            "popup.hook_error_preserved",
-            &ctx.hints(&[crate::config::KeymapScope::Modal])
-                .key("close", crate::keymap::KeyAction::Cancel),
-        ),
-        Style::default().fg(ctx.theme.fg_muted),
-    )));
-    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
+    let pane = crate::app::ScrollPane::ReadOnlyModal;
+    let page = usize::from(inner.height);
+    let tab = ctx.diff_tab_size();
+    // Measure at the actual gutter width. Compute word diffs and styled spans
+    // only for logical lines intersecting the visible window.
+    let (heights, total) = crate::widgets::scrollbar::wrapped_layout(inner, lines.len(), |width| {
+        let heights: Vec<_> = lines
+            .iter()
+            .map(|line| {
+                wrapped_line_row_count(&line.text, width.saturating_sub(line.indent().len()), tab)
+            })
+            .collect();
+        let total = heights.iter().sum();
+        (heights, total)
+    });
+    let max = total.saturating_sub(page);
+    ctx.record_scroll_bound(pane, page, max);
+    let mut skip = offset.min(max);
+    let body = ctx.scrollbar_with_body(frame, inner, total, skip, pane);
+    let mut visible = Vec::with_capacity(page);
+    for (line, height) in lines.iter().zip(heights) {
+        if visible.len() == page {
+            break;
+        }
+        if skip >= height {
+            skip -= height;
+            continue;
+        }
+        let indent = line.indent();
+        let opts = DiffLineRenderOptions::plain(
+            usize::from(body.width).saturating_sub(indent.len()),
+            tab,
+            line.style,
+            line.word_bg.unwrap_or(Color::Reset),
+            ctx.theme.true_color,
+        );
+        let mut ranges: Vec<_> = line
+            .compare
+            .iter()
+            .flatten()
+            .flat_map(|other| word_diff(&line.text, other).0)
+            .collect();
+        // StyleCursor advances monotonically. The two comparisons are
+        // individually ordered but may start at opposite ends of the line.
+        ranges.sort_unstable();
+        for mut spans in wrap_diff_line_spans_opts(&line.text, &[], &ranges, opts)
+            .into_iter()
+            .skip(skip)
+            .take(page - visible.len())
+        {
+            spans.insert(0, Span::raw(indent));
+            visible.push(Line::from(spans));
+        }
+        skip = 0;
+    }
+    frame.render_widget(Paragraph::new(visible), body);
 }
 
 /// Confirm / cancel placeholders shared by the single-line input popups.

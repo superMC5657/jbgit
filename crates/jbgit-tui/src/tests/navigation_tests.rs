@@ -889,7 +889,7 @@ fn reflog_and_push_dialog_braces_switch_commits_in_changes_pane() {
     pts.deliver_engine_event(EngineEvent::OutgoingLoaded {
         bundle: Arc::new(OutgoingBundle {
             key: out_key,
-            commits: commits_list[..3].to_vec(),
+            commits: commits_list.to_vec(),
             files_changed: 3,
             remote_exists: true,
             remote_oid: Some(oid(10)),
@@ -941,6 +941,14 @@ fn reflog_and_push_dialog_braces_switch_commits_in_changes_pane() {
     });
     pts.dispatch(Action::PushToggleDiff);
     assert!(pts.state().modal_stack.push_dialog().unwrap().show_diff);
+    pts.render(120, 16);
+    pts.drag_scrollbar_to_bottom(crate::app::ScrollPane::PushCommits.into());
+    pts.render(120, 16);
+    let pd = pts.state().modal_stack.push_dialog().unwrap();
+    assert!(pd.commit_scroll.offset() > 0);
+    assert!(pd.show_diff);
+    assert_eq!(pd.selected_commit, 0);
+    assert_eq!(pd.focus, PushDialogFocus::Files);
     pts.send_key(KeyCode::Char('}'), KeyModifiers::NONE);
     {
         let pd = pts.state().modal_stack.push_dialog().unwrap();

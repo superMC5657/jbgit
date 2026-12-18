@@ -2175,7 +2175,10 @@ impl CommitWorkbench {
                         output.push_str("\n\n");
                         output.push_str(ctx.i18n.t("dialog.gpg_failed.hint"));
                     }
-                    ctx.modals.push(ModalLayer::HookError { output });
+                    ctx.modals.push(ModalLayer::HookError {
+                        output,
+                        scroll: ScrollViewport::new(),
+                    });
                 }
                 None
             }
@@ -2663,6 +2666,7 @@ impl CommitWorkbench {
                     self.diff_cursor_row = r;
                 }
                 ctx.modals.push(ModalLayer::ThreeWayInspector {
+                    scroll: ScrollViewport::new(),
                     range_idx: *range_idx,
                 });
             }
@@ -2683,6 +2687,7 @@ impl CommitWorkbench {
                                 self.diff_cursor_row = hr;
                             }
                             ctx.modals.push(ModalLayer::ThreeWayInspector {
+                                scroll: ScrollViewport::new(),
                                 range_idx: Some(sr_idx),
                             });
                         }
