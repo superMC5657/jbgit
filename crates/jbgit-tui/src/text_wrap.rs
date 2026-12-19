@@ -11,15 +11,17 @@ struct Layout<F> {
     row: usize,
     used: usize,
     logical: usize,
+    pending_wrap: bool,
     emit: F,
 }
 
 impl<F: FnMut(usize, usize, &str)> Layout<F> {
     #[inline]
     fn fit(&mut self, cells: usize) {
-        if self.used > 0 && cells > self.width.saturating_sub(self.used) {
+        if self.pending_wrap || (self.used > 0 && cells > self.width.saturating_sub(self.used)) {
             self.row += 1;
             self.used = 0;
+            self.pending_wrap = false;
         }
     }
 
@@ -82,12 +84,20 @@ impl<F: FnMut(usize, usize, &str)> Layout<F> {
                 }
             }
         } else {
+            let mut prev_alnum = false;
             for (i, glyph) in token.grapheme_indices(true) {
                 let ch = glyph.chars().next().unwrap();
-                let apostrophe = matches!(ch, '\'' | '’') && i > 0 && i + glyph.len() < token.len();
-                if !ch.is_alphanumeric() && ch != '_' && !apostrophe {
+                let alnum = ch.is_alphanumeric();
+                let apostrophe = matches!(ch, '\'' | '’')
+                    && prev_alnum
+                    && token[i + glyph.len()..]
+                        .chars()
+                        .next()
+                        .is_some_and(char::is_alphanumeric);
+                if !alnum && ch != '_' && !apostrophe {
                     punct(i, glyph.len());
                 }
+                prev_alnum = alnum;
             }
         }
         if from < token.len() {
@@ -106,6 +116,9 @@ impl<F: FnMut(usize, usize, &str)> Layout<F> {
             if take > 0 {
                 (self.emit)(self.row, start, &spaces[..take]);
                 self.used += take;
+            }
+            if take < spaces.len() {
+                self.pending_wrap = true;
             }
             return;
         }
@@ -206,6 +219,7 @@ pub(crate) fn wrap_line(
         row: 0,
         used: 0,
         logical: 0,
+        pending_wrap: false,
         emit,
     };
     let tab = tab_size.clamp(1, 16);
@@ -455,6 +469,51 @@ mod tests {
                 .filter_map(|(i, row)| row.cursor.map(|b| (i, b)))
                 .collect();
             assert_eq!(cursors, [if col < 6 { (0, col) } else { (1, col - 6) }]);
+        }
+    }
+
+    #[test]
+    fn word_wrap_splits_non_ascii_quoted_words_only_around_outer_quotes() {
+        assert_eq!(wrap_text("('hello')", 5), ["('", "hello", "')"]);
+        assert_eq!(wrap_text("('école')", 5), ["('", "école", "')"]);
+        assert_eq!(wrap_text("['école']", 5), ["['", "école", "']"]);
+        assert_eq!(wrap_text("(’école’)", 5), ["(’", "école", "’)"]);
+        assert_eq!(wrap_text("('l’école')", 7), ["('", "l’école", "')"]);
+        assert_eq!(wrap_text("(e\u{0301}'s)", 3), ["(", "e\u{0301}'s", ")"]);
+    }
+
+    #[test]
+    fn word_wrap_forces_new_row_after_collapsed_space_before_zero_width_glyph() {
+        let rows: Vec<_> = editor_rows("hello \u{0301}", 5, Some(6)).collect();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].text, "hello");
+        assert_eq!(rows[1].text, "\u{0301}");
+        assert_eq!(rows[1].start, 6);
+        assert_eq!(rows[1].char_start, 6);
+        assert_eq!(rows[1].cursor, Some(0));
+
+        for line in [
+            "hello \u{0301}",
+            "hello   \u{0301}",
+            "hello \u{200d} world",
+            "a\u{0301} \u{0301}",
+        ] {
+            for width in 1..=8 {
+                for col in 0..=line.chars().count() {
+                    let rows: Vec<_> = editor_rows(line, width, Some(col)).collect();
+                    assert_eq!(rows.iter().filter(|r| r.cursor.is_some()).count(), 1);
+                    for (idx, row) in rows.iter().enumerate() {
+                        if let Some(b) = row.cursor {
+                            assert!(row.text.is_char_boundary(b));
+                            let _ = &row.text[..b];
+                        }
+                        for click_col in 0..=10 {
+                            let c = row.char_at(line, click_col, rows.get(idx + 1));
+                            assert!(c <= line.chars().count());
+                        }
+                    }
+                }
+            }
         }
     }
 }

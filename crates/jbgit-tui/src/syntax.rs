@@ -783,6 +783,14 @@ pub fn wrapped_line_row_count(text: &str, max_width: usize, tab_size: usize) -> 
     crate::text_wrap::wrap_line(text, max_width, tab_size, |_, _, _| {})
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum MatchKind {
+    None,
+    Word,
+    Search,
+    ActiveSearch,
+}
+
 struct StyleCursor<'a> {
     syntax_tokens: &'a [SyntaxToken],
     word_ranges: &'a [(usize, usize)],
@@ -825,16 +833,7 @@ impl<'a> StyleCursor<'a> {
         self.style_for(pos, pos + 1)
     }
 
-    /// A partial match styles the whole terminal glyph. Never split a
-    /// grapheme between spans, which Ratatui measures independently.
-    fn style_for(&mut self, pos: usize, end: usize) -> Style {
-        while let Some(t) = self.syntax_tokens.get(self.ti) {
-            if t.end <= pos || t.start >= t.end {
-                self.ti += 1;
-            } else {
-                break;
-            }
-        }
+    fn advance_highlights(&mut self, pos: usize) {
         while let Some(&(ws, we)) = self.word_ranges.get(self.wi) {
             if we <= pos || ws >= we {
                 self.wi += 1;
@@ -849,6 +848,56 @@ impl<'a> StyleCursor<'a> {
                 break;
             }
         }
+    }
+
+    fn match_kind(&mut self, pos: usize, end: usize) -> MatchKind {
+        self.advance_highlights(pos);
+        if let Some((as_, ae)) = self.active_search_range
+            && as_ < end
+            && pos < ae
+        {
+            MatchKind::ActiveSearch
+        } else if self
+            .search_ranges
+            .get(self.si)
+            .is_some_and(|&(ss, se)| ss < end && pos < se)
+        {
+            MatchKind::Search
+        } else if self
+            .word_ranges
+            .get(self.wi)
+            .is_some_and(|&(ws, we)| ws < end && pos < we)
+        {
+            MatchKind::Word
+        } else {
+            MatchKind::None
+        }
+    }
+
+    fn apply_match(&self, style: Style, kind: MatchKind) -> Style {
+        match kind {
+            MatchKind::None => style,
+            MatchKind::Word => style.bg(self.word_bg).add_modifier(Modifier::BOLD),
+            MatchKind::Search => style.patch(self.search_style),
+            MatchKind::ActiveSearch => style.patch(self.active_search_style),
+        }
+    }
+
+    /// A partial match styles the whole terminal glyph. Never split a
+    /// grapheme between spans, which Ratatui measures independently.
+    fn style_for(&mut self, pos: usize, end: usize) -> Style {
+        self.style_for_with_kind(pos, end).0
+    }
+
+    fn style_for_with_kind(&mut self, pos: usize, end: usize) -> (Style, MatchKind) {
+        while let Some(t) = self.syntax_tokens.get(self.ti) {
+            if t.end <= pos || t.start >= t.end {
+                self.ti += 1;
+            } else {
+                break;
+            }
+        }
+        self.advance_highlights(pos);
 
         let mut style = self.base;
         if let Some(t) = self
@@ -867,26 +916,30 @@ impl<'a> StyleCursor<'a> {
                 style = style.add_modifier(Modifier::UNDERLINED);
             }
         }
+        let mut kind = MatchKind::None;
         if self
             .word_ranges
             .get(self.wi)
             .is_some_and(|&(ws, we)| ws < end && pos < we)
         {
             style = style.bg(self.word_bg).add_modifier(Modifier::BOLD);
+            kind = MatchKind::Word;
         }
         if let Some((as_, ae)) = self.active_search_range
             && as_ < end
             && pos < ae
         {
             style = self.active_search_style;
+            kind = MatchKind::ActiveSearch;
         } else if self
             .search_ranges
             .get(self.si)
             .is_some_and(|&(ss, se)| ss < end && pos < se)
         {
             style = self.search_style;
+            kind = MatchKind::Search;
         }
-        style
+        (style, kind)
     }
 }
 
@@ -1010,12 +1063,17 @@ pub fn wrap_diff_line_spans_opts(
         let mut paint = |offset: usize, glyph: &str| {
             let byte = start + offset;
             let end = byte + glyph.len();
-            let edge = (previous_end < byte)
-                .then(|| cursor.style_for(previous_end, byte))
-                .filter(|s| *s != opts.base);
-            let mut style = cursor.style_for(byte, end);
-            if let Some(marker) = edge {
-                style = style.patch(marker).add_modifier(Modifier::UNDERLINED);
+            let edge = if previous_end < byte {
+                cursor.match_kind(previous_end, byte)
+            } else {
+                MatchKind::None
+            };
+            let (mut style, glyph_kind) = cursor.style_for_with_kind(byte, end);
+            if edge != MatchKind::None {
+                if edge > glyph_kind {
+                    style = cursor.apply_match(style, edge);
+                }
+                style = style.add_modifier(Modifier::UNDERLINED);
             }
             previous_end = end;
             for ch in glyph.chars() {
@@ -1536,6 +1594,64 @@ mod tests {
             assert_eq!(rows[1][0].style.bg, Some(Color::Blue));
             assert!(rows[1][0].style.add_modifier.contains(Modifier::UNDERLINED));
         }
+    }
+
+    #[test]
+    fn word_wrap_syntax_token_across_collapsed_space_does_not_underline_or_bleed() {
+        let comment = SyntaxToken {
+            start: 0,
+            end: 10,
+            fg: (128, 128, 128),
+            bold: false,
+            italic: true,
+            underline: false,
+        };
+        let opts = DiffLineRenderOptions::plain(6, 4, Style::default(), Color::Red, true);
+        let rows = wrap_diff_line_spans_opts("// fix bug", &[comment], &[], opts);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[1][0].content, "bug");
+        assert_eq!(rows[1][0].style.fg, Some(Color::Rgb(128, 128, 128)));
+        assert!(!rows[1][0].style.add_modifier.contains(Modifier::UNDERLINED));
+
+        // Word-diff highlight on the collapsed space carries word_bg + underline
+        // without clobbering the next row's own syntax token color.
+        let tokens = [
+            SyntaxToken {
+                start: 0,
+                end: 6,
+                fg: (0, 200, 0),
+                bold: false,
+                italic: false,
+                underline: false,
+            },
+            SyntaxToken {
+                start: 6,
+                end: 11,
+                fg: (200, 200, 0),
+                bold: false,
+                italic: false,
+                underline: false,
+            },
+        ];
+        let opts = DiffLineRenderOptions::plain(5, 4, Style::default(), Color::Red, true);
+        let rows = wrap_diff_line_spans_opts("hello world", &tokens, &[(5, 6)], opts);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[1][0].content, "w");
+        assert_eq!(rows[1][0].style.fg, Some(Color::Rgb(200, 200, 0)));
+        assert_eq!(rows[1][0].style.bg, Some(Color::Red));
+        assert!(rows[1][0].style.add_modifier.contains(Modifier::UNDERLINED));
+
+        // Inactive search on the collapsed space must not override active search on the next glyph.
+        let mut opts = DiffLineRenderOptions::plain(5, 4, Style::default(), Color::Red, true);
+        opts.search_ranges = &[(5, 6)];
+        opts.search_style = Style::default().bg(Color::Blue);
+        opts.active_search_range = Some((6, 11));
+        opts.active_search_style = Style::default().bg(Color::Yellow);
+        let rows = wrap_diff_line_spans_opts("hello world", &[], &[], opts);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[1][0].content, "w");
+        assert_eq!(rows[1][0].style.bg, Some(Color::Yellow));
+        assert!(rows[1][0].style.add_modifier.contains(Modifier::UNDERLINED));
     }
 
     #[test]
