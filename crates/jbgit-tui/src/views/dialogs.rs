@@ -694,50 +694,66 @@ fn render_credential(
     if d.host_key_confirm {
         // SSH host-key verification: display the full multi-line fingerprint
         // text verbatim (unmasked) and guide the user to confirm `yes`/`no`.
-        let max_w = 78usize.min(screen.width.saturating_sub(4).max(32) as usize);
-        let wrap_w = max_w.saturating_sub(4).max(20);
-        let mut prompt_lines: Vec<String> = Vec::new();
-        for raw in d.prompt.lines() {
-            let trimmed = raw.trim_end();
-            if trimmed.is_empty() {
-                prompt_lines.push(String::new());
-                continue;
-            }
-            let mut cur = String::new();
-            for word in trimmed.split_inclusive(' ') {
-                if !cur.is_empty() && cur.width() + word.width() > wrap_w {
-                    prompt_lines.push(cur.trim_end().to_string());
-                    cur.clear();
-                }
-                cur.push_str(word);
-            }
-            if !cur.is_empty() {
-                prompt_lines.push(cur.trim_end().to_string());
-            }
-        }
-        if prompt_lines.is_empty() {
-            prompt_lines.push(d.prompt.clone());
-        }
-        let h = (prompt_lines.len() as u16 + 7)
-            .clamp(10, 18)
+        let max_w = centered(screen, 78, 10).width;
+        let wrap_w = usize::from(max_w.saturating_sub(4));
+        let prompt = d.prompt.trim_end_matches('\n');
+        let h = (wrap_text(prompt, wrap_w).len().clamp(3, 13) as u16 + 5)
             .min(screen.height.saturating_sub(2).max(8));
-        let rect = centered(screen, max_w as u16, h);
+        let rect = centered(screen, max_w, h);
         let title = ctx.t("dialog.credential.host_key_title").to_string();
         let inner = frame_block(frame, screen, ctx, rect, &title, false, z);
         let w = inner.width as usize;
-        let max_prompt_rows = inner.height.saturating_sub(5) as usize;
-        let mut lines: Vec<Line<'_>> = prompt_lines
+        let area = Rect {
+            height: inner.height.saturating_sub(3).max(1).min(inner.height),
+            ..inner
+        };
+        let height = usize::from(area.height);
+        let ((prompt_lines, fingerprint), total) =
+            crate::widgets::scrollbar::wrapped_layout(area, prompt.lines().count(), |width| {
+                let mut lines = Vec::new();
+                let mut anchor = 0;
+                for line in prompt.lines() {
+                    if line.contains("SHA256:")
+                        || line.contains("MD5:")
+                        || line.contains("fingerprint is")
+                    {
+                        anchor = lines.len();
+                    }
+                    lines.extend(wrap_text(line, width.saturating_sub(2)));
+                }
+                let total = lines.len();
+                ((lines, anchor), total)
+            });
+        let max = total.saturating_sub(height);
+        let offset = d.prompt_scroll.unwrap_or(fingerprint).min(max);
+        d.prompt_bounds.set((offset, max));
+        let body = ctx.scrollbar_with_body(
+            frame,
+            area,
+            total,
+            offset,
+            crate::widgets::scrollbar::ScrollTarget::Message,
+        );
+        let lines: Vec<_> = prompt_lines
             .into_iter()
-            .take(max_prompt_rows)
-            .map(|l| {
-                Line::from(Span::styled(
-                    format!(" {}", truncate_to_width(&l, w.saturating_sub(2))),
-                    Style::default()
-                        .fg(ctx.theme.fg_primary)
-                        .add_modifier(Modifier::BOLD),
-                ))
-            })
+            .skip(offset)
+            .take(height)
+            .map(|l| Line::from(format!(" {l}")))
             .collect();
+        frame.render_widget(
+            Paragraph::new(lines).style(
+                Style::default()
+                    .fg(ctx.theme.fg_primary)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            body,
+        );
+        let input = Rect {
+            y: area.bottom(),
+            height: inner.height.saturating_sub(area.height),
+            ..inner
+        };
+        let mut lines = Vec::new();
         lines.push(credential_input_line(&shown, w, d.selected_all, ctx));
         lines.push(Line::from(Span::styled(
             format!(
@@ -752,7 +768,7 @@ fn render_credential(
             ),
             Style::default().fg(ctx.theme.fg_muted),
         )));
-        frame.render_widget(Paragraph::new(lines), inner);
+        frame.render_widget(Paragraph::new(lines), input);
         let by = inner.bottom().saturating_sub(1);
         render_buttons(
             frame,
@@ -1661,7 +1677,7 @@ fn render_choice(
     d: &ChoiceDialog,
     z: u8,
 ) {
-    let width: u16 = 72;
+    let width = centered(screen, 72, 1).width;
     let inner_w = width.saturating_sub(4) as usize;
     let body: Vec<String> = d.body.iter().flat_map(|l| wrap_text(l, inner_w)).collect();
     let opt_rows = if d.radio {
@@ -1890,6 +1906,7 @@ fn render_message(
         scroll,
         crate::widgets::scrollbar::ScrollTarget::Message,
     );
+    d.viewport.set(Some((text_area, scroll)));
     let visible: Vec<Line<'static>> = lines.into_iter().skip(scroll).take(height).collect();
     frame.render_widget(
         Paragraph::new(visible).style(Style::default().bg(ctx.theme.bg_panel)),
@@ -1953,104 +1970,36 @@ fn wrap_message_lines(
     sel_style: Style,
     cursor_span: &Span<'static>,
 ) -> (Vec<Line<'static>>, usize) {
-    use unicode_width::UnicodeWidthChar;
-
-    let inner_w = width.saturating_sub(1).max(1);
+    // Reserve the left margin and caret cell so moving the caret or toggling
+    // selection never changes where a word wraps.
+    let inner_w = width.saturating_sub(2).max(1);
     let mut out = Vec::new();
-    let mut cursor_visual_row = 0usize;
-
-    for (i, line_str) in text.split('\n').enumerate() {
-        let style = if selected_all && !text.is_empty() {
+    let mut cursor_visual_row = 0;
+    let selected = selected_all && !text.is_empty();
+    for (i, line) in text.split('\n').enumerate() {
+        let style = if selected {
             sel_style
         } else if i == 0 {
             first_style
         } else {
             body_style
         };
-        let show_cursor = !(selected_all && !text.is_empty()) && i == cur_line;
-
-        if !show_cursor {
-            if line_str.is_empty() {
-                if i == cur_line {
-                    cursor_visual_row = out.len();
-                }
-                out.push(Line::from(Span::raw(" ")));
-                continue;
-            }
-            let mut buf = String::new();
-            let mut used = 0usize;
-            for ch in line_str.chars() {
-                let cw = ch.width().unwrap_or(0);
-                if used + cw > inner_w && used > 0 {
-                    out.push(Line::from(vec![
-                        Span::raw(" "),
-                        Span::styled(std::mem::take(&mut buf), style),
-                    ]));
-                    used = 0;
-                }
-                buf.push(ch);
-                used += cw;
-            }
-            if i == cur_line {
+        let cursor = (i == cur_line).then_some(cur_col);
+        for row in crate::text_wrap::editor_rows(line, inner_w, cursor) {
+            let mut spans = vec![Span::raw(" ")];
+            if row.cursor.is_some() {
                 cursor_visual_row = out.len();
             }
-            out.push(Line::from(vec![Span::raw(" "), Span::styled(buf, style)]));
-            continue;
-        }
-
-        let mut spans: Vec<Span<'static>> = vec![Span::raw(" ")];
-        let mut buf = String::new();
-        let mut used = 0usize;
-        let mut cursor_placed = false;
-
-        let flush = |out: &mut Vec<Line<'static>>,
-                     spans: &mut Vec<Span<'static>>,
-                     buf: &mut String,
-                     used: &mut usize| {
-            if !buf.is_empty() {
-                spans.push(Span::styled(std::mem::take(buf), style));
-            }
-            out.push(Line::from(std::mem::replace(spans, vec![Span::raw(" ")])));
-            *used = 0;
-        };
-
-        for (char_idx, ch) in line_str.chars().enumerate() {
-            if char_idx == cur_col {
-                if used + 1 > inner_w && used > 0 {
-                    flush(&mut out, &mut spans, &mut buf, &mut used);
-                }
-                if !buf.is_empty() {
-                    spans.push(Span::styled(std::mem::take(&mut buf), style));
-                }
-                cursor_visual_row = out.len();
+            if let Some(byte) = row.cursor.filter(|_| !selected) {
+                let (before, after) = row.text.split_at(byte);
+                spans.push(Span::styled(before.to_owned(), style));
                 spans.push(cursor_span.clone());
-                used += 1;
-                cursor_placed = true;
+                spans.push(Span::styled(after.to_owned(), style));
+            } else {
+                spans.push(Span::styled(row.text, style));
             }
-            let cw = ch.width().unwrap_or(0);
-            if used + cw > inner_w && used > 0 {
-                flush(&mut out, &mut spans, &mut buf, &mut used);
-            }
-            buf.push(ch);
-            used += cw;
+            out.push(Line::from(spans));
         }
-        if !cursor_placed {
-            if used + 1 > inner_w && used > 0 {
-                flush(&mut out, &mut spans, &mut buf, &mut used);
-            }
-            if !buf.is_empty() {
-                spans.push(Span::styled(std::mem::take(&mut buf), style));
-            }
-            cursor_visual_row = out.len();
-            spans.push(cursor_span.clone());
-        } else if !buf.is_empty() {
-            spans.push(Span::styled(buf, style));
-        }
-        out.push(Line::from(spans));
-    }
-
-    if out.is_empty() {
-        out.push(Line::from(vec![Span::raw(" "), cursor_span.clone()]));
     }
     (out, cursor_visual_row)
 }
@@ -2698,4 +2647,60 @@ fn credential_hint_args<'a>(ctx: &'a RenderContext<'_>) -> crate::keymap::HintAr
         .key("reveal", KeyAction::TextComplete)
         .key("confirm", KeyAction::TextConfirm)
         .key("close", KeyAction::TextCancel)
+}
+
+#[test]
+fn word_wrap_dialog_arrows_follow_visual_rows_and_keep_graphemes() {
+    let mut d = MessageDialog::new(
+        "edit",
+        "ab hello world".into(),
+        crate::dialogs::MessageIntent::RewordHead,
+    );
+    d.viewport.set(Some((Rect::new(0, 0, 7, 5), 0)));
+    d.move_up();
+    assert_eq!(d.cursor, 8);
+    d.move_up();
+    assert_eq!(d.cursor, 2);
+    d.move_down();
+    assert_eq!(d.cursor, 8);
+    d.move_down();
+    assert_eq!(d.cursor, 14);
+    d.select_all();
+    d.insert_str("x 👩‍💻e\u{301}");
+    d.move_left();
+    d.move_left();
+    assert_eq!(d.cursor, 2);
+    d.move_right();
+    d.delete_forward();
+    assert_eq!(d.text, "x 👩‍💻");
+    d.backspace();
+    assert_eq!(d.text, "x ");
+}
+
+#[test]
+fn word_wrap_message_dialog_is_stable_across_cursor_and_selection_changes() {
+    let style = Style::default();
+    for (col, selected, expected) in [
+        (3, false, " ▏hello"),
+        (5, false, " he▏llo"),
+        (8, false, " hello▏"),
+        (5, true, " hello"),
+    ] {
+        let (rows, cursor) = wrap_message_lines(
+            "ab hello world",
+            0,
+            col,
+            selected,
+            7,
+            style,
+            style,
+            style,
+            &Span::raw("▏"),
+        );
+        assert_eq!(cursor, 1);
+        assert_eq!(
+            rows.iter().map(Line::to_string).collect::<Vec<_>>(),
+            [" ab ", expected, " world"]
+        );
+    }
 }

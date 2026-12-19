@@ -777,41 +777,10 @@ pub fn line_display_width(text: &str, tab_size: usize) -> usize {
 /// Number of visual rows needed to soft-wrap `text` into `max_width` display columns
 /// (CJK-safe, true tab-stop aligned). Always returns at least `1`.
 pub fn wrapped_line_row_count(text: &str, max_width: usize, tab_size: usize) -> usize {
-    if max_width == 0 || text.is_empty() {
+    if max_width == 0 {
         return 1;
     }
-    let mut rows = 1usize;
-    let mut logical_col = 0usize;
-    let mut cur_w = 0usize;
-    for ch in text.chars() {
-        let cw = char_display_width_at(ch, logical_col, tab_size);
-        logical_col += cw;
-        if ch == '\t' {
-            let mut rem = cw;
-            while rem > 0 {
-                let avail = max_width.saturating_sub(cur_w);
-                if avail == 0 {
-                    rows += 1;
-                    cur_w = 0;
-                    continue;
-                }
-                let take = rem.min(avail);
-                cur_w += take;
-                rem -= take;
-                if cur_w >= max_width && rem > 0 {
-                    rows += 1;
-                    cur_w = 0;
-                }
-            }
-        } else {
-            if cw > 0 && cur_w > 0 && cur_w + cw > max_width {
-                rows += 1;
-                cur_w = 0;
-            }
-            cur_w += cw;
-        }
-    }
-    rows
+    crate::text_wrap::wrap_line(text, max_width, tab_size, |_, _, _| {})
 }
 
 struct StyleCursor<'a> {
@@ -853,6 +822,12 @@ impl<'a> StyleCursor<'a> {
 
     #[inline]
     fn style_at(&mut self, pos: usize) -> Style {
+        self.style_for(pos, pos + 1)
+    }
+
+    /// A partial match styles the whole terminal glyph. Never split a
+    /// grapheme between spans, which Ratatui measures independently.
+    fn style_for(&mut self, pos: usize, end: usize) -> Style {
         while let Some(t) = self.syntax_tokens.get(self.ti) {
             if t.end <= pos || t.start >= t.end {
                 self.ti += 1;
@@ -879,7 +854,7 @@ impl<'a> StyleCursor<'a> {
         if let Some(t) = self
             .syntax_tokens
             .get(self.ti)
-            .filter(|t| t.start <= pos && pos < t.end)
+            .filter(|t| t.start < end && pos < t.end)
         {
             style = style.fg(to_color(t.fg, self.true_color));
             if t.bold {
@@ -895,19 +870,19 @@ impl<'a> StyleCursor<'a> {
         if self
             .word_ranges
             .get(self.wi)
-            .is_some_and(|&(ws, we)| ws <= pos && pos < we)
+            .is_some_and(|&(ws, we)| ws < end && pos < we)
         {
             style = style.bg(self.word_bg).add_modifier(Modifier::BOLD);
         }
         if let Some((as_, ae)) = self.active_search_range
-            && as_ <= pos
+            && as_ < end
             && pos < ae
         {
             style = self.active_search_style;
         } else if self
             .search_ranges
             .get(self.si)
-            .is_some_and(|&(ss, se)| ss <= pos && pos < se)
+            .is_some_and(|&(ss, se)| ss < end && pos < se)
         {
             style = self.search_style;
         }
@@ -1023,44 +998,40 @@ pub fn wrap_diff_line_spans_opts(
         return vec![Vec::new()];
     }
     let mut cursor = StyleCursor::new(syntax_tokens, word_ranges, &opts);
-    let mut rows: Vec<Vec<Span<'static>>> = Vec::new();
-    let mut cur: Vec<Span<'static>> = Vec::new();
-    let mut logical_col = 0usize;
-    let mut cur_w = 0usize;
-
-    for (byte_idx, ch) in text.char_indices() {
-        let cw = char_display_width_at(ch, logical_col, opts.tab_size);
-        logical_col += cw;
-        let style = cursor.style_at(byte_idx);
-
-        if ch == '\t' {
-            let mut rem = cw;
-            while rem > 0 {
-                let avail = opts.max_width.saturating_sub(cur_w);
-                if avail == 0 {
-                    rows.push(std::mem::take(&mut cur));
-                    cur_w = 0;
-                    continue;
-                }
-                let take = rem.min(avail);
-                push_styled_spaces(&mut cur, take, style);
-                cur_w += take;
-                rem -= take;
-                if cur_w >= opts.max_width && rem > 0 {
-                    rows.push(std::mem::take(&mut cur));
-                    cur_w = 0;
-                }
+    use unicode_segmentation::UnicodeSegmentation;
+    let mut rows = vec![Vec::new()];
+    let mut previous_end = 0;
+    crate::text_wrap::wrap_line(text, opts.max_width, opts.tab_size, |row, start, part| {
+        if row == rows.len() {
+            rows.push(Vec::new());
+        }
+        // A collapsed separator at the margin has no cell of its own.
+        // Carry its match to the first visible glyph of the next row.
+        let mut paint = |offset: usize, glyph: &str| {
+            let byte = start + offset;
+            let end = byte + glyph.len();
+            let edge = (previous_end < byte)
+                .then(|| cursor.style_for(previous_end, byte))
+                .filter(|s| *s != opts.base);
+            let mut style = cursor.style_for(byte, end);
+            if let Some(marker) = edge {
+                style = style.patch(marker).add_modifier(Modifier::UNDERLINED);
+            }
+            previous_end = end;
+            for ch in glyph.chars() {
+                push_styled_char(&mut rows[row], ch, style);
+            }
+        };
+        if part.is_ascii() {
+            for i in 0..part.len() {
+                paint(i, &part[i..i + 1]);
             }
         } else {
-            if cw > 0 && cur_w > 0 && cur_w + cw > opts.max_width {
-                rows.push(std::mem::take(&mut cur));
-                cur_w = 0;
+            for (offset, glyph) in part.grapheme_indices(true) {
+                paint(offset, glyph);
             }
-            push_styled_char(&mut cur, ch, style);
-            cur_w += cw;
         }
-    }
-    rows.push(cur);
+    });
     rows
 }
 
@@ -1527,6 +1498,61 @@ mod tests {
         assert!(
             HighlightedFile::build_cancellable("src/demo.rs", &content, 4, &cancelled).is_none()
         );
+    }
+
+    #[test]
+    fn word_wrap_partial_grapheme_search_preserves_terminal_cells() {
+        use ratatui::{
+            buffer::Buffer,
+            layout::Rect,
+            text::Line,
+            widgets::{Paragraph, Widget},
+        };
+        for hit in [(0, 4), (7, 11)] {
+            let mut opts = DiffLineRenderOptions::plain(3, 4, Style::default(), Color::Red, true);
+            opts.active_search_range = Some(hit);
+            opts.active_search_style = Style::default().bg(Color::Blue);
+            let rows = wrap_diff_line_spans_opts("👩‍💻x", &[], &[], opts);
+            assert_eq!(rows.len(), 1);
+            let area = Rect::new(0, 0, 3, 1);
+            let mut buf = Buffer::empty(area);
+            Paragraph::new(Line::from(rows[0].clone())).render(area, &mut buf);
+            assert_eq!(buf[(0, 0)].symbol(), "👩‍💻");
+            assert_eq!(buf[(0, 0)].bg, Color::Blue);
+            assert_eq!(buf[(2, 0)].symbol(), "x");
+        }
+    }
+
+    #[test]
+    fn word_wrap_diff_boundary_space_hit_remains_visible() {
+        for text in ["hello world", "hello  world"] {
+            let mut opts = DiffLineRenderOptions::plain(5, 4, Style::default(), Color::Red, true);
+            opts.search_ranges = &[(5, 6)];
+            opts.search_style = Style::default().bg(Color::Blue);
+            let rows = wrap_diff_line_spans_opts(text, &[], &[], opts);
+            assert_eq!(rows.len(), 2);
+            assert_eq!(wrapped_line_row_count(text, 5, 4), 2);
+            assert_eq!(rows[1][0].content, "w");
+            assert_eq!(rows[1][0].style.bg, Some(Color::Blue));
+            assert!(rows[1][0].style.add_modifier.contains(Modifier::UNDERLINED));
+        }
+    }
+
+    #[test]
+    fn word_wrap_preserves_diff_styles_and_measured_height() {
+        let text = "a\thello world";
+        let mut opts = DiffLineRenderOptions::plain(8, 4, Style::default(), Color::Red, true);
+        opts.search_ranges = &[(8, 13)];
+        opts.search_style = Style::default().bg(Color::Blue);
+        let rows = wrap_diff_line_spans_opts(text, &[], &[(2, 7)], opts);
+        assert_eq!(rows.len(), wrapped_line_row_count(text, 8, 4));
+        let lines: Vec<String> = rows
+            .iter()
+            .map(|row| row.iter().map(|s| s.content.as_ref()).collect())
+            .collect();
+        assert_eq!(lines, ["a   ", "hello ", "world"]);
+        assert_eq!(rows[1][0].style.bg, Some(Color::Red));
+        assert_eq!(rows[2][0].style.bg, Some(Color::Blue));
     }
 
     #[test]

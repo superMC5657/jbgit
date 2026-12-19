@@ -498,47 +498,11 @@ pub fn highlight_spans(
     spans
 }
 
-/// Greedy display-width-aware wrapping (splits on `\n`, breaks on spaces when possible).
+/// Wrap plain text, preserving explicit line breaks and blank lines.
 pub fn wrap_text(text: &str, width: usize) -> Vec<String> {
-    let width = width.max(1);
-    let mut out = Vec::new();
-    for para in text.split('\n') {
-        if para.is_empty() {
-            out.push(String::new());
-            continue;
-        }
-        let mut line = String::new();
-        let mut line_w = 0usize;
-        for word in para.split_inclusive(' ') {
-            let w = word.width();
-            if line_w + w > width && !line.is_empty() {
-                out.push(line.trim_end().to_string());
-                line.clear();
-                line_w = 0;
-            }
-            if w > width {
-                for ch in word.chars() {
-                    let cw = ch.width().unwrap_or(0);
-                    if line_w + cw > width && !line.is_empty() {
-                        out.push(std::mem::take(&mut line));
-                        line_w = 0;
-                    }
-                    line.push(ch);
-                    line_w += cw;
-                }
-            } else {
-                line.push_str(word);
-                line_w += w;
-            }
-        }
-        if !line.is_empty() {
-            out.push(line.trim_end().to_string());
-        }
-    }
-    if out.is_empty() {
-        out.push(String::new());
-    }
-    out
+    text.split('\n')
+        .flat_map(|line| crate::text_wrap::display_rows(line, width).map(|row| row.text))
+        .collect()
 }
 
 /// Truncates `left` to make room for `right` (plus `right_pad` trailing spaces),

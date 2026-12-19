@@ -547,6 +547,13 @@ fn route_mouse_left_down(
     };
 
     let follow = match region.target {
+        HitTarget::DialogBody
+        | HitTarget::ScrollBody(crate::widgets::scrollbar::ScrollTarget::Message, _)
+            if matches!(state.modal_stack.last(), Some(crate::app::ModalLayer::Dialog(d))
+                if matches!(d.as_ref(), crate::dialogs::Dialog::Message(_))) =>
+        {
+            vec![Action::ClickMessage { col, row }]
+        }
         HitTarget::ModalBackdrop { layer_z } if (30..40).contains(&layer_z) => {
             vec![Action::PopContextMenus]
         }

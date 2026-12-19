@@ -46,6 +46,8 @@ png = "0.17"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "process", "io-util", "signal", "net"] }
 toml = "0.8"
 toml_edit = "0.22"
+unicode-linebreak = "0.1"
+unicode-segmentation = "1"
 unicode-width = "0.2"
 windows-sys = "0.61"
 x11rb = "0.13.2"

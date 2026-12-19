@@ -444,6 +444,30 @@ fn commit_gpg_three_state_signed_tag_and_gpg_failure_dialog() {
 }
 
 #[test]
+fn word_wrap_long_ssh_host_keeps_fingerprint_visible_and_prompt_scrollable() {
+    let mut ts = TestSession::with_snapshot(super::snapshot());
+    let host = vec!["a".repeat(60); 3].join(".") + ".com";
+    let fp = "SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU.";
+    let prompt = format!(
+        "The authenticity of host '{host} (140.82.121.3)' can't be established.\nED25519 key fingerprint is {fp}\nAre you sure you want to continue connecting (yes/no/[fingerprint])? "
+    );
+    let (req, _rx) = AskpassRequest::new(prompt);
+    ts.deliver_ui_async(UiAsyncEvent::Askpass(req));
+    let text = screen_text(&ts.render(80, 14));
+    assert!(text.contains(fp), "{text}");
+    let narrow = screen_text(&ts.render(42, 12));
+    assert!(
+        narrow.contains("SHA256:") && narrow.contains("4UvCOqU."),
+        "{narrow}"
+    );
+    for _ in 0..10 {
+        ts.send_key(KeyCode::Up, KeyModifiers::NONE);
+    }
+    let start = screen_text(&ts.render(42, 12));
+    assert!(start.contains("authenticity"), "{start}");
+}
+
+#[test]
 fn ssh_host_key_askpass_opens_unmasked_confirmation_dialog() {
     let snap = (*make_snapshot(
         PathBuf::from("/tmp/ssh-repo"),

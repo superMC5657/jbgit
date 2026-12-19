@@ -30,6 +30,7 @@ pub mod syntax;
 pub mod terminal;
 #[cfg(test)]
 mod tests;
+mod text_wrap;
 mod theme;
 mod tree_browser;
 mod views;

@@ -4,6 +4,7 @@
 //! multi-line message editor (Reword / Squash / annotated tag) and the
 //! interactive-rebase todo table.
 
+use crate::text_wrap::{editor_rows, next_col, previous_col};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use jbgit_core::{
     DetailsKey, DetailsMode, FileDiffKey, GitOp, GitVersion, MergeOptions, Oid, PullOptions,
@@ -12,6 +13,8 @@ use jbgit_core::{
     sanitize_branch_name_on_typing, validate_ref_name_typed,
 };
 use jbgit_engine::askpass::Secret;
+use std::cell::Cell;
+use unicode_width::UnicodeWidthStr;
 
 use crate::app::{Action, ScrollViewport};
 use crate::config::{KeymapConfig, KeymapScope};
@@ -575,6 +578,8 @@ pub struct CredentialDialog {
     pub masked: bool,
     /// `true` when verifying an SSH host-key fingerprint (unmasked, full text).
     pub host_key_confirm: bool,
+    pub prompt_scroll: Option<usize>,
+    pub prompt_bounds: Cell<(usize, usize)>,
     /// Masked value temporarily shown in clear text (`Tab`).
     pub revealed: bool,
     pub selected_all: bool,
@@ -588,6 +593,8 @@ impl CredentialDialog {
             prompt: prompt.into(),
             masked: masked && !host_key_confirm,
             host_key_confirm,
+            prompt_scroll: None,
+            prompt_bounds: Cell::default(),
             revealed: false,
             selected_all: false,
             // Pre-sized so typing never reallocates (and leaves copies behind).
@@ -808,6 +815,9 @@ pub enum MessageIntent {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MessageDialog {
     pub scroll: Option<usize>,
+    /// Final text area and top visual row, after the scrollbar takes its column.
+    pub viewport: Cell<Option<(ratatui::layout::Rect, usize)>>,
+    preferred_col: Option<usize>,
     pub title: String,
     pub text: String,
     /// Cursor position as a Unicode scalar (`char`) index into `text`.
@@ -821,6 +831,8 @@ impl MessageDialog {
         let cursor = text.chars().count();
         Self {
             scroll: None,
+            viewport: Cell::new(None),
+            preferred_col: None,
             title: title.into(),
             text,
             cursor,
@@ -841,16 +853,19 @@ impl MessageDialog {
     }
 
     pub fn select_all(&mut self) {
+        self.preferred_col = None;
         self.selected_all = !self.text.is_empty();
     }
 
     pub fn clear(&mut self) {
+        self.preferred_col = None;
         self.text.clear();
         self.cursor = 0;
         self.selected_all = false;
     }
 
     pub fn insert_char(&mut self, c: char) {
+        self.preferred_col = None;
         if self.selected_all {
             self.clear();
         }
@@ -861,6 +876,7 @@ impl MessageDialog {
     }
 
     pub fn insert_str(&mut self, s: &str) {
+        self.preferred_col = None;
         if s.is_empty() {
             return;
         }
@@ -874,6 +890,7 @@ impl MessageDialog {
     }
 
     pub fn backspace(&mut self) {
+        self.preferred_col = None;
         if self.selected_all {
             self.clear();
             return;
@@ -883,13 +900,15 @@ impl MessageDialog {
             self.cursor = 0;
             return;
         }
-        let start = self.byte_idx_at(cur - 1);
+        let previous = previous_col(&self.text, cur);
+        let start = self.byte_idx_at(previous);
         let end = self.byte_idx_at(cur);
         self.text.replace_range(start..end, "");
-        self.cursor = cur - 1;
+        self.cursor = previous;
     }
 
     pub fn delete_forward(&mut self) {
+        self.preferred_col = None;
         if self.selected_all {
             self.clear();
             return;
@@ -901,23 +920,25 @@ impl MessageDialog {
             return;
         }
         let start = self.byte_idx_at(cur);
-        let end = self.byte_idx_at(cur + 1);
+        let end = self.byte_idx_at(next_col(&self.text, cur));
         self.text.replace_range(start..end, "");
         self.cursor = cur;
     }
 
     pub fn move_left(&mut self) {
+        self.preferred_col = None;
         self.selected_all = false;
-        self.cursor = self.clamped_cursor().saturating_sub(1);
+        self.cursor = previous_col(&self.text, self.clamped_cursor());
     }
 
     pub fn move_right(&mut self) {
+        self.preferred_col = None;
         self.selected_all = false;
-        let len = self.text.chars().count();
-        self.cursor = (self.clamped_cursor() + 1).min(len);
+        self.cursor = next_col(&self.text, self.clamped_cursor());
     }
 
     pub fn move_home(&mut self) {
+        self.preferred_col = None;
         self.selected_all = false;
         let cur = self.clamped_cursor();
         let chars: Vec<char> = self.text.chars().collect();
@@ -929,6 +950,7 @@ impl MessageDialog {
     }
 
     pub fn move_end(&mut self) {
+        self.preferred_col = None;
         self.selected_all = false;
         let cur = self.clamped_cursor();
         let chars: Vec<char> = self.text.chars().collect();
@@ -940,22 +962,74 @@ impl MessageDialog {
     }
 
     pub fn move_up(&mut self) {
-        self.selected_all = false;
-        let (line, col) = self.cursor_line_col();
-        if line == 0 {
-            return;
-        }
-        self.cursor = self.char_idx_at_line_col(line - 1, col);
+        self.move_vertical(-1);
     }
 
     pub fn move_down(&mut self) {
+        self.move_vertical(1);
+    }
+
+    fn visual_rows(&self) -> Vec<(usize, &str, crate::text_wrap::EditorRow)> {
+        let width = self.viewport.get().map_or(usize::MAX, |(rect, _)| {
+            usize::from(rect.width.saturating_sub(2).max(1))
+        });
+        let (line_idx, col) = self.cursor_line_col();
+        let mut base = 0;
+        let mut rows = Vec::new();
+        for (i, line) in self.text.split('\n').enumerate() {
+            for mut row in editor_rows(line, width, (i == line_idx).then_some(col)) {
+                row.logical_line = i;
+                rows.push((base, line, row));
+            }
+            base += line.chars().count() + 1;
+        }
+        rows
+    }
+
+    fn move_vertical(&mut self, delta: isize) {
         self.selected_all = false;
-        let (line, col) = self.cursor_line_col();
-        let total_lines = self.text.split('\n').count();
-        if line + 1 >= total_lines {
+        let rows = self.visual_rows();
+        let Some((current, col)) = rows
+            .iter()
+            .enumerate()
+            .find_map(|(i, (_, _, row))| row.cursor.map(|b| (i, row.text[..b].width())))
+        else {
+            return;
+        };
+        let Some(target) = current
+            .checked_add_signed(delta)
+            .filter(|&i| i < rows.len())
+        else {
+            return;
+        };
+        let goal = self.preferred_col.unwrap_or(col);
+        let (base, line, row) = &rows[target];
+        self.cursor = base + row.char_at(line, goal, rows.get(target + 1).map(|r| &r.2));
+        self.preferred_col = Some(goal);
+    }
+
+    pub fn click(&mut self, x: u16, y: u16) {
+        let Some((area, scroll)) = self.viewport.get() else {
+            return;
+        };
+        if !area.contains((x, y).into()) {
             return;
         }
-        self.cursor = self.char_idx_at_line_col(line + 1, col);
+        let target = scroll + usize::from(y - area.y);
+        let mut col = usize::from((x - area.x).saturating_sub(1));
+        let rows = self.visual_rows();
+        self.cursor = if let Some((base, line, row)) = rows.get(target) {
+            // The inline caret is an extra display cell, absent from source.
+            if !self.selected_all && row.cursor.is_some_and(|b| col > row.text[..b].width()) {
+                col -= 1;
+            }
+            base + row.char_at(line, col, rows.get(target + 1).map(|r| &r.2))
+        } else {
+            self.text.chars().count()
+        };
+        self.preferred_col = None;
+        self.selected_all = false;
+        self.scroll = Some(scroll);
     }
 
     /// Returns `(line_idx, char_col)` of the cursor within `self.text.split('\n')`.
@@ -972,18 +1046,6 @@ impl MessageDialog {
             }
         }
         (line, col)
-    }
-
-    fn char_idx_at_line_col(&self, target_line: usize, target_col: usize) -> usize {
-        let mut idx = 0usize;
-        for (i, line) in self.text.split('\n').enumerate() {
-            let len = line.chars().count();
-            if i == target_line {
-                return idx + target_col.min(len);
-            }
-            idx += len + 1;
-        }
-        self.text.chars().count()
     }
 
     pub fn confirm_actions(&self, i18n: &I18n) -> Vec<Action> {
@@ -2520,6 +2582,20 @@ pub fn route_dialog_key(
                 &[KeymapScope::TextInput, KeymapScope::Modal],
                 key,
                 |a| match a {
+                    KeyAction::TextMoveUp | KeyAction::TextMoveDown
+                        if chord && d.host_key_confirm =>
+                    {
+                        let (current, max) = d.prompt_bounds.get();
+                        let step = if *a == KeyAction::TextMoveUp { -1 } else { 1 };
+                        d.prompt_scroll = Some(
+                            d.prompt_scroll
+                                .unwrap_or(current)
+                                .min(max)
+                                .saturating_add_signed(step)
+                                .min(max),
+                        );
+                        Some(DialogKey::Redraw)
+                    }
                     KeyAction::Confirm | KeyAction::TextConfirm if chord => {
                         Some(DialogKey::Confirm)
                     }

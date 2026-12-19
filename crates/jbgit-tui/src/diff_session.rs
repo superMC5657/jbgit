@@ -895,19 +895,59 @@ impl DiffSearchState {
     }
 }
 
-/// Visual row height of one projected [`DiffRow`] under current soft-wrap settings.
-pub fn diff_row_visual_height<'a>(
+/// A projected row array is immutable and replaced whenever the diff or
+/// unified/split mode changes. Keep just its most recent width and tab stops.
+#[derive(Debug, Default)]
+pub(crate) struct WrapCache(RefCell<Option<WrappedDiff>>);
+
+#[derive(Debug)]
+struct WrappedDiff {
+    rows: Arc<[DiffRow]>,
+    widths: (usize, usize, usize),
+    tab: usize,
+    offsets: Arc<[usize]>,
+}
+
+impl WrapCache {
+    /// Each row starts at offsets[i]. The sentinel is the total visual height.
+    pub(crate) fn offsets<'a>(
+        &self,
+        rows: &Arc<[DiffRow]>,
+        hunk: impl Fn(usize) -> &'a DiffHunk,
+        widths: (usize, usize, usize),
+        tab: usize,
+    ) -> Arc<[usize]> {
+        if let Some(cached) = self.0.borrow().as_ref()
+            && Arc::ptr_eq(&cached.rows, rows)
+            && cached.widths == widths
+            && cached.tab == tab
+        {
+            return Arc::clone(&cached.offsets);
+        }
+        let mut offsets = Vec::with_capacity(rows.len() + 1);
+        let mut total = 0;
+        offsets.push(total);
+        for &row in rows.iter() {
+            total += diff_row_visual_height(row, &hunk, widths, tab);
+            offsets.push(total);
+        }
+        let offsets: Arc<[usize]> = offsets.into();
+        self.0.replace(Some(WrappedDiff {
+            rows: Arc::clone(rows),
+            widths,
+            tab,
+            offsets: Arc::clone(&offsets),
+        }));
+        offsets
+    }
+}
+
+fn diff_row_visual_height<'a>(
     row: DiffRow,
     get_hunk: impl Fn(usize) -> &'a DiffHunk,
-    soft_wrap: bool,
-    unified_text_w: usize,
-    split_left_w: usize,
-    split_right_w: usize,
+    (unified_text_w, split_left_w, split_right_w): (usize, usize, usize),
     tab_size: usize,
 ) -> usize {
-    if !soft_wrap {
-        return 1;
-    }
     match row {
         DiffRow::Header(_) => 1,
         DiffRow::Unified(hh, l) => {
@@ -943,6 +983,7 @@ pub struct DiffSession {
     pub pending: Option<(FileDiffKey, Instant)>,
     pub requested: Option<FileDiffKey>,
     pub rows_cache: FileDiffRowsCache,
+    pub(crate) wraps: WrapCache,
     last_wrap_widths: Cell<(usize, usize, usize)>,
     last_tab_size: Cell<usize>,
 }
@@ -971,6 +1012,7 @@ impl DiffSession {
             pending: None,
             requested: None,
             rows_cache: FileDiffRowsCache::default(),
+            wraps: WrapCache::default(),
             last_wrap_widths: Cell::new((80, 36, 36)),
             last_tab_size: Cell::new(4),
         }
@@ -1007,11 +1049,9 @@ impl DiffSession {
             return row_idx;
         }
         let rows = self.rows_for(diff);
-        let (uw, slw, srw) = self.last_wrap_widths.get();
-        rows.iter()
-            .take(row_idx)
-            .map(|&r| diff_row_visual_height(r, |hh| &diff.hunks[hh], true, uw, slw, srw, tab_size))
-            .sum()
+        self.wraps
+            .offsets(&rows, |i| &diff.hunks[i], self.wrap_widths(), tab_size)
+            [row_idx.min(rows.len())]
     }
 
     pub fn total_rows(&self, diff: &Arc<FileDiff>) -> usize {
@@ -1020,11 +1060,12 @@ impl DiffSession {
         }
         let rows = self.rows_for(diff);
         let content_rows: usize = if self.soft_wrap {
-            let (uw, slw, srw) = self.last_wrap_widths.get();
-            let tab = self.last_tab_size.get();
-            rows.iter()
-                .map(|&r| diff_row_visual_height(r, |hh| &diff.hunks[hh], true, uw, slw, srw, tab))
-                .sum()
+            self.wraps.offsets(
+                &rows,
+                |i| &diff.hunks[i],
+                self.wrap_widths(),
+                self.tab_size(),
+            )[rows.len()]
         } else {
             rows.len()
         };
@@ -1044,17 +1085,16 @@ impl DiffSession {
                 .filter_map(|(idx, r)| matches!(r, DiffRow::Header(_)).then_some(idx))
                 .collect();
         }
-        let (uw, slw, srw) = self.last_wrap_widths.get();
-        let tab = self.last_tab_size.get();
-        let mut vis = 0usize;
-        let mut out = Vec::new();
-        for &r in rows.iter() {
-            if matches!(r, DiffRow::Header(_)) {
-                out.push(vis);
-            }
-            vis += diff_row_visual_height(r, |hh| &diff.hunks[hh], true, uw, slw, srw, tab);
-        }
-        out
+        let offsets = self.wraps.offsets(
+            &rows,
+            |i| &diff.hunks[i],
+            self.wrap_widths(),
+            self.tab_size(),
+        );
+        rows.iter()
+            .enumerate()
+            .filter_map(|(i, r)| matches!(r, DiffRow::Header(_)).then_some(offsets[i]))
+            .collect()
     }
 
     pub fn jump_hunk(&mut self, delta: isize, diff: Option<&Arc<FileDiff>>) {
@@ -1123,22 +1163,10 @@ impl DiffSession {
         let rows = self.rows_for(diff);
         let anchor = if self.soft_wrap {
             let target_vis = self.scroll.offset();
-            let (uw, slw, srw) = self.last_wrap_widths.get();
-            let mut acc = 0usize;
-            rows.iter()
-                .position(|&r| {
-                    acc += diff_row_visual_height(
-                        r,
-                        |hh| &diff.hunks[hh],
-                        true,
-                        uw,
-                        slw,
-                        srw,
-                        tab_size,
-                    );
-                    acc > target_vis
-                })
-                .unwrap_or(rows.len())
+            let offsets =
+                self.wraps
+                    .offsets(&rows, |i| &diff.hunks[i], self.wrap_widths(), tab_size);
+            offsets[1..].partition_point(|&end| end <= target_vis)
         } else {
             self.scroll.offset().min(rows.len())
         };
@@ -1231,6 +1259,39 @@ mod tests {
     use jbgit_core::{DiffHunk, DiffLine, DiffLineKind, FileStatusKind};
 
     use super::*;
+
+    #[test]
+    fn wrap_offsets_reuse_measurements_and_invalidate_on_layout_changes() {
+        let diff = sample_diff();
+        let mut session =
+            DiffSession::from_prefs(DiffContext::Three, WhitespaceMode::Default, true);
+        let rows = session.rows_for(&diff);
+        let widths = (5, 3, 4);
+        let hunk = |i: usize| &diff.hunks[i];
+        let offsets = session.wraps.offsets(&rows, hunk, widths, 4);
+        let cached = session
+            .wraps
+            .offsets(&rows, |_| panic!("cache miss"), widths, 4);
+        assert!(Arc::ptr_eq(&offsets, &cached));
+        session.record_wrap_widths(5, 3, 4);
+        assert_eq!(session.total_rows(&diff), offsets[rows.len()]);
+        for (i, &start) in offsets.iter().enumerate() {
+            assert_eq!(session.visual_row_offset_of(&diff, i, 4), start);
+        }
+        let tabs = session.wraps.offsets(&rows, hunk, widths, 8);
+        assert!(!Arc::ptr_eq(&tabs, &cached));
+        let wide = session.wraps.offsets(&rows, hunk, (80, 30, 30), 8);
+        assert!(wide[rows.len()] < tabs[rows.len()]);
+        session.side_by_side = true;
+        let split = session.rows_for(&diff);
+        let projected = session.wraps.offsets(&split, hunk, (80, 30, 30), 8);
+        assert!(!Arc::ptr_eq(&wide, &projected));
+        let replacement = session.rows_for(&sample_diff());
+        assert!(!Arc::ptr_eq(
+            &projected,
+            &session.wraps.offsets(&replacement, hunk, (80, 30, 30), 8)
+        ));
+    }
 
     fn sample_diff() -> Arc<FileDiff> {
         let make_line = |k, t: &str| DiffLine {

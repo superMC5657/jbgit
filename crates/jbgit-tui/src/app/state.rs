@@ -506,6 +506,7 @@ impl AppState {
             T::Message => match self.modal_stack.last() {
                 Some(ModalLayer::Dialog(d)) => match d.as_ref() {
                     crate::dialogs::Dialog::Message(msg) => msg.scroll,
+                    crate::dialogs::Dialog::Credential(d) if d.host_key_confirm => d.prompt_scroll,
                     _ => None,
                 },
                 _ => None,

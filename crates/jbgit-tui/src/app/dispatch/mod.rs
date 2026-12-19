@@ -666,11 +666,22 @@ impl AppState {
                 }
             }
             Action::ScrollListViewport(..) | Action::ScrollPaneTo(..) => {}
-            Action::ScrollMessageTo(offset) => {
+            Action::ClickMessage { col, row } => {
                 if let Some(ModalLayer::Dialog(d)) = self.modal_stack.last_mut()
                     && let crate::dialogs::Dialog::Message(msg) = d.as_mut()
                 {
-                    msg.scroll = Some(offset);
+                    msg.click(col, row);
+                }
+            }
+            Action::ScrollMessageTo(offset) => {
+                if let Some(ModalLayer::Dialog(d)) = self.modal_stack.last_mut() {
+                    match d.as_mut() {
+                        crate::dialogs::Dialog::Message(msg) => msg.scroll = Some(offset),
+                        crate::dialogs::Dialog::Credential(c) if c.host_key_confirm => {
+                            c.prompt_scroll = Some(offset)
+                        }
+                        _ => {}
+                    }
                 }
             }
             Action::RebaseSelectFile(idx) => {

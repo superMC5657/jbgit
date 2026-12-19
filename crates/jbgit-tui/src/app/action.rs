@@ -344,6 +344,10 @@ pub enum Action {
     ScrollPaneTo(super::ScrollPane, usize),
     ScrollListViewport(crate::widgets::scrollbar::ScrollTarget, usize),
     ScrollMessageTo(usize),
+    ClickMessage {
+        col: u16,
+        row: u16,
+    },
     RebaseSelectFile(usize),
     CommitEditorUndo,
     CommitEditorRedo,

@@ -263,7 +263,7 @@ pub fn render_stage_diff_workbench(
         sw.diff_horiz_scroll() as usize
     };
     let crate::views::log_details::DiffScrollLayout {
-        heights,
+        offsets,
         unified_text_w,
         split_left_w,
         split_right_w,
@@ -272,7 +272,7 @@ pub fn render_stage_diff_workbench(
         diff_area,
         &rows,
         |i| &diff.hunks[i].hunk,
-        sw.diff_soft_wrap(),
+        sw.diff_soft_wrap().then_some(&sw.wraps),
         diff.is_truncated,
         true,
         tab_size,
@@ -657,14 +657,11 @@ pub fn render_stage_diff_workbench(
         return;
     }
 
-    let mut cur_vis = 0usize;
+    let first = offsets[1..].partition_point(|&end| end <= scroll);
     let mut drawn = 0usize;
-    for (row_idx, (&row, &row_h)) in rows.iter().zip(heights.iter()).enumerate() {
-        let row_end = cur_vis + row_h;
-        if row_end <= scroll {
-            cur_vis = row_end;
-            continue;
-        }
+    for (row_idx, &row) in rows.iter().enumerate().skip(first) {
+        let cur_vis = offsets[row_idx];
+        let row_h = offsets[row_idx + 1] - cur_vis;
         if drawn >= h {
             break;
         }
@@ -861,10 +858,9 @@ pub fn render_stage_diff_workbench(
                 }
             }
         }
-        cur_vis = row_end;
     }
 
-    if diff.is_truncated && drawn < h && cur_vis >= scroll {
+    if diff.is_truncated && drawn < h && offsets[rows.len()] >= scroll {
         let rect = Rect::new(diff_area.x, diff_area.y + drawn as u16, diff_area.width, 1);
         frame.render_widget(
             Paragraph::new(Line::from(Span::styled(

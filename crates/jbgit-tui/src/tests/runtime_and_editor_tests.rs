@@ -2256,6 +2256,45 @@ fn hook_error_scrollbar_reaches_wrapped_tail_and_preserves_close_keys() {
 }
 
 #[test]
+fn word_wrap_message_click_uses_scroll_offset_and_wide_glyphs() {
+    use crate::dialogs::{Dialog, MessageDialog, MessageIntent};
+    use crate::widgets::scrollbar::ScrollTarget;
+    let mut ts = TestSession::with_snapshot(super::snapshot());
+    let draft = "prefix\n".repeat(16) + "👩‍💻hello";
+    ts.dispatch(Action::OpenDialog(Box::new(Dialog::Message(
+        MessageDialog::new("Edit", draft, MessageIntent::RewordHead),
+    ))));
+    ts.render(48, 14);
+    let bar = ts
+        .state()
+        .hit_registry
+        .scrollbar(ScrollTarget::Message)
+        .unwrap();
+    assert!(bar.offset > 0);
+    let Some(ModalLayer::Dialog(d)) = ts.state().modal_stack.last() else {
+        panic!()
+    };
+    let Dialog::Message(msg) = d.as_ref() else {
+        panic!()
+    };
+    let (area, _) = msg.viewport.get().unwrap();
+    ts.send_mouse(
+        MouseEventKind::Down(MouseButton::Left),
+        area.x + 2,
+        area.bottom() - 1,
+    );
+    ts.send_key(KeyCode::Right, KeyModifiers::NONE);
+    ts.send_key(KeyCode::Char('!'), KeyModifiers::NONE);
+    let Some(ModalLayer::Dialog(d)) = ts.state().modal_stack.last() else {
+        panic!()
+    };
+    let Dialog::Message(msg) = d.as_ref() else {
+        panic!()
+    };
+    assert!(msg.text.ends_with("👩‍💻!hello"), "{}", msg.text);
+}
+
+#[test]
 fn scrollbar_commit_message_modal_hash_wheel_and_wrapped_message_dialog_editing() {
     use crate::dialogs::{Dialog, MessageDialog};
     use crate::hit_test::HitTarget;

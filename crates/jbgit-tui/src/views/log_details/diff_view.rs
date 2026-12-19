@@ -13,8 +13,7 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::app::{AppState, RenderContext, ScrollPane};
 use crate::diff_session::{
-    ChangesTreeSession, DiffCacheStore, DiffRow, DiffSearchState, DiffSession,
-    diff_row_visual_height,
+    ChangesTreeSession, DiffCacheStore, DiffRow, DiffSearchState, DiffSession, WrapCache,
 };
 use crate::hit_test::{DiffToolbarButton, HitTarget};
 use crate::log_view::DiffPreviewDock;
@@ -134,7 +133,7 @@ pub(crate) struct DiffLineRenderInput<'a> {
 const DIFF_LINE_NUM_W: usize = 4;
 
 pub(crate) struct DiffScrollLayout {
-    pub heights: Vec<usize>,
+    pub offsets: Arc<[usize]>,
     pub unified_text_w: usize,
     pub split_left_w: usize,
     pub split_right_w: usize,
@@ -145,16 +144,16 @@ pub(crate) struct DiffScrollLayout {
 /// Stage has one extra action gutter in each cell.
 pub(crate) fn diff_scroll_layout<'a>(
     area: Rect,
-    rows: &[DiffRow],
+    rows: &Arc<[DiffRow]>,
     hunk: impl Fn(usize) -> &'a jbgit_core::DiffHunk,
-    soft_wrap: bool,
+    wraps: Option<&WrapCache>,
     truncated: bool,
     stage: bool,
     tab_size: usize,
 ) -> DiffScrollLayout {
     let extra = usize::from(stage);
     let min_rows = rows.len() + usize::from(truncated);
-    let ((heights, [unified_text_w, split_left_w, split_right_w]), total) =
+    let ((offsets, [unified_text_w, split_left_w, split_right_w]), total) =
         crate::widgets::scrollbar::wrapped_layout(area, min_rows, |width| {
             let half = width / 2;
             let unified = width.saturating_sub(DIFF_LINE_NUM_W * 2 + 3 + extra).max(1);
@@ -162,20 +161,15 @@ pub(crate) fn diff_scroll_layout<'a>(
             let left = side(half);
             let right = side(width.saturating_sub(half + 1));
             let widths = [unified, left, right];
-            if !soft_wrap {
-                return ((Vec::new(), widths), min_rows);
-            }
-            let heights: Vec<_> = rows
-                .iter()
-                .map(|&row| {
-                    diff_row_visual_height(row, &hunk, true, unified, left, right, tab_size)
-                })
-                .collect();
-            let total = heights.iter().sum::<usize>() + usize::from(truncated);
-            ((heights, widths), total)
+            let Some(cache) = wraps else {
+                return ((Arc::default(), widths), min_rows);
+            };
+            let offsets = cache.offsets(rows, &hunk, widths.into(), tab_size);
+            let total = offsets[rows.len()] + usize::from(truncated);
+            ((offsets, widths), total)
         });
     DiffScrollLayout {
-        heights,
+        offsets,
         unified_text_w,
         split_left_w,
         split_right_w,
@@ -888,7 +882,7 @@ pub fn render_file_diff_body(
     let rows = session.rows_for(diff);
     let tab_size = ctx.diff_tab_size();
     let DiffScrollLayout {
-        heights,
+        offsets,
         unified_text_w,
         split_left_w,
         split_right_w,
@@ -897,7 +891,7 @@ pub fn render_file_diff_body(
         body,
         &rows,
         |i| &diff.hunks[i],
-        session.soft_wrap,
+        session.soft_wrap.then_some(&session.wraps),
         diff.is_truncated,
         false,
         tab_size,
@@ -1087,14 +1081,11 @@ pub fn render_file_diff_body(
         return;
     }
 
-    let mut cur_vis = 0usize;
+    let first = offsets[1..].partition_point(|&end| end <= scroll);
     let mut drawn = 0usize;
-    for (row_idx, (&row, &row_h)) in rows.iter().zip(heights.iter()).enumerate() {
-        let row_end = cur_vis + row_h;
-        if row_end <= scroll {
-            cur_vis = row_end;
-            continue;
-        }
+    for (row_idx, &row) in rows.iter().enumerate().skip(first) {
+        let cur_vis = offsets[row_idx];
+        let row_h = offsets[row_idx + 1] - cur_vis;
         if drawn >= h {
             break;
         }
@@ -1229,10 +1220,9 @@ pub fn render_file_diff_body(
                 }
             }
         }
-        cur_vis = row_end;
     }
 
-    if diff.is_truncated && drawn < h && cur_vis >= scroll {
+    if diff.is_truncated && drawn < h && offsets[rows.len()] >= scroll {
         let rect = Rect::new(body.x, body.y + drawn as u16, body.width, 1);
         frame.render_widget(
             Paragraph::new(Line::from(Span::styled(

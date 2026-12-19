@@ -22,7 +22,7 @@ use crate::app::{
 };
 use crate::dialogs::{ChoiceDialog, Dialog, IdentityDialog};
 use crate::diff_session::{
-    DIFF_HORIZ_SCROLL_MAX, DiffRow, DiffSearchState, build_stage_diff_rows, diff_row_visual_height,
+    DIFF_HORIZ_SCROLL_MAX, DiffRow, DiffSearchState, WrapCache, build_stage_diff_rows,
 };
 use crate::hit_test::DiffHunkActionKind;
 use crate::i18n::I18n;
@@ -202,6 +202,7 @@ pub struct CommitWorkbench {
     diff_soft_wrap: bool,
     diff_search: DiffSearchState,
     diff_wrap_widths: Cell<(usize, usize, usize)>,
+    pub(crate) wraps: WrapCache,
     diff_tab_size: Cell<usize>,
     diff_scroll: ScrollViewport,
     diff_cursor_row: usize,
@@ -277,6 +278,7 @@ impl Default for CommitWorkbench {
             diff_soft_wrap: false,
             diff_search: DiffSearchState::default(),
             diff_wrap_widths: Cell::new((80, 36, 36)),
+            wraps: WrapCache::default(),
             diff_tab_size: Cell::new(4),
             diff_scroll: ScrollViewport::new(),
             diff_cursor_row: 0,
@@ -438,13 +440,12 @@ impl CommitWorkbench {
             return row_idx;
         };
         let rows = self.diff_rows();
-        let (uw, slw, srw) = self.diff_wrap_widths.get();
-        rows.iter()
-            .take(row_idx)
-            .map(|&r| {
-                diff_row_visual_height(r, |hh| &diff.hunks[hh].hunk, true, uw, slw, srw, tab_size)
-            })
-            .sum()
+        self.wraps.offsets(
+            &rows,
+            |i| &diff.hunks[i].hunk,
+            self.diff_wrap_widths.get(),
+            tab_size,
+        )[row_idx.min(rows.len())]
     }
 
     pub fn diff_total_visual_rows(&self, tab_size: usize) -> usize {
@@ -455,13 +456,12 @@ impl CommitWorkbench {
         if !self.diff_soft_wrap {
             return rows.len() + usize::from(diff.is_truncated);
         }
-        let (uw, slw, srw) = self.diff_wrap_widths.get();
-        let body: usize = rows
-            .iter()
-            .map(|&r| {
-                diff_row_visual_height(r, |hh| &diff.hunks[hh].hunk, true, uw, slw, srw, tab_size)
-            })
-            .sum();
+        let body = self.wraps.offsets(
+            &rows,
+            |i| &diff.hunks[i].hunk,
+            self.diff_wrap_widths.get(),
+            tab_size,
+        )[rows.len()];
         body + usize::from(diff.is_truncated)
     }
 

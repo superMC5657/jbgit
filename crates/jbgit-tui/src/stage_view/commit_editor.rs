@@ -1,6 +1,7 @@
-use unicode_width::UnicodeWidthChar;
+use unicode_width::UnicodeWidthStr;
 
 use crate::app::ScrollViewport;
+use crate::text_wrap::{EditorRow as WrappedEditorLine, next_col, previous_col};
 
 const MAX_EDITOR_UNDO: usize = 128;
 
@@ -9,13 +10,6 @@ struct EditorSnapshot {
     lines: Vec<String>,
     cursor_line: usize,
     cursor_col: usize,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WrappedEditorLine {
-    pub logical_line: usize,
-    pub char_start: usize,
-    pub text: String,
 }
 
 #[derive(Debug, Clone)]
@@ -306,10 +300,11 @@ impl CommitMessageEditor {
         self.push_undo();
         if self.cursor_col > 0 {
             let line = &mut self.lines[self.cursor_line];
-            let start = Self::byte_idx_at(line, self.cursor_col - 1);
+            let previous = previous_col(line, self.cursor_col);
+            let start = Self::byte_idx_at(line, previous);
             let end = Self::byte_idx_at(line, self.cursor_col);
             line.replace_range(start..end, "");
-            self.cursor_col -= 1;
+            self.cursor_col = previous;
         } else {
             let removed = self.lines.remove(self.cursor_line);
             self.cursor_line -= 1;
@@ -329,7 +324,7 @@ impl CommitMessageEditor {
             self.push_undo();
             let line = &mut self.lines[self.cursor_line];
             let start = Self::byte_idx_at(line, self.cursor_col);
-            let end = Self::byte_idx_at(line, self.cursor_col + 1);
+            let end = Self::byte_idx_at(line, next_col(line, self.cursor_col));
             line.replace_range(start..end, "");
         } else if self.cursor_line + 1 < self.lines.len() {
             self.push_undo();
@@ -384,7 +379,7 @@ impl CommitMessageEditor {
     pub fn move_left(&mut self) {
         self.selected_all = false;
         if self.cursor_col > 0 {
-            self.cursor_col -= 1;
+            self.cursor_col = previous_col(&self.lines[self.cursor_line], self.cursor_col);
         } else if self.cursor_line > 0 {
             self.cursor_line -= 1;
             self.cursor_col = self.lines[self.cursor_line].chars().count();
@@ -396,7 +391,7 @@ impl CommitMessageEditor {
         self.selected_all = false;
         let len = self.lines[self.cursor_line].chars().count();
         if self.cursor_col < len {
-            self.cursor_col += 1;
+            self.cursor_col = next_col(&self.lines[self.cursor_line], self.cursor_col);
         } else if self.cursor_line + 1 < self.lines.len() {
             self.cursor_line += 1;
             self.cursor_col = 0;
@@ -446,31 +441,8 @@ impl CommitMessageEditor {
     fn set_visual_cursor(&mut self, rows: &[WrappedEditorLine], row: usize, col: usize) {
         self.browsing = false;
         let line = &rows[row];
-        let continues = rows
-            .get(row + 1)
-            .is_some_and(|next| next.logical_line == line.logical_line);
-        let mut cells = 0;
-        let mut offset = 0;
-        let mut last_glyph = 0;
-        for (i, ch) in line.text.chars().enumerate() {
-            let width = ch.width().unwrap_or(0);
-            if width > 0 {
-                last_glyph = i;
-            }
-            cells += width;
-            if cells > col {
-                // Both cells of a wide glyph resolve to its leading character.
-                break;
-            }
-            offset = i + 1;
-        }
-        // A soft-wrap boundary belongs to the next visual row. Stay on this
-        // row when a click or a vertical move lands in its trailing padding.
-        if continues {
-            offset = offset.min(last_glyph);
-        }
         self.cursor_line = line.logical_line;
-        self.cursor_col = line.char_start + offset;
+        self.cursor_col = line.char_at(&self.lines[self.cursor_line], col, rows.get(row + 1));
         self.scroll_vp
             .ensure_visible(row, rows.len(), self.viewport_height);
         self.scroll_row = self.scroll_vp.offset();
@@ -497,71 +469,23 @@ impl CommitMessageEditor {
     }
 
     /// Soft-wraps logical lines to `width` terminal columns and computes visual `(row, col)` cursor.
-    pub fn visual_wrapped_lines(&self, width: usize) -> (Vec<WrappedEditorLine>, (usize, usize)) {
+    pub(crate) fn visual_wrapped_lines(
+        &self,
+        width: usize,
+    ) -> (Vec<WrappedEditorLine>, (usize, usize)) {
         let width = width.max(1);
         let mut out = Vec::new();
         let mut cursor_vis = (0usize, 0usize);
 
         for (l_idx, line) in self.lines.iter().enumerate() {
-            if line.is_empty() {
-                if l_idx == self.cursor_line {
-                    cursor_vis = (out.len(), 0);
+            let cursor = (l_idx == self.cursor_line).then_some(self.cursor_col);
+            for mut row in crate::text_wrap::editor_rows(line, width, cursor) {
+                if let Some(byte) = row.cursor {
+                    cursor_vis = (out.len(), row.text[..byte].width().min(width));
                 }
-                out.push(WrappedEditorLine {
-                    logical_line: l_idx,
-                    char_start: 0,
-                    text: String::new(),
-                });
-                continue;
+                row.logical_line = l_idx;
+                out.push(row);
             }
-
-            let mut seg = String::new();
-            let mut seg_w = 0usize;
-            let mut seg_start = 0usize;
-            let mut placed_cursor = false;
-
-            for (c_idx, ch) in line.chars().enumerate() {
-                let cw = ch.width().unwrap_or(0);
-                if seg_w + cw > width && !seg.is_empty() {
-                    if l_idx == self.cursor_line
-                        && !placed_cursor
-                        && self.cursor_col >= seg_start
-                        && self.cursor_col < c_idx
-                    {
-                        let prefix_w: usize = seg
-                            .chars()
-                            .take(self.cursor_col - seg_start)
-                            .map(|c| c.width().unwrap_or(0))
-                            .sum();
-                        cursor_vis = (out.len(), prefix_w);
-                        placed_cursor = true;
-                    }
-                    out.push(WrappedEditorLine {
-                        logical_line: l_idx,
-                        char_start: seg_start,
-                        text: std::mem::take(&mut seg),
-                    });
-                    seg_start = c_idx;
-                    seg_w = 0;
-                }
-                seg.push(ch);
-                seg_w += cw;
-            }
-
-            if l_idx == self.cursor_line && !placed_cursor {
-                let offset = self.cursor_col.saturating_sub(seg_start);
-                let prefix_w: usize = seg
-                    .chars()
-                    .take(offset)
-                    .map(|c| c.width().unwrap_or(0))
-                    .sum();
-                cursor_vis = (out.len(), prefix_w.min(width));
-            }
-            out.push(WrappedEditorLine {
-                logical_line: l_idx,
-                char_start: seg_start,
-                text: seg,
-            });
         }
 
         (out, cursor_vis)
@@ -571,6 +495,63 @@ impl CommitMessageEditor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn word_wrap_grapheme_click_arrows_and_deletion_agree() {
+        for glyph in ["👩‍💻", "e\u{301}", "中"] {
+            let mut ed = CommitMessageEditor::default();
+            ed.bind_viewport(3, 3);
+            let text = format!("xx {glyph}a");
+            ed.set_text(&text);
+            ed.place_cursor(1, glyph.width() - 1);
+            assert_eq!(ed.cursor_col, 3);
+            ed.move_right();
+            ed.insert_char('!');
+            assert_eq!(ed.text(), format!("xx {glyph}!a"));
+            ed.backspace();
+            ed.backspace();
+            assert_eq!(ed.text(), "xx a");
+            ed.set_text(&text);
+            ed.move_left();
+            ed.move_left();
+            ed.delete_forward();
+            assert_eq!(ed.text(), "xx a");
+        }
+    }
+
+    #[test]
+    fn word_wrap_exact_fit_keeps_the_separator_editable() {
+        let mut ed = CommitMessageEditor::default();
+        ed.bind_viewport(5, 2);
+        ed.set_text("hello world");
+        ed.place_cursor(0, 5);
+        assert_eq!(ed.visual_wrapped_lines(5).1, (0, 5));
+        ed.move_right();
+        assert_eq!(ed.visual_wrapped_lines(5).1, (1, 0));
+        ed.backspace();
+        assert_eq!(ed.text(), "helloworld");
+    }
+
+    #[test]
+    fn word_wrap_keeps_editor_cursor_and_clicks_on_the_same_word() {
+        let mut ed = CommitMessageEditor::default();
+        ed.bind_viewport(8, 3);
+        ed.set_text("修复 hello world");
+        ed.cursor_col = 3;
+        let (rows, cursor) = ed.visual_wrapped_lines(8);
+        assert_eq!(
+            rows.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(),
+            ["修复 ", "hello ", "world"]
+        );
+        assert_eq!(cursor, (1, 0));
+        ed.place_cursor(1, 2);
+        assert_eq!(ed.cursor_col, 5);
+        ed.move_down();
+        assert_eq!(ed.cursor_col, 11);
+        ed.move_up();
+        ed.insert_char('!');
+        assert_eq!(ed.text(), "修复 he!llo world");
+    }
 
     #[test]
     fn commit_editor_wheel_covers_short_views_and_keeps_the_end_on_resize() {

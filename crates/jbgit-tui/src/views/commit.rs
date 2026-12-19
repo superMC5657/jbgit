@@ -967,20 +967,12 @@ fn render_commit_message_editor(
 }
 
 fn split_at_visual_col(text: &str, target_col: usize) -> (String, Option<&str>, String) {
-    use unicode_width::UnicodeWidthChar;
-    let mut w = 0usize;
-    for (byte_idx, ch) in text.char_indices() {
-        if w >= target_col {
-            let next_b = byte_idx + ch.len_utf8();
-            return (
-                text[..byte_idx].to_string(),
-                Some(&text[byte_idx..next_b]),
-                text[next_b..].to_string(),
-            );
-        }
-        w += ch.width().unwrap_or(0);
-    }
-    (text.to_string(), None, String::new())
+    let glyph = crate::text_wrap::glyph_at(text, target_col, false);
+    (
+        text[..glyph.start].to_owned(),
+        (!glyph.is_empty()).then(|| &text[glyph.clone()]),
+        text[glyph.end..].to_owned(),
+    )
 }
 
 fn render_commit_buttons_row(

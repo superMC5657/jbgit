@@ -221,26 +221,17 @@ pub(crate) fn wrapped_message_line(
     width: usize,
     links: &[CommitHashSpan],
 ) -> impl Iterator<Item = (String, Vec<CommitHashSpan>)> {
-    let mut cursor = 0;
-    crate::views::wrap_text(raw, width)
-        .into_iter()
-        .map(move |chunk| {
-            // wrap_text only drops trailing whitespace; chunks otherwise preserve
-            // source byte order.
-            let Some(start_at) = raw[cursor..].find(&chunk) else {
-                return (chunk, Vec::new());
-            };
-            let start = cursor + start_at;
-            let end = start + chunk.len();
-            cursor = end;
-            let first = links.partition_point(|&(_, b, _)| b <= start);
-            let spans = links[first..]
-                .iter()
-                .take_while(|&&(a, _, _)| a < end)
-                .map(|&(a, b, oid)| (a.saturating_sub(start), b.min(end) - start, oid))
-                .collect();
-            (chunk, spans)
-        })
+    crate::text_wrap::display_rows(raw, width).map(move |row| {
+        let start = row.start;
+        let end = row.source_byte(row.text.len());
+        let first = links.partition_point(|&(_, b, _)| b <= start);
+        let spans = links[first..]
+            .iter()
+            .take_while(|&&(a, _, _)| a < end)
+            .map(|&(a, b, oid)| (row.display_byte(a), row.display_byte(b), oid))
+            .collect();
+        (row.text, spans)
+    })
 }
 
 impl AppState {
@@ -317,6 +308,24 @@ mod tests {
         bytes[..3].copy_from_slice(&[0xde, 0xad, 0xbe]);
         bytes[3] = 0xe0 | tail;
         Oid::from_bytes(bytes)
+    }
+
+    #[test]
+    fn word_wrap_expanded_tabs_preserve_link_ranges() {
+        let target = oid(1);
+        let raw = "中\tab\tdeadbee";
+        let start = raw.find("deadbee").unwrap();
+        for width in 1..=20 {
+            let links = [(start, raw.len(), target)];
+            let mut linked = String::new();
+            for (text, spans) in wrapped_message_line(raw, width, &links) {
+                for (a, b, oid) in spans {
+                    assert_eq!(oid, target);
+                    linked.push_str(&text[a..b]);
+                }
+            }
+            assert_eq!(linked, "deadbee", "width {width}");
+        }
     }
 
     #[test]
