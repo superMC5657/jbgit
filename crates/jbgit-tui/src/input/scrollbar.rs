@@ -97,7 +97,7 @@ impl ScrollbarDrag {
             return vec![Action::SetDragState(None)];
         };
         let travel = bar.travel();
-        let top = (travel * start as f64 / self.bar.max_scroll as f64 + delta).clamp(0., travel);
+        let top = self.precise_top(bar, start, delta);
         let offset = ((top / travel * bar.max_scroll as f64).round() as usize).min(bar.max_scroll);
         if self.top == Some(top) && self.row == row && self.offset == offset {
             return vec![];

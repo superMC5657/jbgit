@@ -79,6 +79,7 @@ log_ratio = [2, 5, 3]
     assert!(outcome.content.contains("diff_dock = \"details\""));
     assert!(outcome.content.contains("[annotate]"));
     assert!(outcome.content.contains("gutter_width = 28"));
+    assert!(outcome.content.contains("scrollbar_width = \"normal\""));
     assert!(outcome.content.contains("reflog_right_ratio = [ 7, 13 ]"));
 
     // Merged file must deserialize cleanly and honor every user override.

@@ -431,6 +431,16 @@ impl GraphRenderer {
         let _ = (buf, terminal_area, ctx);
     }
 
+    pub(crate) fn scrollbar_thumb_rows(&self, track: Rect) -> Option<std::ops::Range<u16>> {
+        #[cfg(feature = "graphics-protocol")]
+        return self.scrollbars.thumb_rows(track);
+        #[cfg(not(feature = "graphics-protocol"))]
+        {
+            let _ = track;
+            None
+        }
+    }
+
     pub(crate) fn clear_scrollbars(&mut self) {
         #[cfg(feature = "graphics-protocol")]
         self.scrollbars.clear(&mut self.emission);

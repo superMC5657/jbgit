@@ -415,6 +415,13 @@ impl AppState {
         self.console.half_page_step()
     }
 
+    pub(crate) fn scrollbar_thumb_rows(
+        &self,
+        track: ratatui::layout::Rect,
+    ) -> Option<std::ops::Range<u16>> {
+        self.log.graph_renderer.scrollbar_thumb_rows(track)
+    }
+
     pub(crate) fn scroll_offset(
         &self,
         target: crate::widgets::scrollbar::ScrollTarget,

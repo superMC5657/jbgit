@@ -29,6 +29,81 @@ fn paginated_snapshot(count: u8, loaded_limit: usize, has_more_commits: bool) ->
 }
 
 #[test]
+fn scrollbar_width_changes_the_thumb_without_moving_the_log() {
+    use crate::widgets::scrollbar::ScrollTarget;
+    let mut ts = TestSession::with_snapshot(paginated_snapshot(250, 250, false));
+    ts.render(120, 16);
+    let track = ts.region_of(|t| matches!(t, HitTarget::Scrollbar(ScrollTarget::Log, _)));
+    assert_eq!(track.width, 1);
+    for (width, glyph) in [("thin", "│"), ("wide", "█"), ("normal", "┃")] {
+        let overlay = toml::from_str(&format!("[layout]\nscrollbar_width = \"{width}\"")).unwrap();
+        ts.state_mut().config.jbgit.merge_overlay(&overlay);
+        let buf = ts.render(120, 16);
+        assert_eq!(
+            ts.region_of(|t| matches!(t, HitTarget::Scrollbar(ScrollTarget::Log, _))),
+            track
+        );
+        let thumb = &buf[(track.x, track.y)];
+        let rail = &buf[(track.x, track.bottom() - 1)];
+        assert_eq!(thumb.symbol(), glyph);
+        assert_eq!(rail.symbol(), "│");
+        assert_ne!(thumb.fg, rail.fg);
+    }
+
+    // Verify scrollbar_width applies identically to other views (Console pane) and modal dialogs.
+    use crate::dialogs::{Dialog, MessageDialog, MessageIntent};
+    use chrono::Local;
+    use jbgit_core::{ConsoleLine, ConsoleStream, GitConsoleEntry, WorkspaceTab};
+    let wide_overlay = toml::from_str("[layout]\nscrollbar_width = \"wide\"").unwrap();
+    ts.state_mut().config.jbgit.merge_overlay(&wide_overlay);
+    ts.dispatch(Action::SwitchTab(WorkspaceTab::Console));
+    ts.state_mut().console.push_started(GitConsoleEntry {
+        id: 1,
+        started_at: Local::now(),
+        duration_ms: Some(12),
+        command_line: "git status".into(),
+        output_lines: (0..40)
+            .map(|i| ConsoleLine {
+                stream: ConsoleStream::Stdout,
+                text: format!("line {i}"),
+            })
+            .collect(),
+        exit_code: Some(0),
+    });
+    let console_buf = ts.render(120, 16);
+    let console_track = ts.region_of(|t| {
+        matches!(
+            t,
+            HitTarget::Scrollbar(ScrollTarget::Pane(crate::app::ScrollPane::ConsoleOutput), _)
+        )
+    });
+    assert_eq!(
+        console_buf[(console_track.x, console_track.y)].symbol(),
+        "█"
+    );
+    assert_eq!(
+        console_buf[(console_track.x, console_track.bottom() - 1)].symbol(),
+        "│"
+    );
+
+    let draft = (0..40)
+        .map(|i| format!("row {i}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    ts.dispatch(Action::OpenDialog(Box::new(Dialog::Message(
+        MessageDialog::new("Edit", draft, MessageIntent::RewordHead),
+    ))));
+    let dialog_buf = ts.render(120, 16);
+    let dialog_track =
+        ts.region_of(|t| matches!(t, HitTarget::Scrollbar(ScrollTarget::Message, _)));
+    assert_eq!(dialog_buf[(dialog_track.x, dialog_track.y)].symbol(), "│");
+    assert_eq!(
+        dialog_buf[(dialog_track.x, dialog_track.bottom() - 1)].symbol(),
+        "█"
+    );
+}
+
+#[test]
 fn scrollbar_wheel_moves_the_viewport_before_selection_reaches_the_edge() {
     use crate::widgets::scrollbar::ScrollTarget;
     let mut ts = TestSession::with_snapshot(paginated_snapshot(250, 250, false));
@@ -38,13 +113,22 @@ fn scrollbar_wheel_moves_the_viewport_before_selection_reaches_the_edge() {
     let after = ts.render(120, 16);
     assert_eq!(ts.state().log.graph.scroll_offset, 1);
     assert_eq!(ts.state().log.graph.selected_idx, 1);
-    assert_ne!(before[(track.x, track.y)], after[(track.x, track.y)]);
+    // One wheel tick moves the content but is less than half a thumb row.
+    assert_eq!(before[(track.x, track.y)], after[(track.x, track.y)]);
+    assert!(
+        ts.state()
+            .hit_registry
+            .scrollbar(ScrollTarget::Log)
+            .unwrap()
+            .top_units
+            > 0
+    );
     ts.send_mouse(MouseEventKind::ScrollUp, track.x, track.y);
     assert_eq!(ts.state().log.graph.scroll_offset, 0);
 }
 
 #[test]
-fn scrollbar_drag_animates_thumb_and_body_together() {
+fn scrollbar_drag_preserves_subcell_motion_and_a_single_solid_text_cell() {
     use crate::widgets::scrollbar::ScrollTarget;
     let mut ts = TestSession::with_snapshot(paginated_snapshot(250, 250, false));
     let before = ts.render(120, 16);
@@ -56,22 +140,49 @@ fn scrollbar_drag_animates_thumb_and_body_together() {
         track.y + 1,
     );
     let first = ts.render(120, 16);
+    let position = |ts: &TestSession| {
+        ts.state()
+            .hit_registry
+            .scrollbar(ScrollTarget::Log)
+            .unwrap()
+            .top_units
+    };
+    let first_top = position(&ts);
     ts.advance_by(Duration::from_millis(16));
     let second = ts.render(120, 16);
+    assert!(first_top > 0 && position(&ts) > first_top);
     let top = (track.x, track.y);
+    let end = (track.x, track.y + 1);
     assert_eq!(before[top].symbol(), "┃");
     for frame in [&first, &second] {
-        let end = (track.x, track.y + 1);
-        assert_eq!(frame[top].symbol(), "╽");
-        assert_eq!(frame[end].symbol(), "╿");
-        assert_eq!(frame[top].bg, before[top].bg);
-        assert_eq!(frame[end].bg, before[top].bg);
+        assert_eq!(frame[top], before[top]);
+        assert_eq!(frame[end], before[end]);
     }
-    assert_ne!(before[top], first[top]);
-    assert_ne!(
-        first[top], second[top],
-        "thumb jumped straight to the next cell"
-    );
+    ts.advance_by(Duration::from_millis(60));
+    let settled = ts.render(120, 16);
+    assert_eq!(settled[top], before[end]);
+    assert_eq!(settled[end], before[top]);
+}
+
+#[test]
+fn scrollbar_log_releases_at_bottom_after_one_visible_row_of_drag() {
+    use crate::widgets::scrollbar::ScrollTarget;
+    let mut ts = TestSession::with_snapshot(paginated_snapshot(36, 36, false));
+    ts.dispatch(Action::ScrollListViewport(ScrollTarget::Log, 20));
+    let before = ts.render(120, 17);
+    let track = ts.region_of(|t| matches!(t, HitTarget::Scrollbar(ScrollTarget::Log, _)));
+    assert_eq!(track.height, 12);
+    let top = track.y + 7;
+    let end = (track.x, track.bottom() - 1);
+    assert_eq!(before[(track.x, top)].symbol(), "┃");
+    assert_eq!(before[end].symbol(), "│");
+    ts.send_mouse(MouseEventKind::Down(MouseButton::Left), track.x, top);
+    ts.send_mouse(MouseEventKind::Drag(MouseButton::Left), track.x, top + 1);
+    ts.send_mouse(MouseEventKind::Up(MouseButton::Left), track.x, top + 1);
+    ts.advance_by(Duration::from_millis(100));
+    let after = ts.render(120, 17);
+    assert_eq!(ts.state().log.graph.scroll_offset, 24);
+    assert_eq!(after[end].symbol(), "┃");
 }
 
 #[test]
@@ -88,7 +199,7 @@ fn scrollbar_drag_one_cell_keeps_overlapping_log_rows() {
     );
     let buf = ts.render(120, 16);
     let offset = ts.state().log.graph.scroll_offset;
-    assert_ne!(buf[(track.x, track.y + 1)].symbol(), "│");
+    assert_eq!(buf[(track.x, track.y)].symbol(), "┃");
     assert!(
         (1..usize::from(track.height)).contains(&offset),
         "one cell moved {offset} rows in a {}-row viewport",

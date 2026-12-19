@@ -8,13 +8,15 @@ use crate::graph::{
     vector::{encode, kitty_id_color, painter::Rgb},
 };
 
-use super::{SUBCELL_UNITS, VerticalScrollbar};
+use super::{SUBCELL_UNITS, ScrollbarWidth, VerticalScrollbar};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Strip {
     protocol: GraphicsProtocol,
     track: Rect,
     width: u32,
+    thumb_width: ScrollbarWidth,
+    cell_height: u32,
     height: u32,
     top: u32,
     length: u32,
@@ -50,6 +52,8 @@ impl Strip {
             protocol,
             track,
             width,
+            thumb_width: bar.thumb_width,
+            cell_height: u32::from(cell.height),
             height,
             top: top.min(height - length),
             length,
@@ -61,10 +65,14 @@ impl Strip {
 
     fn paint(self, pixels: &mut Vec<u8>) {
         pixels.clear();
-        // Match the text mode's heavy thumb (`┃`) over a slender vertical track (`│`).
-        let stroke = self.width.div_ceil(4);
+        let normal = self.width.div_ceil(4);
+        let track_stroke = (normal / 2).max(1);
+        let stroke = match self.thumb_width {
+            ScrollbarWidth::Thin => track_stroke,
+            ScrollbarWidth::Normal => normal,
+            ScrollbarWidth::Wide => self.width,
+        };
         let left = (self.width - stroke) / 2;
-        let track_stroke = (stroke / 3).max(1);
         let track_left = (self.width - track_stroke) / 2;
         for y in 0..self.height {
             let active = (self.top..self.top + self.length).contains(&y);
@@ -92,6 +100,14 @@ pub(crate) struct ScrollbarImages {
 }
 
 impl ScrollbarImages {
+    /// Include both partially painted rows when grabbing a pixel thumb.
+    pub fn thumb_rows(&self, track: Rect) -> Option<std::ops::Range<u16>> {
+        let (strip, _) = self.active.iter().find(|(s, _)| s.track == track)?;
+        let first = strip.top / strip.cell_height;
+        let end = (strip.top + strip.length).div_ceil(strip.cell_height);
+        Some(track.y + first as u16..track.y + end as u16)
+    }
+
     pub fn clear(&mut self, out: &mut Vec<u8>) {
         self.truncate(0, out);
     }
@@ -128,7 +144,7 @@ impl ScrollbarImages {
                         matches!(r.target, crate::hit_test::HitTarget::Scrollbar(_, hit) if hit.track == track)
                     })
                     && buf.cell((track.x, y)).is_some_and(|c| {
-                        matches!(c.symbol(), "┃" | "│" | "╽" | "╿") && c.bg == ctx.theme.bg_panel
+                        c.symbol() == bar.symbol(y) && c.bg == ctx.theme.bg_panel
                     })
             }) {
                 continue;
@@ -225,7 +241,7 @@ mod tests {
                 },
             };
             let mut images = ScrollbarImages::default();
-            let render = |images: &mut ScrollbarImages, top: f64, cover: bool| {
+            let render = |images: &mut ScrollbarImages, top: f64, cover: bool, width| {
                 let mut terminal = Terminal::new(TestBackend::new(10, 12)).unwrap();
                 let mut hits = HitTestRegistry::new();
                 let ctx = RenderContext::minimal(&theme, GlyphMode::Unicode, &colors, &mut hits);
@@ -234,6 +250,7 @@ mod tests {
                     .draw(|f| {
                         let mut bar = VerticalScrollbar::new(area, 240, 0, 12).unwrap();
                         bar.set_top(top);
+                        bar.thumb_width = width;
                         bar.render(f, &theme);
                         ctx.hit_registry.register(
                             bar.track,
@@ -250,6 +267,16 @@ mod tests {
                     })
                     .unwrap();
                 out
+            };
+            for (width, expected) in [(ScrollbarWidth::Thin, 1), (ScrollbarWidth::Wide, 9)] {
+                assert!(!render(&mut images, 0., false, width).is_empty());
+                let Rgb(r, g, b) = images.active[0].0.fg;
+                let (row, _) = images.rgba[..9 * 4].as_chunks::<4>();
+                let painted = row.iter().filter(|pixel| **pixel == [r, g, b, 255]).count();
+                assert_eq!(painted, expected);
+            }
+            let render = |images: &mut ScrollbarImages, top, cover| {
+                render(images, top, cover, ScrollbarWidth::Normal)
             };
             assert!(!render(&mut images, 0., false).is_empty());
             // Nine-pixel cell: three centered thumb pixels on active rows, and a
@@ -275,7 +302,18 @@ mod tests {
             assert!(render(&mut images, 0., false).is_empty());
             assert!(!render(&mut images, 1. / 24., false).is_empty());
             assert_eq!(images.active[0].0.top, 1);
+            let bar = VerticalScrollbar::new(area, 240, 0, 12).unwrap();
+            let rows = images.thumb_rows(bar.track);
+            assert_eq!(rows, Some(0..2));
+            let (drag, jump) = super::super::ScrollbarDrag::start(ScrollTarget::Log, bar, 1, rows);
+            assert_eq!((drag.grab, jump), (1, None));
+            assert_eq!(drag.destination(bar, 1), 0);
+            assert_eq!(drag.destination(bar, 2), bar.offset_at(1, 0));
             let cleanup = render(&mut images, 1. / 24., true);
+            assert!(images.thumb_rows(bar.track).is_none());
+            let (_, click_jump) =
+                super::super::ScrollbarDrag::start(ScrollTarget::Log, bar, 1, None);
+            assert!(click_jump.is_some());
             assert!(images.active.is_empty());
             assert_eq!(!cleanup.is_empty(), protocol == GraphicsProtocol::Kitty);
             // A higher-z modal border drawing `│` with `bg_panel` over the track
@@ -310,6 +348,60 @@ mod tests {
             let mut out = Vec::new();
             images.clear(&mut out);
             assert_eq!(!out.is_empty(), protocol == GraphicsProtocol::Kitty);
+        }
+    }
+
+    #[test]
+    fn scrollbar_images_hidpi_thin_and_track_scale_with_cell_width() {
+        let theme = ThemePalette::darcula(true);
+        let colors = theme.branch_color_manager();
+        let area = Rect::new(0, 0, 10, 12);
+        let backend = ResolvedGraphBackend::Vector {
+            protocol: GraphicsProtocol::Kitty,
+            cell_px: CellPixelSize {
+                width: 16,
+                height: 32,
+            },
+        };
+        let mut images = ScrollbarImages::default();
+        for (width, expected_thumb) in [
+            (ScrollbarWidth::Thin, 2),
+            (ScrollbarWidth::Normal, 4),
+            (ScrollbarWidth::Wide, 16),
+        ] {
+            let mut terminal = Terminal::new(TestBackend::new(10, 12)).unwrap();
+            let mut hits = HitTestRegistry::new();
+            let ctx = RenderContext::minimal(&theme, GlyphMode::Unicode, &colors, &mut hits);
+            let mut out = Vec::new();
+            terminal
+                .draw(|f| {
+                    let mut bar = VerticalScrollbar::new(area, 240, 0, 12).unwrap();
+                    bar.thumb_width = width;
+                    bar.render(f, &theme);
+                    ctx.hit_registry.register(
+                        bar.track,
+                        1,
+                        HitTarget::Scrollbar(ScrollTarget::Log, bar),
+                    );
+                    images.finish(f.buffer_mut(), &ctx, backend, &mut out);
+                })
+                .unwrap();
+            let Rgb(r, g, b) = images.active[0].0.fg;
+            let Rgb(tr, tg, tb) = images.active[0].0.track_fg;
+            let (thumb_row, _) = images.rgba[..16 * 4].as_chunks::<4>();
+            let painted_thumb = thumb_row
+                .iter()
+                .filter(|pixel| **pixel == [r, g, b, 255])
+                .count();
+            assert_eq!(painted_thumb, expected_thumb);
+            let inactive_start = (images.active[0].0.length as usize) * 16 * 4;
+            let (rail_row, _) =
+                images.rgba[inactive_start..inactive_start + 16 * 4].as_chunks::<4>();
+            let painted_rail = rail_row
+                .iter()
+                .filter(|pixel| **pixel == [tr, tg, tb, 255])
+                .count();
+            assert_eq!(painted_rail, 2);
         }
     }
 }

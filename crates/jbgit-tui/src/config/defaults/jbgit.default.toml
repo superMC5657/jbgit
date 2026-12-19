@@ -147,6 +147,9 @@ save_changes = true
 update_other_branches = true
 
 [layout]
+# 垂直滚动条滑块粗细，可选 "thin"（细）、"normal"（标准）、"wide"（整列）。点击区域始终占一列。
+scrollbar_width = "normal"
+
 # --- Log 提交历史视图 ---
 # 横向三栏比例: [左侧分支树, 中间提交图谱, 右侧变更与详情区]
 # 对标 Yazi manager.ratio 规范 (默认 [1, 3, 2])

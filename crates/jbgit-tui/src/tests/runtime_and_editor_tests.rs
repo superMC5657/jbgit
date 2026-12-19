@@ -1421,7 +1421,8 @@ fn scrollbar_drag_long_output_keeps_intermediate_rows() {
             break;
         }
         let buf = ts.render(140, 26);
-        assert_ne!(buf[(x, y + 1)].symbol(), "│");
+        let pair = (buf[(x, y)].symbol(), buf[(x, y + 1)].symbol());
+        assert!(matches!(pair, ("┃", "│") | ("│", "┃")));
         let due = ts
             .session
             .next_deadline()
@@ -1435,6 +1436,7 @@ fn scrollbar_drag_long_output_keeps_intermediate_rows() {
         offset = next;
     }
     assert_eq!(offset, destination);
+    assert_eq!(ts.render(140, 26)[(x, y + 1)].symbol(), "┃");
 
     // Release before the next timer, with multiple moves between paints.
     ts.send_mouse(MouseEventKind::Drag(MouseButton::Left), x, y + 2);

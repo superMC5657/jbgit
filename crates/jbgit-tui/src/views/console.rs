@@ -753,7 +753,7 @@ mod tests {
                 state.console.select_row(selected);
                 let time = state.console.selected_entry().unwrap().timestamp_label();
                 for (scroll, pct, last, thumb) in
-                    [(993, "99%", "row-998", "╿"), (994, "100%", "row-999", "┃")]
+                    [(993, "99%", "row-998", "│"), (994, "100%", "row-999", "┃")]
                 {
                     state.console.set_output_scroll_for_test(scroll);
                     let buf = render_tab(&state, 49, 9);

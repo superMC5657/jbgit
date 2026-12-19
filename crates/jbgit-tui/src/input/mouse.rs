@@ -568,19 +568,12 @@ fn route_mouse_left_down(
         }],
         HitTarget::Scrollbar(_, bar) if bar.track.height <= 1 => Vec::new(),
         HitTarget::Scrollbar(target, bar) => {
-            let (grab, jump) = bar.grab(row);
+            let rows = state.scrollbar_thumb_rows(bar.track);
+            let (drag, jump) =
+                crate::widgets::scrollbar::ScrollbarDrag::start(target, bar, row, rows);
             if let Some(offset) = jump {
                 out.extend(super::scrollbar::jump(state, target, bar, offset));
             }
-            let drag = crate::widgets::scrollbar::ScrollbarDrag {
-                bar: jump.map_or(bar, |offset| bar.at_click(row, grab, offset)),
-                target,
-                grab,
-                row,
-                offset: jump.unwrap_or(bar.offset),
-                top: None,
-                motion: None,
-            };
             vec![Action::SetDragState(Some(DragState::Scrollbar(drag)))]
         }
         HitTarget::Splitter { id, axis } => {

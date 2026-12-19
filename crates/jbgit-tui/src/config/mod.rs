@@ -15,7 +15,7 @@ pub use jbgit_config::{
     AnnotateColorModePref, AnnotateSection, BranchesPanePref, CommitGpgSignPref, CommitSection,
     DefaultTab, DiffDockPref, GitSection, GlyphModePref, GraphBackendPref, JbgitConfig,
     JbgitConfigOverlay, KeymapSection, KeymapSectionOverlay, LanguagePref, LayoutSection,
-    LogSortTypePref, PairRatio, ThemeFlavor, TripleRatio,
+    LogSortTypePref, PairRatio, ScrollbarWidth, ThemeFlavor, TripleRatio,
 };
 pub use keymap_config::{
     KeyBindingConfig, KeymapConfig, KeymapConfigOverlay, KeymapPreset, KeymapScope,
@@ -668,6 +668,7 @@ default_tab = "branches"
     fn test_layout_ratio_parsing_and_overlay() {
         assert!(toml::from_str::<JbgitConfig>(DEFAULT_JBGIT_TOML).is_ok());
         let mut cfg = AppConfig::load_defaults();
+        assert_eq!(cfg.jbgit.layout.scrollbar_width, ScrollbarWidth::Normal);
         assert_eq!(cfg.jbgit.layout.log_ratio.weights(), [1, 3, 2]);
         assert_eq!(cfg.jbgit.layout.log_details_ratio.weights(), [3, 2]);
         assert_eq!(cfg.jbgit.layout.log_diff_right_ratio.weights(), [2, 1]);
@@ -721,6 +722,7 @@ file_history_vertical_ratio = [1, 2]
         let valid_base: JbgitConfigOverlay = toml::from_str(
             r#"
 [layout]
+scrollbar_width = "thin"
 log_ratio = [2, 5, 3]
 log_details_ratio = [4, 3]
 log_diff_right_ratio = [3, 1]
@@ -739,6 +741,7 @@ stash_preview_ratio = [2, 5]
         let bad_overlay: JbgitConfigOverlay = toml::from_str(
             r#"
 [layout]
+scrollbar_width = "invalid"
 log_ratio = [0, 0, 0]
 log_details_ratio = [0, 0]
 log_diff_right_ratio = [1, 2, 3]
@@ -753,6 +756,7 @@ console_ratio = [1, 4]
         .unwrap();
         cfg.jbgit.merge_overlay(&bad_overlay);
 
+        assert_eq!(cfg.jbgit.layout.scrollbar_width, ScrollbarWidth::Thin);
         assert_eq!(cfg.jbgit.layout.log_ratio.weights(), [2, 5, 3]);
         assert_eq!(cfg.jbgit.layout.log_details_ratio.weights(), [4, 3]);
         assert_eq!(cfg.jbgit.layout.log_diff_right_ratio.weights(), [3, 1]);
@@ -762,6 +766,23 @@ console_ratio = [1, 4]
         assert_eq!(cfg.jbgit.layout.stash_ratio.weights(), [1, 4]);
         assert_eq!(cfg.jbgit.layout.stash_preview_ratio.weights(), [2, 5]);
         assert_eq!(cfg.jbgit.layout.console_ratio.weights(), [1, 4]);
+
+        // An invalid override leaves the previous layer in effect, including non-defaults.
+        for value in ["2", r#""invalid""#] {
+            let (overlay, diags) = jbgit_config::with_overlay_diagnostics(|| {
+                toml::from_str::<JbgitConfigOverlay>(&format!(
+                    "[layout]\nscrollbar_width = {value}\nconsole_ratio = [2, 3]"
+                ))
+                .unwrap()
+            });
+            assert_eq!(diags.len(), 1);
+            assert!(diags[0].contains("[layout].scrollbar_width"));
+            assert!(diags[0].contains(value));
+            assert!(diags[0].contains("ignoring override"), "{diags:?}");
+            cfg.jbgit.merge_overlay(&overlay);
+            assert_eq!(cfg.jbgit.layout.scrollbar_width, ScrollbarWidth::Thin);
+            assert_eq!(cfg.jbgit.layout.console_ratio.weights(), [2, 3]);
+        }
 
         // 2-element log_ratio and trailing-zero [1, 0, 0] are also rejected cleanly.
         let two_elem_log: JbgitConfigOverlay = toml::from_str(
@@ -822,6 +843,7 @@ log_ratio = [1, 0, 0]
         assert!((state.ratio(SplitterId::StashPreviewVertical) - (1.0 / 3.0)).abs() < 1e-4);
 
         let custom = LayoutSection {
+            scrollbar_width: ScrollbarWidth::default(),
             log_ratio: TripleRatio::new(1, 4, 3).unwrap(),
             log_details_ratio: PairRatio::new(1, 3).unwrap(),
             log_diff_right_ratio: PairRatio::new(3, 1).unwrap(),

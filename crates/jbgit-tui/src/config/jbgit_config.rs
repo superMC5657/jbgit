@@ -44,22 +44,19 @@ where
     D: Deserializer<'de>,
     T: ConfigStringPref,
 {
-    let raw = Option::<String>::deserialize(deserializer)?;
-    let Some(s) = raw else {
+    let raw = Option::<toml::Value>::deserialize(deserializer)?;
+    let Some(val) = raw else {
         return Ok(None);
     };
-    match T::parse_pref(&s) {
-        Some(v) => Ok(Some(v)),
-        None => {
-            push_overlay_diagnostic(format!(
-                "invalid value {:?} for {} (expected one of: {}); falling back to default",
-                s,
-                T::PREF_NAME,
-                T::VALID_VALUES.join(", ")
-            ));
-            Ok(None)
-        }
+    let parsed = val.as_str().and_then(T::parse_pref);
+    if parsed.is_none() {
+        push_overlay_diagnostic(format!(
+            "invalid value {val} for {} (expected one of: {}), ignoring override",
+            T::PREF_NAME,
+            T::VALID_VALUES.join(", ")
+        ));
     }
+    Ok(parsed)
 }
 
 macro_rules! define_string_pref_enum {
@@ -1118,8 +1115,21 @@ where
     Ok(raw.as_deref().and_then(TripleRatio::from_slice))
 }
 
+define_string_pref_enum! {
+    /// Visual width of the thumb within the one-column scrollbar.
+    pub enum ScrollbarWidth {
+        key = "[layout].scrollbar_width";
+        Thin => "thin",
+        Normal => "normal",
+        Wide => "wide",
+    }
+    default = Normal;
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct LayoutSection {
+    #[serde(default)]
+    pub scrollbar_width: ScrollbarWidth,
     #[serde(default = "default_log_ratio")]
     pub log_ratio: TripleRatio,
     #[serde(default = "default_pair::<3, 2>")]
@@ -1161,6 +1171,7 @@ fn default_pair<const A: u32, const B: u32>() -> PairRatio {
 impl Default for LayoutSection {
     fn default() -> Self {
         Self {
+            scrollbar_width: ScrollbarWidth::default(),
             log_ratio: default_log_ratio(),
             log_details_ratio: default_pair::<3, 2>(),
             log_diff_right_ratio: default_pair::<2, 1>(),
@@ -1438,6 +1449,9 @@ impl JbgitConfig {
             }
         }
         if let Some(lo) = &overlay.layout {
+            if let Some(width) = lo.scrollbar_width {
+                self.layout.scrollbar_width = width;
+            }
             if let Some(r) = lo.log_ratio {
                 self.layout.log_ratio = r;
             }
@@ -1628,6 +1642,8 @@ pub struct DiffSectionOverlay {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct LayoutSectionOverlay {
+    #[serde(default, deserialize_with = "deserialize_opt_string_pref")]
+    pub scrollbar_width: Option<ScrollbarWidth>,
     #[serde(default, deserialize_with = "deserialize_opt_triple_ratio")]
     pub log_ratio: Option<TripleRatio>,
     #[serde(default, deserialize_with = "deserialize_opt_pair_ratio")]
