@@ -6,6 +6,8 @@
 
 <p align="center">
   <strong>JetBrains 风格的终端 Git 客户端</strong>
+  <br />
+  <strong>简体中文</strong> · <a href="README.en.md">English</a>
 </p>
 
 <p align="center">
