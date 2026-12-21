@@ -8,6 +8,28 @@
   <strong>JetBrains 风格的终端 Git 客户端</strong>
 </p>
 
+<p align="center">
+  <a href="https://github.com/superMC5657/jbgit/releases/latest">
+    <img src="https://img.shields.io/badge/macOS-arm64-007EC6" alt="下载 macOS arm64 版" />
+  </a>
+  <a href="https://github.com/superMC5657/jbgit/releases/latest">
+    <img src="https://img.shields.io/badge/Windows-x86__64-007EC6" alt="下载 Windows x86_64 版" />
+  </a>
+  <a href="https://github.com/superMC5657/jbgit/releases/latest">
+    <img src="https://img.shields.io/badge/Linux-x86__64-007EC6" alt="下载 Linux x86_64 版" />
+  </a>
+  <br />
+  <a href="LICENSE">
+    <img src="https://img.shields.io/badge/License-Apache_2.0-2E8B57" alt="Apache 2.0 开源协议" />
+  </a>
+  <a href="https://discord.gg/PbVTCtCtPe">
+    <img src="https://img.shields.io/badge/Discord-join-5865F2?logo=discord&amp;logoColor=white" alt="加入 Discord 社区" />
+  </a>
+  <a href="https://linux.do/">
+    <img src="https://img.shields.io/badge/LINUX-DO-FFB003?labelColor=1C1C1E" alt="访问 LINUX DO 社区" />
+  </a>
+</p>
+
 用键盘或鼠标浏览分支和提交图谱、对比文件差异、逐行暂存修改，也可以在终端里完成合并、变基和冲突处理。
 
 [安装与启动](#安装与启动) · [暂存与提交](#暂存与提交) · [操作与配置手册](docs/manual.md)
