@@ -5502,3 +5502,43 @@ fn stage_group_headings_are_neutral_except_conflicts() {
         assert_eq!(buf[(count_x, y)].fg, theme.fg_muted, "{label} count");
     }
 }
+
+#[test]
+fn startup_config_problems_are_visible_in_header_and_console() {
+    let mut ts = TestSession::with_snapshot(super::snapshot());
+    ts.state_mut().i18n = Arc::new(crate::i18n::I18n::load("en-US", None));
+    ts.session.report_config_errors(vec![
+        (
+            PathBuf::from("profiles/user settings/jbgit.toml"),
+            crate::config::ConfigProblem::Invalid("invalid key".into()),
+        ),
+        (
+            PathBuf::from("themes/darcula.toml"),
+            std::io::Error::other("access denied").into(),
+        ),
+    ]);
+    let screen = super::screen_text(&ts.render(130, 30));
+    assert!(
+        screen.contains("Config errors (2), see Console"),
+        "{screen}"
+    );
+    assert!(!ts.state().console.has_running());
+    ts.state_mut().repo_error = Some("Repo unavailable".into());
+    let header = super::row_text(&ts.render(130, 30), 0);
+    assert!(
+        header.contains("Config errors") && header.contains("Repo unavailable"),
+        "{header}"
+    );
+    ts.state_mut().repo_error = None;
+    ts.dispatch(Action::SwitchTab(WorkspaceTab::Console));
+    let console = super::screen_text(&ts.render(130, 30));
+    for text in [
+        "Startup configuration",
+        "jbgit.toml",
+        "invalid key",
+        "darcula.toml",
+        "access denied",
+    ] {
+        assert!(console.contains(text), "{console}");
+    }
+}

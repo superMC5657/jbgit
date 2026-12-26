@@ -53,7 +53,7 @@ cargo install --locked --path crates/jbgit-tui
 
 </details>
 
-**Switch to English.** The default interface is in Simplified Chinese. Run `jbgit --init-config`, then set `language = "en-US"` under `[general]` in the generated `jbgit.toml`. If you already have a config file, edit it directly.
+**Interface language.** The default setting, `language = "auto"`, selects Simplified Chinese for Chinese locales and English otherwise. To keep the interface in English, set `language = "en-US"` under `[general]` in `jbgit.toml`.
 
 Run `jbgit` from a repository or use `jbgit /path/to/repo` to open a specific repository.
 
@@ -90,9 +90,9 @@ Use `F` to fetch, `L` to pull, and `P` to preview outgoing commits. If a merge c
 
 ## Configuration and updates
 
+Open jbgit to create your user configuration and presets. After an upgrade, jbgit fills in missing global settings on startup and saves the previous file as `.bak`. A separate `JBGIT_CONFIG_DIR` inherits omitted settings from lower layers. Template comments are in Chinese. You can translate or remove the descriptions. Updates match TOML tables and keys and preserve your comments and values.
+
 ```bash
-jbgit --init-config     # Generate configuration files
-jbgit --update-config   # Add new options and keep your existing settings
 jbgit --update --check  # Check for updates
 jbgit --update          # Install the latest version
 ```

@@ -224,9 +224,9 @@ impl AnnotateColorModePref {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum LanguagePref {
-    #[default]
     ZhCn,
     EnUs,
+    #[default]
     Auto,
     Custom(String),
 }
@@ -268,50 +268,16 @@ impl<'de> Deserialize<'de> for LanguagePref {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum DefaultTab {
-    #[default]
-    Log,
-    Commit,
-    Branches,
-    Stash,
-    Console,
-}
-
-impl DefaultTab {
-    pub fn parse(s: &str) -> Option<Self> {
-        match s.trim().to_ascii_lowercase().as_str() {
-            "log" => Some(Self::Log),
-            "commit" | "stage" => Some(Self::Commit),
-            "branches" => Some(Self::Branches),
-            "stash" => Some(Self::Stash),
-            "console" => Some(Self::Console),
-            _ => None,
-        }
+define_string_pref_enum! {
+    pub enum DefaultTab {
+        key = "[general].default_tab";
+        Log => "log",
+        Commit => "commit" | "stage",
+        Branches => "branches",
+        Stash => "stash",
+        Console => "console",
     }
-
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Log => "log",
-            Self::Commit => "commit",
-            Self::Branches => "branches",
-            Self::Stash => "stash",
-            Self::Console => "console",
-        }
-    }
-}
-
-impl Serialize for DefaultTab {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(self.as_str())
-    }
-}
-
-impl<'de> Deserialize<'de> for DefaultTab {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let s = String::deserialize(deserializer)?;
-        Ok(Self::parse(&s).unwrap_or_default())
-    }
+    default = Log;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -357,128 +323,42 @@ impl<'de> Deserialize<'de> for ThemeFlavor {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum GraphBackendPref {
-    #[default]
-    Auto,
-    Vector,
-    Cell,
+define_string_pref_enum! {
+    pub enum GraphBackendPref {
+        key = "[graph].backend";
+        Auto => "auto",
+        Vector => "vector",
+        Cell => "cell" | "grid" | "character_grid",
+    }
+    default = Auto;
 }
 
-impl GraphBackendPref {
-    pub fn parse(s: &str) -> Option<Self> {
-        match s.trim().to_ascii_lowercase().as_str() {
-            "auto" => Some(Self::Auto),
-            "vector" => Some(Self::Vector),
-            "cell" | "grid" | "character_grid" => Some(Self::Cell),
-            _ => None,
-        }
+define_string_pref_enum! {
+    pub enum GlyphModePref {
+        key = "[graph].glyph_mode";
+        NerdFont => "nerd_font" | "nerdfont" | "nerd-font",
+        Unicode => "unicode",
     }
-
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Auto => "auto",
-            Self::Vector => "vector",
-            Self::Cell => "cell",
-        }
-    }
+    default = NerdFont;
 }
 
-impl Serialize for GraphBackendPref {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(self.as_str())
+define_string_pref_enum! {
+    pub enum StatusScanModePref {
+        key = "[performance] scan mode";
+        Auto => "auto",
+        Always => "always" | "true" | "on",
+        Never => "never" | "false" | "off",
     }
-}
-
-impl<'de> Deserialize<'de> for GraphBackendPref {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let s = String::deserialize(deserializer)?;
-        Ok(Self::parse(&s).unwrap_or_default())
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum GlyphModePref {
-    #[default]
-    NerdFont,
-    Unicode,
-}
-
-impl GlyphModePref {
-    pub fn parse(s: &str) -> Option<Self> {
-        match s.trim().to_ascii_lowercase().as_str() {
-            "nerd_font" | "nerdfont" | "nerd-font" => Some(Self::NerdFont),
-            "unicode" => Some(Self::Unicode),
-            _ => None,
-        }
-    }
-
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::NerdFont => "nerd_font",
-            Self::Unicode => "unicode",
-        }
-    }
-}
-
-impl Serialize for GlyphModePref {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(self.as_str())
-    }
-}
-
-impl<'de> Deserialize<'de> for GlyphModePref {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let s = String::deserialize(deserializer)?;
-        Ok(Self::parse(&s).unwrap_or_default())
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum StatusScanModePref {
-    #[default]
-    Auto,
-    Always,
-    Never,
+    default = Auto;
 }
 
 impl StatusScanModePref {
-    pub fn parse(s: &str) -> Option<Self> {
-        match s.trim().to_ascii_lowercase().as_str() {
-            "auto" => Some(Self::Auto),
-            "always" | "true" | "on" => Some(Self::Always),
-            "never" | "false" | "off" => Some(Self::Never),
-            _ => None,
-        }
-    }
-
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Auto => "auto",
-            Self::Always => "always",
-            Self::Never => "never",
-        }
-    }
-
     pub const fn to_engine(self) -> jbgit_engine::StatusScanMode {
         match self {
             Self::Auto => jbgit_engine::StatusScanMode::Auto,
             Self::Always => jbgit_engine::StatusScanMode::Always,
             Self::Never => jbgit_engine::StatusScanMode::Never,
         }
-    }
-}
-
-impl Serialize for StatusScanModePref {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(self.as_str())
-    }
-}
-
-impl<'de> Deserialize<'de> for StatusScanModePref {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let s = String::deserialize(deserializer)?;
-        Ok(Self::parse(&s).unwrap_or_default())
     }
 }
 
@@ -948,6 +828,15 @@ impl WhitespaceModePref {
     }
 }
 
+impl ConfigStringPref for WhitespaceModePref {
+    const PREF_NAME: &'static str = "[diff].whitespace";
+    const VALID_VALUES: &'static [&'static str] = &["default", "ignore-change", "ignore-all"];
+
+    fn parse_pref(s: &str) -> Option<Self> {
+        Self::parse(s)
+    }
+}
+
 impl Serialize for WhitespaceModePref {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(self.as_str())
@@ -957,7 +846,7 @@ impl Serialize for WhitespaceModePref {
 impl<'de> Deserialize<'de> for WhitespaceModePref {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let s = String::deserialize(deserializer)?;
-        Ok(Self::parse(&s).unwrap_or_default())
+        Self::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, Self::VALID_VALUES))
     }
 }
 
@@ -1611,7 +1500,9 @@ pub struct AnnotateSectionOverlay {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PerformanceSectionOverlay {
     pub large_index_entries: Option<usize>,
+    #[serde(default, deserialize_with = "deserialize_opt_string_pref")]
     pub worktree_renames: Option<StatusScanModePref>,
+    #[serde(default, deserialize_with = "deserialize_opt_string_pref")]
     pub recurse_untracked_dirs: Option<StatusScanModePref>,
     pub load_commit_bodies: Option<bool>,
 }
@@ -1619,13 +1510,16 @@ pub struct PerformanceSectionOverlay {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct GeneralSectionOverlay {
     pub language: Option<LanguagePref>,
+    #[serde(default, deserialize_with = "deserialize_opt_string_pref")]
     pub default_tab: Option<DefaultTab>,
     pub flavor: Option<ThemeFlavor>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct GraphSectionOverlay {
+    #[serde(default, deserialize_with = "deserialize_opt_string_pref")]
     pub backend: Option<GraphBackendPref>,
+    #[serde(default, deserialize_with = "deserialize_opt_string_pref")]
     pub glyph_mode: Option<GlyphModePref>,
     pub compact_refs: Option<bool>,
 }
@@ -1635,6 +1529,7 @@ pub struct DiffSectionOverlay {
     pub syntax_highlight: Option<bool>,
     pub tab_size: Option<usize>,
     pub context_lines: Option<usize>,
+    #[serde(default, deserialize_with = "deserialize_opt_string_pref")]
     pub whitespace: Option<WhitespaceModePref>,
     pub soft_wrap: Option<bool>,
     pub side_by_side: Option<bool>,

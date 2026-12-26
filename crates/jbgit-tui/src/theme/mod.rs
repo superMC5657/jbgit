@@ -24,7 +24,7 @@ pub fn to_color((r, g, b): Rgb, true_color: bool) -> Color {
 
 pub fn parse_hex_rgb(hex: &str) -> Option<Rgb> {
     let s = hex.trim().strip_prefix('#').unwrap_or(hex.trim());
-    if s.len() != 6 {
+    if s.len() != 6 || !s.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return None;
     }
     let r = u8::from_str_radix(&s[0..2], 16).ok()?;

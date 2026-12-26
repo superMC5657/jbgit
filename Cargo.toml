@@ -8,7 +8,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.3.2"
+version = "0.3.3"
 edition = "2024"
 license = "Apache-2.0"
 
@@ -18,6 +18,8 @@ jbgit-engine = { path = "crates/jbgit-engine" }
 
 anyhow = "1.0"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+core-foundation = "0.10"
+core-foundation-sys = "0.8"
 core-graphics = "0.25"
 crossbeam-channel = "0.5"
 crossterm = { version = "0.29", features = ["event-stream"] }

@@ -30,7 +30,7 @@ jobs:
             bin_name: jbgit
             archive_name: jbgit-${{ github.ref_name }}-linux-x86_64
             archive_ext: tar.gz
-          - os: macos-latest
+          - os: macos-26-intel
             target: aarch64-apple-darwin
             bin_name: jbgit
             archive_name: jbgit-${{ github.ref_name }}-macos-arm64

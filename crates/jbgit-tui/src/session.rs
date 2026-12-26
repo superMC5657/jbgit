@@ -726,6 +726,21 @@ impl TuiSession {
         self.state.report_repo_switch_failure(target, error);
     }
 
+    /// A startup error must remain inspectable after the transient notice clears.
+    pub fn report_config_errors(&mut self, errors: Vec<(PathBuf, crate::config::ConfigProblem)>) {
+        if errors.is_empty() {
+            return;
+        }
+        let state = &mut self.state;
+        let notice = state.i18n.t_fmt(
+            "cli.config_warning",
+            &[("count", &errors.len().to_string())],
+        );
+        state.console.push_startup_report(&state.i18n, errors);
+        state.set_error_notice(notice);
+        state.needs_redraw = true;
+    }
+
     /// The switch target resolved to the bound repository (e.g. a subdirectory).
     pub fn report_repo_already_open(&mut self, target: &Path) {
         let shown = target.display().to_string();
@@ -791,6 +806,7 @@ impl TuiSession {
             .set_capabilities(prev.log.graph_renderer.capabilities());
         next.async_graph_enabled = prev.async_graph_enabled;
         next.credentials = std::mem::take(&mut prev.credentials);
+        next.console.inherit_startup_report(&mut prev.console);
         if !next.recent_repos_pre_recorded {
             next.recent_repos = std::mem::take(&mut prev.recent_repos);
         }
@@ -920,10 +936,13 @@ impl RepoSession {
             }
             Err(e) => {
                 drop(askpass);
-                let cli_i18n = crate::i18n::I18n::load_for_cli();
-                let err = cli_i18n.t_fmt("cli.engine_err", &[("err", &e.to_string())]);
                 let configured = config.jbgit.git.configured_executable().map(str::to_string);
-                let mut state = AppState::new_with_config(workdir, Some(err), config);
+                let mut state = AppState::new_with_config(workdir, None, config);
+                state.repo_error = Some(
+                    state
+                        .i18n
+                        .t_fmt("cli.engine_err", &[("err", &e.to_string())]),
+                );
                 state.preload_remembered_options_from_dir(&common_dir);
                 populate_git_info(&mut state, configured.as_deref(), None);
                 (Self::detached(), state)
@@ -940,6 +959,7 @@ impl RepoSession {
         mut recent_repos: crate::repo_switcher::RecentRepos,
     ) -> (Self, AppState) {
         let (repo, mut state) = Self::bind_location(loc, askpass);
+        recent_repos.protect_repository(&state.repo_path_display);
         if state.repo_error.is_none()
             && let Some(recent_target) =
                 crate::repo_switcher::standalone_recent_target(&state.repo_path_display)
@@ -1005,7 +1025,35 @@ pub fn init_engine_and_session(
     target_path: PathBuf,
     askpass: Option<jbgit_engine::askpass::AskpassServer>,
 ) -> (RepoSession, TuiSession) {
-    let (repo, mut state) = match RepoSession::discover(&target_path) {
+    let location = RepoSession::discover(&target_path);
+    bind_initial_session(target_path, askpass, location)
+}
+
+/// Called only after the interactive terminal has been acquired. Protect the
+/// same repository root that we are about to bind, even for nested launches.
+pub fn init_interactive_session(
+    target_path: PathBuf,
+    askpass: Option<jbgit_engine::askpass::AskpassServer>,
+) -> (
+    RepoSession,
+    TuiSession,
+    Vec<(PathBuf, crate::config::ConfigProblem)>,
+) {
+    let location = RepoSession::discover(&target_path);
+    let workdir = location
+        .as_ref()
+        .map_or(target_path.as_path(), |loc| loc.workdir.as_path());
+    let errors = crate::config::maintain_in_workdir(workdir);
+    let (repo, session) = bind_initial_session(target_path, askpass, location);
+    (repo, session, errors)
+}
+
+fn bind_initial_session(
+    target_path: PathBuf,
+    askpass: Option<jbgit_engine::askpass::AskpassServer>,
+    location: Result<RepoLocation, String>,
+) -> (RepoSession, TuiSession) {
+    let (repo, mut state) = match location {
         Ok(loc) => RepoSession::bind_location(loc, askpass),
         Err(e) => {
             if target_path.is_dir() {
@@ -1043,7 +1091,7 @@ pub fn init_engine_and_session(
     };
     state.async_graph_enabled = true;
     state.recent_repos =
-        crate::repo_switcher::RecentRepos::load(crate::repo_switcher::RecentRepos::default_file());
+        crate::repo_switcher::RecentRepos::load_user_store(&state.repo_path_display);
     if repo.handle.is_some() {
         state.on_repository_bound(None);
     }

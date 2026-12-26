@@ -55,6 +55,8 @@ cargo install --locked --path crates/jbgit-tui
 
 在仓库目录运行 `jbgit`，或用 `jbgit /path/to/repo` 打开指定仓库。
 
+界面默认跟随系统，中文环境显示简体中文，其他环境显示英文。要固定语言，在 `jbgit.toml` 的 `[general]` 下设置 `language = "zh-CN"` 或 `language = "en-US"`。
+
 | 默认键位 | 操作 |
 | --- | --- |
 | `1` / `2` / `3` / `4` | 切换提交、历史日志、贮藏箱、控制台 |
@@ -86,9 +88,9 @@ cargo install --locked --path crates/jbgit-tui
 
 ## 配置与升级
 
+首次打开界面时，jbgit 会自动生成主配置、主题和快捷键预设。升级后再次打开即可补齐全局配置缺失的配置项，修改前会备份为 `.bak`。独立的 `JBGIT_CONFIG_DIR` 中未设置的字段始终继承下层配置。模板说明统一使用中文，翻译或删除说明不影响升级。详见[配置文件生成与升级](docs/manual.md#1-配置文件生成与升级)。
+
 ```bash
-jbgit --init-config     # 生成配置文件
-jbgit --update-config   # 补充新版配置项，保留已有设置
 jbgit --update --check  # 检查新版本
 jbgit --update          # 更新到最新版本
 ```

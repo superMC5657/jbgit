@@ -340,14 +340,13 @@ jbgit 采用与 Yazi 类似的**多文件 TOML + 分层覆盖**配置体系，�
 
 ### 1. 配置文件生成与升级
 
-```bash
-# 在全局用户配置目录下生成主配置 jbgit.toml 及全部主题与快捷键预设（themes/*.toml、keymaps/*.toml，已存在的文件会跳过）
-jbgit --init-config
+首次打开 TUI 时，如果用户配置目录里没有 `jbgit.toml`，jbgit 会生成主文件和缺少的三个主题、三个快捷键预设。已有主文件时，只检查现有的标准文件，不会重建你删掉的预设。查看帮助、版本或运行程序自更新都不会生成或升级配置。
 
-# 老用户升级配置：将新版模板中新增的字段及注释合并进全局配置的现有 jbgit.toml、themes/*.toml、keymaps/*.toml
-# （保留已有值与注释不覆盖，修改前自动备份为 .bak，重复运行无副作用，无法解析的文件跳过并报告）
-jbgit --update-config
-```
+升级后再次打开即可补齐缺少的设置。程序按 TOML 表路径和键名匹配，保留已有值、自定义字段、数组和注释。模板说明统一使用中文，可以翻译、改写或删除。仅改变界面语言或删除示例不会触发写入。
+
+修改前，原文件会备份到同目录，例如 `jbgit.toml.bak`。遇到格式错误、无法写入或备份失败时，程序会跳过该文件并在状态栏提示。打开控制台的「启动配置」记录即可查看路径和原因。
+
+设置了非空的 `JBGIT_CONFIG_DIR` 时，只维护指定目录。覆盖目录始终继承未指定的字段，即使它与全局目录指向同一位置。即使首次启动时全局或仓库配置还不存在，以后新增或修改的下层设置也会生效。新文件用注释展示可选设置，已有覆盖文件只做校验，缺省项继续继承。需要覆盖某项时，取消对应表头和设置的注释。仓库的 `.jbgit/`、自定义主题、键位和语言包均不参与自动升级。
 
 ### 2. 配置文件路径与 4 级覆盖优先级
 
@@ -365,14 +364,16 @@ jbgit --update-config
 - `themes/<flavor>.toml`：各主题预设的完整调色板（内置 `darcula` / `catppuccin-mocha` / `gruvbox-dark`，可直接修改覆盖，也可新建自定义 `themes/<name>.toml` 并在 `jbgit.toml` 中设置 `flavor = "<name>"`）
 - `keymaps/<preset>.toml`：各快捷键预设的完整/增量定义（内置 `default` / `jetbrains` / `vim`，可直接修改覆盖，也可新建自定义 `keymaps/<name>.toml` 并在 `jbgit.toml` 中设置 `[keymap] preset = "<name>"`）
 
-> 说明：`--init-config` 会在配置目录生成 `jbgit.toml`、`themes/*.toml` 与 `keymaps/*.toml`；若配置目录中仍放有旧版 `theme.toml`，程序仍会将其作为同层增量覆写叠加加载，快捷键请在 `jbgit.toml`（`[keymap]`）及 `keymaps/<preset>.toml` 中配置。
+旧版 `theme.toml` 仍作为同层增量覆盖加载。快捷键请在 `jbgit.toml` 的 `[keymap]` 和 `keymaps/<preset>.toml` 中配置。
 
 ### 3. `jbgit.toml`：通用行为、图谱与布局比例
 
+语言设为 `auto` 时，依次读取 `LC_ALL`、`LC_MESSAGES`、`LANG`，取第一个非空值。均未设置时，Windows 读取用户界面语言，macOS 读取首选语言。中文环境（含繁体地区）使用简体中文，其他环境或检测失败时使用英文。命令行读取用户级语言设置，TUI 还会应用仓库配置。已有的手动选择和 `locales/<语言名>.toml` 自定义语言包继续生效。
+
 ```toml
 [general]
-# 界面语言: "zh-CN" (简体中文), "en-US" (English), "auto" (自动跟随系统环境变量)
-language = "zh-CN"
+# 界面语言: "zh-CN" (简体中文), "en-US" (English), "auto" (跟随系统语言)
+language = "auto"
 
 # 启动视图（branches 表示聚焦 Log 的分支树）: "log", "commit", "branches", "stash", "console"
 default_tab = "log"
@@ -383,8 +384,8 @@ flavor = "darcula"
 [keymap]
 # 快捷键预设风格: "default", "jetbrains", "vim"（或自定义 keymaps/<name>.toml）
 preset = "default"
-# 底部快捷键提示栏最大行数（默认 1；>1 自动多行；0 隐藏）
-footer_max_lines = 1
+# 底部快捷键提示栏最大行数（跟随预设，默认 1；>1 自动多行；0 隐藏）
+# footer_max_lines = 1
 # 分支树面板直接打字速查（默认跟随所选预设；取消注释可强制覆盖）
 # tree_speed_search = false
 
@@ -648,7 +649,8 @@ glyph_mode = "unicode"
   - `"default"`：三层零冲突单键推荐预设（完整底表位于 `keymaps/default.toml`）：大写单键专注全局仓库操作（`B/F/L/P/U/R/O/W/C`），小写单键专注局部面板操作（零多键和弦、无局部大写单键，导航配对 `G`/`N` 除外），8 个主工作区作用域禁止与系统/终端冲突的高危修饰组合（弹窗和输入框使用各自的键位），低频功能由 `.` 菜单、`p` 展示菜单与 `?` 命令面板收口（用户仍可在自定义 TOML 中使用多键序列与 Which-Key）。
   - `"jetbrains"`：贴近 IntelliJ IDEA 习惯（完整定义位于 `keymaps/jetbrains.toml`，自动开启 `tree_speed_search = true`，并补充 `<C-k>` 打开 Commit、`<C-S-k>` Push、`<C-t>` Pull、`` <C-`> ``/`<C-~>` 分支浮窗、`<A-m>` Amend、`<C-Enter>` 提交等映射；并通过 `append_keymap` 补回三层重设计前 default 底表中的 IDE 风格修饰键，如 `<A-1>`–`<A-4>` 切换标签、`<A-b>`/`<A-u>`/`<A-o>`/`<A-w>`/`<A-c>`/`<A-l>`/`<A-e>`/`<A-r>` 全局动作、`<C-A-k>` 提交并推送、`<C-A-z>` 放弃更改、`<A-S-g>`/`<A-S-b>`/`<A-S-s>`/`<A-S-r>` Bisect；本预设保持零多键和弦）。注意 `<C-t>` 保持绑定 Pull 以不改变已有习惯；Update Project 在三套预设中统一为 `U`，如需 IDEA 的 `Ctrl+T = Update Project`，可在 `[global]` 中 `prepend_keymap = [{ on = "<C-t>", run = "update_project" }]`。
   - `"vim"`：Vim / Lazygit 风格（完整定义位于 `keymaps/vim.toml`，Log 中 `<C-d>`/`<C-u>` 半页翻滚、`d` 对比提交/开关差异，Diff 中 `s`/`u` 暂存/取消暂存、`S` 切换并排对比；同时补回 jetbrains 预设中的修饰键，并恢复 `g g` 回到顶部、`g r` 跳转修订、`g l` Reflog、`g t` 按版本浏览、`g b`/`g p`/`g e`/`g m` 全局动作、`g a` 应用 Patch 以及 `z c`/`z o`/`z M`/`z R`/`z b`/`z m`/`z a`/`z t` 折叠与视图开关等前缀和弦——单键 `g` 在 Log/Commit/Diff/Stash/Console 中以 `run = "noop"` 让出给 `g` 前缀，按下前缀后弹出 Which-Key 提示）。
-  - **直接修改或自定义预设**：可编辑配置目录下的 `keymaps/default.toml`、`keymaps/jetbrains.toml`、`keymaps/vim.toml` 覆写内置预设（非 default 预设在磁盘存在对应 TOML 时以磁盘文件为准），也可新建 `keymaps/<自定义名称>.toml` 并在 `jbgit.toml` 的 `[keymap]` 中设置 `preset = "<自定义名称>"`（会在 `keymaps/default.toml` 之上叠加）。
+  - **直接修改或自定义预设**：可编辑配置目录下的 `keymaps/default.toml`、`keymaps/jetbrains.toml`、`keymaps/vim.toml` 覆写内置预设，也可新建 `keymaps/<自定义名称>.toml` 并在 `jbgit.toml` 的 `[keymap]` 中设置 `preset = "<自定义名称>"`（会在 `keymaps/default.toml` 之上叠加）。
+  - **分层继承**：先确定最终选用的预设，再从全局、仓库到环境变量目录依次叠加。每一层先读 `keymaps/default.toml`，再读选中的命名预设，最后应用该层主配置中显式设置的 `[keymap]` 选项。空文件、纯注释和未指定的选项保留下层值。只改 `footer_max_lines` 不影响所选预设的快捷键或树搜索开关。
 - **分支树直接打字搜索 (`tree_speed_search`)**：
   - `false`（默认）：在分支树面板按 `/` 或 `<Ctrl-f>` 进入搜索，单键 `j`/`k`/`c`/`q`/`r` 等保留导航与快捷操作。
   - `true`：在分支树面板直接打字即可实时过滤分支。

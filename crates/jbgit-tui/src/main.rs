@@ -10,13 +10,11 @@ use jbgit_engine::EngineBackend;
 use jbgit_engine::askpass::{
     AskpassRequest, AskpassResponder, AskpassServer, ChannelResponder, FixedResponder,
 };
-use jbgit_tui::cli_path;
 use jbgit_tui::graph::GraphicsCapabilities;
 use jbgit_tui::terminal::TerminalGuard;
 use jbgit_tui::{
     Action, MAX_COALESCE_EVENTS, ProdHost, RepoSession, SessionInput, TuiSession, TurnReport,
-    UiAsyncEvent, collapse_ready_resizes, init_engine_and_session, poll_stream_ready, recv_engine,
-    spawn_wezterm_cell_probe,
+    UiAsyncEvent, collapse_ready_resizes, poll_stream_ready, recv_engine, spawn_wezterm_cell_probe,
 };
 
 #[derive(Debug, PartialEq, Eq)]
@@ -24,26 +22,43 @@ enum CliCommand {
     Help,
     Version,
     Update { check_only: bool },
-    InitConfig,
-    UpdateConfig,
     OpenRepo(PathBuf),
 }
 
-fn parse_update_args(rest: &[String]) -> std::result::Result<CliCommand, String> {
-    match rest {
-        [] => Ok(CliCommand::Update { check_only: false }),
-        [flag] if flag == "--check" || flag == "-c" => Ok(CliCommand::Update { check_only: true }),
-        [extra, ..] => Err(format!("unexpected argument '{extra}' for update")),
+#[derive(Debug, PartialEq, Eq)]
+enum ArgumentError<'a> {
+    Unknown(&'a str),
+    Extra(&'a str, Option<&'static str>),
+}
+
+impl ArgumentError<'_> {
+    fn localized(&self, i18n: &jbgit_tui::i18n::I18n) -> String {
+        match self {
+            Self::Unknown(arg) => i18n.t_fmt("cli.unknown_option", &[("arg", arg)]),
+            Self::Extra(arg, None) => i18n.t_fmt("cli.extra_arg", &[("arg", arg)]),
+            Self::Extra(arg, Some(command)) => i18n.t_fmt(
+                "cli.extra_command_arg",
+                &[("arg", arg), ("command", command)],
+            ),
+        }
     }
 }
 
-fn classify_cli_args(args: &[String]) -> std::result::Result<CliCommand, String> {
+fn parse_update_args(rest: &[String]) -> std::result::Result<CliCommand, ArgumentError<'_>> {
+    match rest {
+        [] => Ok(CliCommand::Update { check_only: false }),
+        [flag] if flag == "--check" || flag == "-c" => Ok(CliCommand::Update { check_only: true }),
+        [extra, ..] => Err(ArgumentError::Extra(extra, Some("update"))),
+    }
+}
+
+fn classify_cli_args(args: &[String]) -> std::result::Result<CliCommand, ArgumentError<'_>> {
     let Some((arg, rest)) = args.split_first() else {
         return Ok(CliCommand::OpenRepo(PathBuf::from(".")));
     };
-    let ensure_no_extra = |expected_cmd: &str| -> std::result::Result<(), String> {
+    let ensure_no_extra = |expected_cmd: &'static str| {
         if let Some(extra) = rest.first() {
-            return Err(format!("unexpected argument '{extra}' for {expected_cmd}"));
+            return Err(ArgumentError::Extra(extra, Some(expected_cmd)));
         }
         Ok(())
     };
@@ -62,18 +77,10 @@ fn classify_cli_args(args: &[String]) -> std::result::Result<CliCommand, String>
         }
         "--update" => parse_update_args(rest),
         "update" if !std::path::Path::new("update").exists() => parse_update_args(rest),
-        "--init-config" => {
-            ensure_no_extra("--init-config")?;
-            Ok(CliCommand::InitConfig)
-        }
-        "--update-config" => {
-            ensure_no_extra("--update-config")?;
-            Ok(CliCommand::UpdateConfig)
-        }
-        other if other.starts_with('-') => Err(format!("unknown option '{other}'")),
+        other if other.starts_with('-') => Err(ArgumentError::Unknown(other)),
         other => {
             if let Some(extra) = rest.first() {
-                return Err(format!("unexpected argument '{extra}'"));
+                return Err(ArgumentError::Extra(extra, None));
             }
             Ok(CliCommand::OpenRepo(PathBuf::from(other)))
         }
@@ -86,6 +93,7 @@ fn parse_cli_args() -> std::result::Result<Option<PathBuf>, i32> {
         Ok(cmd) => cmd,
         Err(err) => {
             let cli_i18n = jbgit_tui::i18n::I18n::load_for_cli();
+            let err = err.localized(&cli_i18n);
             eprintln!("{}", cli_i18n.t_fmt("cli.invalid_args", &[("err", &err)]));
             return Err(2);
         }
@@ -106,8 +114,6 @@ fn parse_cli_args() -> std::result::Result<Option<PathBuf>, i32> {
                 "cli.opt_help",
                 "cli.opt_version",
                 "cli.opt_update",
-                "cli.opt_init_config",
-                "cli.opt_update_config",
             ] {
                 if k.is_empty() {
                     println!();
@@ -128,118 +134,6 @@ fn parse_cli_args() -> std::result::Result<Option<PathBuf>, i32> {
             }
             Ok(None)
         }
-        CliCommand::InitConfig => {
-            let cli_i18n = jbgit_tui::i18n::I18n::load_for_cli();
-            match jbgit_tui::config::AppConfig::init_config_detailed(None, false) {
-                Ok((dir, files)) => {
-                    for (name, created) in files {
-                        let path_s = cli_path(&dir.join(name));
-                        let key = if created {
-                            "cli.init_file_generated"
-                        } else {
-                            "cli.init_file_skipped"
-                        };
-                        println!("{}", cli_i18n.t_fmt(key, &[("path", &path_s)]));
-                    }
-                    println!(
-                        "{}",
-                        cli_i18n.t_fmt("cli.init_ok", &[("dir", &cli_path(&dir))])
-                    );
-                    Ok(None)
-                }
-                Err(e) => {
-                    eprintln!(
-                        "{}",
-                        cli_i18n.t_fmt("cli.init_err", &[("err", &e.to_string())])
-                    );
-                    Err(1)
-                }
-            }
-        }
-        CliCommand::UpdateConfig => run_update_config(),
-    }
-}
-
-fn run_update_config() -> std::result::Result<Option<PathBuf>, i32> {
-    let cli_i18n = jbgit_tui::i18n::I18n::load_for_cli();
-    let report = jbgit_tui::config::AppConfig::update_config_detailed(None);
-    if report.existing_count() == 0 {
-        println!(
-            "{}",
-            cli_i18n.t_fmt(
-                "cli.update_config_none_found",
-                &[("dir", &cli_path(&report.dir))]
-            )
-        );
-        return Ok(None);
-    }
-    for entry in &report.entries {
-        let path_s = cli_path(&entry.path);
-        match &entry.status {
-            jbgit_tui::config::ConfigFileUpdateStatus::Updated {
-                added_fields,
-                backup_path,
-            } => {
-                let added_s = added_fields.to_string();
-                let backup_s = cli_path(backup_path);
-                println!(
-                    "{}",
-                    cli_i18n.t_fmt(
-                        "cli.update_config_updated",
-                        &[
-                            ("path", &path_s),
-                            ("added", &added_s),
-                            ("backup", &backup_s),
-                        ],
-                    )
-                );
-            }
-            jbgit_tui::config::ConfigFileUpdateStatus::UpToDate => {
-                println!(
-                    "{}",
-                    cli_i18n.t_fmt("cli.update_config_up_to_date", &[("path", &path_s)])
-                );
-            }
-            jbgit_tui::config::ConfigFileUpdateStatus::SkippedInvalid { error } => {
-                eprintln!(
-                    "{}",
-                    cli_i18n.t_fmt(
-                        "cli.update_config_skipped_invalid",
-                        &[("path", &path_s), ("err", error)],
-                    )
-                );
-            }
-            jbgit_tui::config::ConfigFileUpdateStatus::SkippedIoError { error } => {
-                eprintln!(
-                    "{}",
-                    cli_i18n.t_fmt(
-                        "cli.update_config_skipped_io",
-                        &[("path", &path_s), ("err", error)],
-                    )
-                );
-            }
-            jbgit_tui::config::ConfigFileUpdateStatus::Missing => {}
-        }
-    }
-    let updated_s = report.updated_count().to_string();
-    let up_to_date_s = report.up_to_date_count().to_string();
-    let skipped_s = report.skipped_count().to_string();
-    println!(
-        "{}",
-        cli_i18n.t_fmt(
-            "cli.update_config_ok",
-            &[
-                ("dir", &cli_path(&report.dir)),
-                ("updated", &updated_s),
-                ("up_to_date", &up_to_date_s),
-                ("skipped", &skipped_s),
-            ],
-        )
-    );
-    if report.has_errors() {
-        Err(1)
-    } else {
-        Ok(None)
     }
 }
 
@@ -375,13 +269,17 @@ fn main() -> Result<()> {
 }
 
 async fn run_tui(target_path: PathBuf) -> Result<()> {
+    // A failed terminal setup must leave configuration and recent repos untouched.
+    let mut terminal = TerminalGuard::enter()?;
     let (ui_async_tx, mut ui_async_rx) = tokio::sync::mpsc::unbounded_channel::<SessionInput>();
     let askpass_server = start_askpass(ui_async_tx.clone());
-    let (mut repo, mut session) = init_engine_and_session(target_path, askpass_server);
+    let (mut repo, mut session, config_errors) = tokio::task::spawn_blocking(move || {
+        jbgit_tui::session::init_interactive_session(target_path, askpass_server)
+    })
+    .await?;
     repo.generation = session.generation();
     tokio::task::spawn_blocking(jbgit_tui::syntax::warmup_syntax_assets);
 
-    let mut terminal = TerminalGuard::enter()?;
     let startup_events = terminal.take_startup_events();
     let mut host = ProdHost::new(Some(terminal), ui_async_tx);
     if repo.handle.is_some() {
@@ -393,6 +291,7 @@ async fn run_tui(target_path: PathBuf) -> Result<()> {
         );
     }
 
+    session.report_config_errors(config_errors);
     let mut event_stream =
         futures::stream::iter(startup_events.into_iter().map(Ok)).chain(EventStream::new());
     let initial_caps = if std::env::var_os("TMUX").is_some() {
@@ -800,14 +699,8 @@ mod tests {
             classify_cli_args(&s(&["update", "-c"])),
             Ok(CliCommand::Update { check_only: true })
         );
-        assert_eq!(
-            classify_cli_args(&s(&["--init-config"])),
-            Ok(CliCommand::InitConfig)
-        );
-        assert_eq!(
-            classify_cli_args(&s(&["--update-config"])),
-            Ok(CliCommand::UpdateConfig)
-        );
+        assert!(classify_cli_args(&s(&["--init-config"])).is_err());
+        assert!(classify_cli_args(&s(&["--update-config"])).is_err());
         assert_eq!(
             classify_cli_args(&s(&["/tmp/my-repo"])),
             Ok(CliCommand::OpenRepo(PathBuf::from("/tmp/my-repo")))

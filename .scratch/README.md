@@ -1,6 +1,6 @@
 # jbgit Feature Specs & Issue Tracker 目录索引
 
-> 本目录为 `jbgit` 项目的本地需求工单与技术规格索引（遵循 [`docs/agents/issue-tracker.md`](../docs/agents/issue-tracker.md) 与 [`AGENTS.md`](../AGENTS.md)），按执行时序汇总 **20 个特性与治理专题（#00–#19，其中共 89 个原子工单，#17 为 Spec-only 专题）** 及其架构演进取舍。
+> 本目录为 `jbgit` 项目的本地需求工单与技术规格索引（遵循 [`docs/agents/issue-tracker.md`](../docs/agents/issue-tracker.md) 与 [`AGENTS.md`](../AGENTS.md)），按执行时序汇总 **21 个特性与治理专题（#00–#20，其中共 89 个原子工单，#17 和 #20 为 Spec-only 专题）** 及其架构演进取舍。
 
 ---
 
@@ -38,6 +38,7 @@
 | **#17** | Phase 12: 全键盘可达性与 27 作用域 TOML 键位重构 | [`17-toml-driven-keymap`](./17-toml-driven-keymap/spec.md) | 全 UI 动作与分隔线键盘可达、三层零和弦 `default` 预设、27 作用域 TOML 键位引擎、动态提示生成与 `?` 命令面板自动收录 | 2026-12-03 | `0e51f58`..`b038d6b` | M14 (`tui` / `pilot` / `docs`) | Resolved（Spec-only） |
 | **#18** | Phase 13: 多语言语法高亮与配色体系升级 | [`18-multilang-syntax-highlighting`](./18-multilang-syntax-highlighting/spec.md) | `two-face` 扩展语法集（TSX/TS/JSX/TOML 等 150+ 语言）、`find_syntax` 路径/别名/Shebang 识别重构、TextMate Scope 补齐与 `ThemeFlavor` / `[syntax]` 配色联动 | 2026-12-09 | — | M15 (`tui` / `docs`) | 2 / 3 Resolved（1 needs-triage） |
 | **#19** | Phase 14: Log/Diff 体验、宽字符残影治理与默认配置化 | [`19-log-diff-ergonomics-and-config-defaults`](./19-log-diff-ergonomics-and-config-defaults/spec.md) | 切换提交自动选中首个文件行、Diff 预览高亮残留与 Ratatui 宽字符 `BufferDiff` 修复、`jbgit.toml` 停靠模式与全量视图默认项配置化 | 2026-12-11 | — | M16 (`tui` / `docs`) | 4 / 4 Resolved |
+| **#20** | 界面语言自动选择与用户配置自动维护 | [`20-auto-locale-and-config`](./20-auto-locale-and-config/spec.md) | 界面自动选择语言，配置模板统一使用中文注释，启动时按 TOML 键补齐设置并保留分层继承 | 2026-12-26 | — | `tui` / `docs` | Spec-only |
 
 ---
 

@@ -5,10 +5,11 @@ mod newlines;
 mod tests;
 
 use std::fs;
-use std::io::{ErrorKind, Seek, Write};
+use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
+use tempfile::NamedTempFile;
 
-use super::BUILTIN_CONFIG_TEMPLATES;
+use super::{BUILTIN_CONFIG_TEMPLATES, ConfigProblem};
 
 pub use merge::merge_toml_template;
 
@@ -19,7 +20,7 @@ pub struct MergeOutcome {
     pub added_fields: usize,
 }
 
-/// Outcome for a single configuration file processed by `--update-config`.
+/// Outcome for an existing standard configuration file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConfigFileUpdateStatus {
     /// Missing fields/comments were merged in; original content was backed up first.
@@ -117,10 +118,20 @@ pub fn backup_path_for(path: &Path) -> PathBuf {
 /// - Before modifying any file, its exact original bytes are written to `<file>.bak`.
 pub fn update_config_in_dir(dir: &Path) -> ConfigUpdateReport {
     let mut entries = Vec::with_capacity(BUILTIN_CONFIG_TEMPLATES.len());
+    let messages = std::cell::LazyCell::new(|| crate::i18n::I18n::load("en-US", None));
 
     for &(relative_path, template) in &BUILTIN_CONFIG_TEMPLATES {
         let path = dir.join(relative_path);
-        let status = update_single_file(&path, template);
+        let status = update_existing(&path, Some(template)).unwrap_or_else(|err| match err {
+            invalid @ (ConfigProblem::Invalid(_)
+            | ConfigProblem::InvalidColor(_)
+            | ConfigProblem::InvalidBinding(_)) => ConfigFileUpdateStatus::SkippedInvalid {
+                error: invalid.localized(&messages),
+            },
+            other => ConfigFileUpdateStatus::SkippedIoError {
+                error: other.localized(&messages),
+            },
+        });
         entries.push(ConfigFileUpdateEntry {
             relative_path,
             path,
@@ -134,99 +145,149 @@ pub fn update_config_in_dir(dir: &Path) -> ConfigUpdateReport {
     }
 }
 
-fn update_single_file(path: &Path, template: &str) -> ConfigFileUpdateStatus {
-    match fs::metadata(path) {
-        Ok(meta) if meta.is_file() => {}
-        Ok(_) => {
-            return ConfigFileUpdateStatus::SkippedIoError {
-                error: "path exists but is not a regular file".to_string(),
-            };
-        }
-        Err(err) if err.kind() == ErrorKind::NotFound => {
-            return ConfigFileUpdateStatus::Missing;
-        }
-        Err(err) => {
-            return ConfigFileUpdateStatus::SkippedIoError {
-                error: err.to_string(),
-            };
-        }
+/// A sparse override inherits omitted fields and therefore only needs validation.
+pub(super) fn update_existing(
+    path: &Path,
+    template: Option<&str>,
+) -> Result<ConfigFileUpdateStatus, ConfigProblem> {
+    use ConfigFileUpdateStatus::*;
+    let meta = match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_file() => meta,
+        Ok(_) => return Err(ConfigProblem::NotRegular),
+        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(Missing),
+        Err(err) => return Err(err.into()),
+    };
+    let bytes = fs::read(path)?;
+    let text =
+        std::str::from_utf8(&bytes).map_err(|err| ConfigProblem::Invalid(err.to_string()))?;
+    if Some(text) == template {
+        return Ok(UpToDate);
     }
-
-    let original_bytes = match fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(err) => {
-            return ConfigFileUpdateStatus::SkippedIoError {
-                error: err.to_string(),
-            };
-        }
+    // Validate even inactive presets; a valid TOML document can have invalid field types.
+    validate(path, text)?;
+    let Some(template) = template else {
+        return Ok(UpToDate);
     };
-
-    let existing = match String::from_utf8(original_bytes.clone()) {
-        Ok(text) => text,
-        Err(err) => {
-            return ConfigFileUpdateStatus::SkippedInvalid {
-                error: format!("invalid UTF-8: {err}"),
-            };
-        }
-    };
-
-    let outcome = match merge_toml_template(&existing, template) {
-        Ok(outcome) => outcome,
-        Err(error) => return ConfigFileUpdateStatus::SkippedInvalid { error },
-    };
-
-    if outcome.added_fields == 0 || outcome.content == existing {
-        return ConfigFileUpdateStatus::UpToDate;
+    let merged = merge_toml_template(text, template).map_err(ConfigProblem::Invalid)?;
+    if merged.added_fields == 0 || merged.content == text {
+        return Ok(UpToDate);
     }
-
-    // Confirm the target file can be opened for writing (without truncating) before creating or
-    // overwriting `.bak`, so read-only / unwritable targets produce no backup side effects.
-    let mut target_file = match fs::OpenOptions::new().write(true).open(path) {
-        Ok(file) => file,
-        Err(err) => {
-            return ConfigFileUpdateStatus::SkippedIoError {
-                error: format!("failed to open file for writing: {err}"),
-            };
-        }
-    };
-
+    if meta.permissions().readonly() {
+        return Err(io::Error::from(ErrorKind::PermissionDenied).into());
+    }
+    // Only migrations need a lock. A separate file remains stable across renames.
+    let lock_path = path.with_file_name(".jbgit-config.lock");
+    if fs::symlink_metadata(&lock_path).is_ok_and(|m| !m.is_file()) {
+        return Err(ConfigProblem::InvalidLock);
+    }
+    let lock = fs::File::options()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(lock_path)?;
+    // Wait for the previous publisher to finish, then compare the actual bytes.
+    // The operating system releases this lock even on process termination.
+    lock.lock()?;
+    let current = fs::read(path)?;
+    if current == merged.content.as_bytes() {
+        return Ok(UpToDate);
+    }
+    if current != bytes || !fs::symlink_metadata(path)?.is_file() {
+        return Err(ConfigProblem::Changed);
+    }
+    fs::File::options().write(true).open(path)?;
+    let staged = stage(path, merged.content.as_bytes())?;
+    staged.as_file().set_permissions(meta.permissions())?;
     let backup_path = backup_path_for(path);
-    let prev_backup = fs::read(&backup_path).ok();
-    if let Err(err) = fs::write(&backup_path, &original_bytes) {
-        return ConfigFileUpdateStatus::SkippedIoError {
-            error: format!(
-                "failed to create backup {}: {err}",
-                crate::cli_path(&backup_path)
-            ),
-        };
-    }
-
-    let write_res = target_file
-        .set_len(0)
-        .and_then(|()| target_file.write_all(outcome.content.as_bytes()))
-        .and_then(|()| target_file.flush());
-    if let Err(err) = write_res {
-        let _ = target_file.rewind().and_then(|()| {
-            target_file
-                .set_len(0)
-                .and_then(|()| target_file.write_all(&original_bytes))
-                .and_then(|()| target_file.flush())
-        });
-        match prev_backup {
-            Some(bytes) => {
-                let _ = fs::write(&backup_path, bytes);
-            }
-            None => {
-                let _ = fs::remove_file(&backup_path);
-            }
-        }
-        return ConfigFileUpdateStatus::SkippedIoError {
-            error: format!("failed to write updated file: {err}"),
-        };
-    }
-
-    ConfigFileUpdateStatus::Updated {
-        added_fields: outcome.added_fields,
+    replace_with_backup(&backup_path, &bytes, || {
+        staged.persist(path).map(drop).map_err(|err| err.error)
+    })?;
+    Ok(Updated {
+        added_fields: merged.added_fields,
         backup_path,
+    })
+}
+
+fn validate(path: &Path, text: &str) -> Result<(), ConfigProblem> {
+    let invalid = |err: toml::de::Error| ConfigProblem::Invalid(err.to_string());
+    // Runtime overlays intentionally ignore individual invalid fields. Migrations
+    // use the strict schema, whose serde defaults still accept partial files.
+    if path.file_name().is_some_and(|name| name == "jbgit.toml") {
+        toml::from_str::<super::JbgitConfig>(text).map_err(invalid)?;
+    } else if path
+        .parent()
+        .and_then(Path::file_name)
+        .is_some_and(|name| name == "themes")
+    {
+        let theme = toml::from_str::<super::ThemeFlavorData>(text).map_err(invalid)?;
+        // All leaves in the typed flavor schema are RGB colors. Project onto
+        // that schema first so unknown user fields are never treated as colors.
+        let colors =
+            toml::Value::try_from(theme).map_err(|err| ConfigProblem::Invalid(err.to_string()))?;
+        validate_colors(&colors)?;
+    } else {
+        let keymap = toml::from_str::<super::KeymapConfigOverlay>(text).map_err(invalid)?;
+        if let Some(binding) = keymap.invalid_binding() {
+            return Err(ConfigProblem::InvalidBinding(format!(
+                "{:?} → {:?}",
+                binding.on, binding.run
+            )));
+        }
     }
+    Ok(())
+}
+
+fn validate_colors(value: &toml::Value) -> Result<(), ConfigProblem> {
+    match value {
+        toml::Value::String(color) if crate::theme::parse_hex_rgb(color).is_none() => {
+            Err(ConfigProblem::InvalidColor(color.clone()))
+        }
+        toml::Value::Table(table) => table.values().try_for_each(validate_colors),
+        toml::Value::Array(array) => array.iter().try_for_each(validate_colors),
+        _ => Ok(()),
+    }
+}
+
+/// Stage on the destination filesystem so readers only ever see complete files.
+pub(crate) fn stage(path: &Path, bytes: &[u8]) -> io::Result<NamedTempFile> {
+    let mut file = NamedTempFile::new_in(path.parent().unwrap_or(Path::new(".")))?;
+    file.write_all(bytes)?;
+    file.flush()?;
+    Ok(file)
+}
+
+fn replace_with_backup(
+    backup: &Path,
+    original: &[u8],
+    publish: impl FnOnce() -> io::Result<()>,
+) -> Result<(), ConfigProblem> {
+    let previous = match fs::symlink_metadata(backup) {
+        Ok(meta) if meta.is_file() && !meta.permissions().readonly() => {
+            let copy = stage(backup, &fs::read(backup)?)?;
+            copy.as_file().set_permissions(meta.permissions())?;
+            copy.as_file().set_modified(meta.modified()?)?;
+            Some(copy)
+        }
+        Ok(_) => return Err(ConfigProblem::Backup(backup.to_owned())),
+        Err(err) if err.kind() == ErrorKind::NotFound => None,
+        Err(err) => return Err(err.into()),
+    };
+    stage(backup, original)?
+        .persist(backup)
+        .map_err(|err| err.error)?;
+    if let Err(err) = publish() {
+        let rollback = match previous {
+            Some(old) => old.persist(backup).map(drop).map_err(|e| e.error),
+            None => fs::remove_file(backup),
+        };
+        if let Err(restore) = rollback {
+            return Err(ConfigProblem::Rollback {
+                publish: err,
+                restore,
+            });
+        }
+        return Err(err.into());
+    }
+    Ok(())
 }

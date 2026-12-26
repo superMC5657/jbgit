@@ -15,6 +15,14 @@ pub enum KeymapPreset {
 }
 
 impl KeymapPreset {
+    pub(super) fn embedded_toml(&self) -> Option<&'static str> {
+        match self {
+            Self::Jetbrains => Some(crate::config::BUILTIN_KEYMAP_JETBRAINS_TOML),
+            Self::Vim => Some(crate::config::BUILTIN_KEYMAP_VIM_TOML),
+            Self::Default | Self::Custom(_) => None,
+        }
+    }
+
     pub fn parse(s: &str) -> Self {
         let trimmed = s.trim();
         match trimmed.to_ascii_lowercase().as_str() {
@@ -388,6 +396,20 @@ pub struct KeymapConfigOverlay {
 }
 
 impl KeymapConfigOverlay {
+    pub(super) fn invalid_binding(&self) -> Option<&KeyBindingConfig> {
+        KeymapScope::ALL
+            .into_iter()
+            .filter_map(|scope| self.section(scope))
+            .flat_map(|section| {
+                section
+                    .key_bindings
+                    .iter()
+                    .chain(&section.prepend_keymap)
+                    .chain(&section.append_keymap)
+            })
+            .find(|b| b.parsed_seq().is_none() || matches!(b.run, KeyAction::Unknown(_)))
+    }
+
     fn section(&self, scope: KeymapScope) -> Option<&KeyBindingsList> {
         match scope {
             KeymapScope::Global => self.global.as_ref(),
@@ -695,28 +717,12 @@ impl KeymapConfig {
         }
         cfg.normalize_sections();
 
-        match &preset {
-            KeymapPreset::Default => {}
-            KeymapPreset::Jetbrains => {
-                if let Ok(ov) = toml::from_str::<KeymapConfigOverlay>(
-                    crate::config::BUILTIN_KEYMAP_JETBRAINS_TOML,
-                ) {
-                    cfg.apply_preset_overlay(&ov);
-                }
-                cfg.preset = KeymapPreset::Jetbrains;
-            }
-            KeymapPreset::Vim => {
-                if let Ok(ov) =
-                    toml::from_str::<KeymapConfigOverlay>(crate::config::BUILTIN_KEYMAP_VIM_TOML)
-                {
-                    cfg.apply_preset_overlay(&ov);
-                }
-                cfg.preset = KeymapPreset::Vim;
-            }
-            KeymapPreset::Custom(_) => {
-                cfg.preset = preset;
-            }
+        if let Some(source) = preset.embedded_toml()
+            && let Ok(overlay) = toml::from_str(source)
+        {
+            cfg.apply_preset_overlay(&overlay);
         }
+        cfg.preset = preset;
         cfg.precompile_all();
         cfg
     }

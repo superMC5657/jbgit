@@ -30,7 +30,7 @@ pub fn merge_toml_template(existing: &str, template: &str) -> Result<MergeOutcom
     let orig_last_table_path = existing_trailing_gaps.last().map(|(p, _)| p.clone());
     let orig_doc_trailing = user_doc.trailing().as_str().unwrap_or("").to_string();
 
-    let mut added_fields = merge_table(
+    let added_fields = merge_table(
         user_doc.as_table_mut(),
         template_doc.as_table(),
         true,
@@ -38,22 +38,23 @@ pub fn merge_toml_template(existing: &str, template: &str) -> Result<MergeOutcom
         &mut next_table_pos,
     );
 
+    // Examples are documentation. Only real TOML keys justify writing a file.
+    if added_fields == 0 {
+        return Ok(MergeOutcome {
+            content: existing.to_owned(),
+            added_fields: 0,
+        });
+    }
+
     if let Some(last_path) = orig_last_table_path.as_deref() {
         relocate_doc_trailing_if_tables_appended(&mut user_doc, last_path, &orig_doc_trailing);
     }
 
-    added_fields += merge_trailing_commented_fields(
+    merge_trailing_commented_fields(
         &mut user_doc,
         &template_commented_fields,
         &existing_trailing_gaps,
     );
-
-    if added_fields == 0 {
-        return Ok(MergeOutcome {
-            content: existing.to_string(),
-            added_fields: 0,
-        });
-    }
 
     // If top-level value keys were added to a document that previously started directly
     // with a `[table]` header, ensure the first `[table]` header starts on a new line
@@ -63,6 +64,9 @@ pub fn merge_toml_template(existing: &str, template: &str) -> Result<MergeOutcom
     }
 
     let mut content = user_doc.to_string();
+    if existing.starts_with('\u{feff}') && !content.starts_with('\u{feff}') {
+        content.insert(0, '\u{feff}');
+    }
     if !content.ends_with('\n') {
         content.push('\n');
     }

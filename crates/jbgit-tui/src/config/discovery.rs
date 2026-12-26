@@ -3,6 +3,12 @@ use std::path::{Path, PathBuf};
 /// Environment variable for overriding the configuration directory.
 pub const JBGIT_CONFIG_DIR_ENV: &str = "JBGIT_CONFIG_DIR";
 
+pub(crate) fn override_dir() -> Option<PathBuf> {
+    std::env::var_os(JBGIT_CONFIG_DIR_ENV)
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
+}
+
 /// Returns the default global configuration directory for jbgit on the current platform.
 ///
 /// - Windows: `%APPDATA%\jbgit\config` (falls back to `~/.config/jbgit`)
@@ -47,8 +53,8 @@ pub fn global_config_dir() -> PathBuf {
 /// 2. `<workdir>/.jbgit/<filename>` (or `<workdir>/.jbgit/config.toml` when `filename == "jbgit.toml"`)
 /// 3. `<global_config_dir>/<filename>`
 pub fn find_config_file(filename: &str, workdir: Option<&Path>) -> Option<PathBuf> {
-    if let Some(dir) = std::env::var_os(JBGIT_CONFIG_DIR_ENV) {
-        let p = PathBuf::from(dir).join(filename);
+    if let Some(dir) = override_dir() {
+        let p = dir.join(filename);
         if p.exists() {
             return Some(p);
         }

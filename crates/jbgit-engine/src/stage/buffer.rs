@@ -300,15 +300,28 @@ fn replace_windows_file(
     expected: &[u8],
 ) -> Result<(), EngineError> {
     use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::Storage::FileSystem::ReplaceFileW;
+    use windows_sys::Win32::Storage::FileSystem::{MoveFileExW, ReplaceFileW};
 
     let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
-    let target = wide(full);
+    let publish = |path: &Path| {
+        // SAFETY: both buffers remain live for the call. Zero flags prohibit
+        // replacing an existing destination, including on non-NTFS volumes.
+        if unsafe { MoveFileExW(wide(path).as_ptr(), wide(full).as_ptr(), 0) } == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(())
+    };
+    // ReplaceFileW can overwrite a save made between moving the old file
+    // aside and installing the replacement. Run it on a private path, then
+    // publish only if the editor has not recreated the worktree entry.
+    let claimed = dir.path().join("claimed");
+    let target = wide(&claimed);
     let source = wide(file.path());
     let backup = dir.path().join("original");
     let saved = wide(&backup);
     // Close the replacement handle. ReplaceFile requests exclusive access.
     let file = file.into_temp_path();
+    fs::rename(full, &claimed)?;
     let dir = dir.keep();
     // SAFETY: all three names are live, NUL-terminated UTF-16 buffers.
     let ok = unsafe {
@@ -323,7 +336,11 @@ fn replace_windows_file(
     };
     if ok == 0 {
         let err = std::io::Error::last_os_error();
-        if fs::remove_dir(&dir).is_err() {
+        let original = if backup.exists() { &backup } else { &claimed };
+        if publish(original)
+            .and_then(|_| fs::remove_dir(&dir))
+            .is_err()
+        {
             return Err(EngineError::Other(format!(
                 "Replacement failed ({err}). Check recovery files in {}",
                 dir.display()
@@ -337,20 +354,24 @@ fn replace_windows_file(
     let matches = fs::symlink_metadata(&backup).is_ok_and(|m| {
         m.is_file() && !is_link_or_reparse_point(&m) && m.len() == expected.len() as u64
     }) && fs::read(&backup).is_ok_and(|bytes| bytes == expected);
-    if !matches {
-        // Do not discard a second concurrent save even during recovery.
-        let displaced = dir.join("displaced");
-        let recovery = fs::rename(full, &displaced).and_then(|_| fs::hard_link(&backup, full));
-        if recovery.is_ok() {
-            let _ = fs::remove_file(&backup);
-        }
+    let (chosen, unused) = if matches {
+        (&claimed, &backup)
+    } else {
+        (&backup, &claimed)
+    };
+    if let Err(err) = publish(chosen) {
         return Err(EngineError::Other(format!(
-            "Worktree changed during rollback. Recovery files retained in {}",
+            "Cannot publish rollback ({err}). Recovery files retained in {}",
             dir.display()
         )));
     }
-    fs::remove_file(backup)?;
+    fs::remove_file(unused)?;
     fs::remove_dir(dir)?;
+    if !matches {
+        return Err(EngineError::Other(
+            "Worktree changed during rollback".into(),
+        ));
+    }
     Ok(())
 }
 

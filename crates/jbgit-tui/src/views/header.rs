@@ -41,7 +41,14 @@ pub fn render_top_header(
         .unwrap_or("jbgit");
 
     // Repository padding, dropdown indicator and the gap before the branch.
-    let mut names_budget = left_budget.saturating_sub(5);
+    let error_width = state
+        .status_notice
+        .as_deref()
+        .filter(|_| state.is_status_notice_error())
+        .map_or(0, |msg| {
+            (msg.width() + 5).min(left_budget.saturating_sub(24))
+        });
+    let mut names_budget = left_budget.saturating_sub(5 + error_width);
     let mut gap = " ";
     // (offset within the pill, width) of the `↓N` behind counter.
     let mut behind_badge: Option<(u16, u16)> = None;
@@ -273,7 +280,11 @@ pub fn render_top_header(
 
     if notice_max >= 3 {
         if let Some(err) = &state.repo_error {
-            let text = crate::views::truncate_to_width(&format!("  {err}"), notice_max as usize);
+            let combined = match &state.status_notice {
+                Some(notice) if state.is_status_notice_error() => format!("  ✕ {notice}  {err}"),
+                _ => format!("  {err}"),
+            };
+            let text = crate::views::truncate_to_width(&combined, notice_max as usize);
             spans.push(Span::styled(
                 text,
                 Style::default().fg(ctx.theme.status_untracked),

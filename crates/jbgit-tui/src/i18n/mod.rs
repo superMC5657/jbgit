@@ -21,7 +21,7 @@ pub struct I18n {
 
 impl Default for I18n {
     fn default() -> Self {
-        Self::load("zh-CN", None)
+        Self::load("auto", None)
     }
 }
 
@@ -29,10 +29,23 @@ impl I18n {
     /// Loads the i18n manager based on language preference ("zh-CN", "en-US", or "auto")
     /// and optional user custom locales directory.
     pub fn load(lang_pref: &str, custom_locales_dir: Option<&Path>) -> Self {
-        let resolved_lang = if lang_pref.eq_ignore_ascii_case("auto") {
+        Self::with_catalog(lang_pref, |filename| {
+            custom_locales_dir.map(|dir| dir.join(filename))
+        })
+    }
+
+    pub(crate) fn configured(pref: &str, workdir: Option<&Path>) -> Self {
+        Self::with_catalog(pref, |filename| {
+            crate::config::find_config_file(&format!("locales/{filename}"), workdir)
+        })
+    }
+
+    fn with_catalog(pref: &str, find: impl Fn(&str) -> Option<std::path::PathBuf>) -> Self {
+        let auto = pref.trim().eq_ignore_ascii_case("auto");
+        let resolved_lang = if auto {
             detect_system_language()
         } else {
-            normalize_lang_code(lang_pref)
+            normalize_lang_code(pref)
         };
 
         let fallback = parse_and_flatten_toml(EMBEDDED_EN_US);
@@ -43,16 +56,19 @@ impl I18n {
             parse_and_flatten_toml(EMBEDDED_EN_US)
         };
 
-        if let Some(dir) = custom_locales_dir
-            && let Some(filename) = crate::config::safe_preset_filename(&resolved_lang)
+        // Search for the actual file, so an empty higher-priority directory cannot
+        // shadow a lower catalog. Prefer explicitly named packs such as en-GB.
+        let catalog = |name: &str| {
+            let file = crate::config::safe_preset_filename(name)?;
+            find(&file).filter(|p| p.is_file())
+        };
+        let explicit = (!auto && pref != resolved_lang)
+            .then(|| catalog(pref))
+            .flatten();
+        if let Some(path) = explicit.or_else(|| catalog(&resolved_lang))
+            && let Ok(content) = fs::read_to_string(path)
         {
-            let custom_file = dir.join(filename);
-            if custom_file.is_file()
-                && let Ok(content) = fs::read_to_string(&custom_file)
-            {
-                let custom_map = parse_and_flatten_toml(&content);
-                messages.extend(custom_map);
-            }
+            messages.extend(parse_and_flatten_toml(&content));
         }
 
         Self {
@@ -624,20 +640,17 @@ impl I18n {
     }
 
     pub fn load_for_cli() -> Self {
-        Self::load(&detect_system_language(), None)
+        Self::configured(crate::config::cli_language().as_str(), None)
     }
 }
 
 fn normalize_lang_code(code: &str) -> String {
     let trimmed = code.trim();
-    let lower = trimmed.to_ascii_lowercase();
-    let base = lower.split(['.', '@']).next().unwrap_or("");
-    if lower.starts_with("zh") {
-        "zh-CN".to_string()
-    } else if lower.starts_with("en") || base == "c" || base == "posix" {
-        "en-US".to_string()
-    } else {
-        trimmed.to_string()
+    let primary = trimmed.split(['-', '_', '.', '@']).next().unwrap_or("");
+    match primary.to_ascii_lowercase().as_str() {
+        "zh" => "zh-CN".into(),
+        "en" | "c" | "posix" => "en-US".into(),
+        _ => trimmed.into(),
     }
 }
 
@@ -661,24 +674,40 @@ fn windows_ui_language() -> Option<String> {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn preferred_language() -> Option<String> {
+    use core_foundation::{array::CFArray, base::TCFType, string::CFString};
+    // SAFETY: the Copy rule gives us ownership of an array of CFString tags.
+    let raw = unsafe { core_foundation_sys::locale::CFLocaleCopyPreferredLanguages() };
+    if raw.is_null() {
+        return None;
+    }
+    let tags = unsafe { CFArray::<CFString>::wrap_under_create_rule(raw) };
+    tags.get(0).map(|tag| tag.to_string())
+}
+
 fn detect_system_language() -> String {
-    for var in ["LC_ALL", "LC_MESSAGES", "LANG"] {
-        if let Ok(val) = std::env::var(var) {
-            let trimmed = val.trim();
-            if !trimmed.is_empty() {
-                return normalize_lang_code(trimmed);
-            }
-        }
-    }
-
+    let env = ["LC_ALL", "LC_MESSAGES", "LANG"]
+        .into_iter()
+        .filter_map(|key| std::env::var(key).ok());
     #[cfg(windows)]
-    {
-        if let Some(lang) = windows_ui_language() {
-            return lang;
-        }
-    }
+    let native = windows_ui_language;
+    #[cfg(target_os = "macos")]
+    let native = preferred_language;
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let native = || None;
+    auto_language(env, native)
+}
 
-    "en-US".to_string()
+fn auto_language(
+    mut env: impl Iterator<Item = String>,
+    native: impl FnOnce() -> Option<String>,
+) -> String {
+    let tag = env.find(|value| !value.trim().is_empty()).or_else(native);
+    match tag.as_deref().map(normalize_lang_code).as_deref() {
+        Some("zh-CN") => "zh-CN".into(),
+        _ => "en-US".into(),
+    }
 }
 
 fn parse_and_flatten_toml(content: &str) -> FxHashMap<String, String> {
@@ -857,6 +886,20 @@ custom_extra = "自定义内容"
         assert_eq!(
             zh.validate_ref_name("HEAD", &[], "branch"),
             Err("'HEAD' 不能用作分支名称".into())
+        );
+    }
+
+    #[test]
+    fn simulated_native_locale_is_only_consulted_after_empty_environment() {
+        let env = || ["", " ", ""].into_iter().map(String::from);
+        assert_eq!(auto_language(env(), || Some("zh-Hant-TW".into())), "zh-CN");
+        assert_eq!(auto_language(env(), || Some("fr-CA".into())), "en-US");
+        assert_eq!(auto_language(env(), || None), "en-US");
+        assert_eq!(
+            auto_language(std::iter::once("C".into()), || panic!(
+                "unexpected native lookup"
+            )),
+            "en-US"
         );
     }
 

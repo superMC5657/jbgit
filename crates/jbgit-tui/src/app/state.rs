@@ -189,19 +189,9 @@ impl AppState {
             GraphBackendPref::Cell => crate::graph::GraphRendererMode::CharacterGrid,
         };
 
-        let locales_dir =
-            crate::config::discovery::find_config_file("locales", Some(&repo_path_display))
-                .or_else(|| {
-                    let global_loc = crate::config::discovery::global_config_dir().join("locales");
-                    if global_loc.is_dir() {
-                        Some(global_loc)
-                    } else {
-                        None
-                    }
-                });
-        let i18n = std::sync::Arc::new(crate::i18n::I18n::load(
+        let i18n = std::sync::Arc::new(crate::i18n::I18n::configured(
             config.jbgit.general.language.as_str(),
-            locales_dir.as_deref(),
+            Some(&repo_path_display),
         ));
 
         let log = LogWorkbench::new(

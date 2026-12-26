@@ -1,8 +1,11 @@
 pub mod discovery;
 pub mod jbgit_config;
 pub mod keymap_config;
+mod startup;
 pub mod theme_config;
 pub mod update;
+pub use startup::{ConfigProblem, maintain_user_config};
+pub(crate) use startup::{maintain_in_workdir, user_dir, writable_dir};
 
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -40,7 +43,7 @@ pub const BUILTIN_KEYMAP_DEFAULT_TOML: &str = include_str!("defaults/keymaps/def
 pub const BUILTIN_KEYMAP_JETBRAINS_TOML: &str = include_str!("defaults/keymaps/jetbrains.toml");
 pub const BUILTIN_KEYMAP_VIM_TOML: &str = include_str!("defaults/keymaps/vim.toml");
 
-/// Canonical list of built-in configuration templates managed by `--init-config` and `--update-config`.
+/// Standard user configuration files. The main file comes first.
 pub const BUILTIN_CONFIG_TEMPLATES: [(&str, &str); 7] = [
     ("jbgit.toml", DEFAULT_JBGIT_TOML),
     ("themes/darcula.toml", BUILTIN_THEME_DARCULA_TOML),
@@ -116,6 +119,47 @@ fn load_toml_overlay<T: DeserializeOwned>(
     }
 }
 
+/// Complete the global named preset in memory even when another directory is
+/// the write target. An explicit array replaces that field, including [].
+fn load_base_preset(
+    path: &Path,
+    template: &str,
+    diagnostics: &mut Vec<String>,
+) -> KeymapConfigOverlay {
+    if path.is_file()
+        && let Ok(text) = fs::read_to_string(path)
+        && text != template
+    {
+        let parsed = merge_toml_template(&text, template)
+            .and_then(|merged| toml::from_str(&merged.content).map_err(|e| e.to_string()));
+        match parsed {
+            Ok(overlay) => return overlay,
+            Err(error) => diagnostics.push(format!("{}: {error}", path.display())),
+        }
+    }
+    toml::from_str(template).unwrap_or_default()
+}
+
+/// Informational commands read user preferences without loading presets or the repository.
+pub(crate) fn cli_language() -> LanguagePref {
+    for dir in discovery::override_dir()
+        .into_iter()
+        .chain(std::iter::once_with(global_config_dir))
+    {
+        let mut language = None;
+        load_toml_overlay::<JbgitConfigOverlay>(&dir.join("jbgit.toml"), &mut Vec::new(), |cfg| {
+            language = cfg
+                .general
+                .as_ref()
+                .and_then(|general| general.language.clone());
+        });
+        if let Some(pref) = language {
+            return pref;
+        }
+    }
+    LanguagePref::Auto
+}
+
 impl AppConfig {
     /// Parses the compiled-in default configurations.
     pub fn load_defaults() -> Self {
@@ -145,7 +189,7 @@ impl AppConfig {
     pub fn load(workdir: Option<&Path>) -> Self {
         let global_dir = global_config_dir();
         let repo_dir = workdir.map(|wd| wd.join(".jbgit"));
-        let env_dir = std::env::var_os(JBGIT_CONFIG_DIR_ENV).map(PathBuf::from);
+        let env_dir = discovery::override_dir();
 
         let mut layers: Vec<(&Path, bool)> = vec![(&global_dir, false)];
         if let Some(ref rd) = repo_dir {
@@ -160,15 +204,12 @@ impl AppConfig {
 
     pub(crate) fn load_from_layers(layers: &[(&Path, bool)]) -> Self {
         let mut config = Self::load_defaults();
-        let mut final_preset = config.keymap.preset.clone();
-        let mut keymap_overlays: Vec<KeymapConfigOverlay> = Vec::new();
+        let mut keymap_layers = Vec::with_capacity(layers.len());
 
         // Pass 1: Load jbgit.toml / config.toml plus optional legacy theme.toml overlays.
         for &(dir, allow_config_toml_alias) in layers {
             let mut flags = OverlayFlags::default();
-            let mut jbgit_km_preset: Option<KeymapPreset> = None;
-            let mut jbgit_km_footer: Option<u16> = None;
-            let mut jbgit_km_tss: Option<bool> = None;
+            let mut settings = KeymapSectionOverlay::default();
 
             let mut apply_jbgit = |ov: &JbgitConfigOverlay| {
                 if ov
@@ -183,15 +224,9 @@ impl AppConfig {
                     flags.jbgit_glyph_set = true;
                 }
                 if let Some(km) = &ov.keymap {
-                    if let Some(p) = &km.preset {
-                        jbgit_km_preset = Some(p.clone());
-                    }
-                    if let Some(lines) = km.footer_max_lines {
-                        jbgit_km_footer = Some(lines);
-                    }
-                    if let Some(tss) = km.tree_speed_search {
-                        jbgit_km_tss = Some(tss);
-                    }
+                    settings.footer_max_lines = km.footer_max_lines.or(settings.footer_max_lines);
+                    settings.tree_speed_search =
+                        km.tree_speed_search.or(settings.tree_speed_search);
                 }
                 config.jbgit.merge_overlay(ov);
             };
@@ -229,16 +264,7 @@ impl AppConfig {
                 config.theme.glyphs.mode = config.jbgit.graph.glyph_mode;
             }
 
-            if let Some(p) = jbgit_km_preset {
-                final_preset = p;
-            }
-            if jbgit_km_footer.is_some() || jbgit_km_tss.is_some() {
-                keymap_overlays.push(KeymapConfigOverlay {
-                    footer_max_lines: jbgit_km_footer,
-                    tree_speed_search: jbgit_km_tss,
-                    ..Default::default()
-                });
-            }
+            keymap_layers.push((dir.join("keymaps"), settings));
         }
 
         // Pass 2: Load layered `themes/<final_flavor>.toml` overrides.
@@ -254,17 +280,19 @@ impl AppConfig {
             }
         }
 
-        // Pass 3: Build keymap from `keymaps/default.toml`, then `keymaps/<final_preset>.toml`,
-        // then apply collected `[keymap]` settings from `jbgit.toml` without re-triggering preset resets.
+        // Resolve the selected preset once. Within each layer, the main file
+        // overrides the preset. Higher layers override both sources below.
+        let preset = config.jbgit.keymap.preset.clone();
+        let named = (preset != KeymapPreset::Default)
+            .then(|| safe_preset_filename(preset.as_str()))
+            .flatten();
         let mut keymap = KeymapConfig::for_preset(KeymapPreset::Default);
-        // Init Config (including v0.2.6) materializes the default bindings
-        // on disk. Recognize only unchanged entries in the default base array,
-        // never prepend/append overrides or another named preset.
-        for &(dir, _) in layers {
+        for (index, (dir, settings)) in keymap_layers.into_iter().enumerate() {
             load_toml_overlay::<KeymapConfigOverlay>(
-                &dir.join("keymaps").join("default.toml"),
+                &dir.join("default.toml"),
                 &mut config.diagnostics,
                 |ov| {
+                    // Only unchanged base entries can yield to Log navigation.
                     let mut overlay = ov.clone();
                     if let Some(diff) = &mut overlay.diff {
                         for b in &mut diff.key_bindings {
@@ -281,44 +309,27 @@ impl AppConfig {
                     keymap.apply_preset_overlay(&overlay);
                 },
             );
-        }
-
-        if final_preset != KeymapPreset::Default {
-            let mut disk_preset_overlays: Vec<KeymapConfigOverlay> = Vec::new();
-            if let Some(filename) = safe_preset_filename(final_preset.as_str()) {
-                for &(dir, _) in layers {
-                    load_toml_overlay::<KeymapConfigOverlay>(
-                        &dir.join("keymaps").join(&filename),
-                        &mut config.diagnostics,
-                        |ov| {
-                            disk_preset_overlays.push(ov.clone());
-                        },
-                    );
-                }
-            }
-
-            if !disk_preset_overlays.is_empty() {
-                for ov in &disk_preset_overlays {
-                    keymap.apply_preset_overlay(ov);
-                }
-            } else {
-                let builtin = match &final_preset {
-                    KeymapPreset::Jetbrains => Some(BUILTIN_KEYMAP_JETBRAINS_TOML),
-                    KeymapPreset::Vim => Some(BUILTIN_KEYMAP_VIM_TOML),
-                    KeymapPreset::Default | KeymapPreset::Custom(_) => None,
-                };
-                if let Some(toml_str) = builtin
-                    && let Ok(ov) = toml::from_str::<KeymapConfigOverlay>(toml_str)
+            if let Some(name) = &named {
+                let path = dir.join(name);
+                if index == 0
+                    && let Some(template) = preset.embedded_toml()
                 {
-                    keymap.apply_preset_overlay(&ov);
+                    let base = load_base_preset(&path, template, &mut config.diagnostics);
+                    keymap.apply_preset_overlay(&base);
+                } else {
+                    load_toml_overlay(&path, &mut config.diagnostics, |overlay| {
+                        keymap.apply_preset_overlay(overlay);
+                    });
                 }
             }
-            keymap.preset = final_preset;
+            if let Some(lines) = settings.footer_max_lines {
+                keymap.footer_max_lines = lines;
+            }
+            if let Some(search) = settings.tree_speed_search {
+                keymap.tree_speed_search = search;
+            }
         }
-
-        for ov in &keymap_overlays {
-            keymap.merge_overlay_ignoring_preset(ov);
-        }
+        keymap.preset = preset;
         config.keymap = keymap;
 
         config
@@ -494,7 +505,7 @@ mod tests {
     #[test]
     fn test_load_defaults() {
         let cfg = AppConfig::load_defaults();
-        assert_eq!(cfg.jbgit.general.language, LanguagePref::ZhCn);
+        assert_eq!(cfg.jbgit.general.language, LanguagePref::Auto);
         assert_eq!(cfg.jbgit.general.default_tab, DefaultTab::Log);
         assert_eq!(cfg.theme.flavor, ThemeFlavor::Darcula);
         assert_eq!(cfg.theme.glyphs.mode, GlyphModePref::NerdFont);
@@ -571,7 +582,7 @@ load_commit_bodies = false
         assert!(!target_dir.join("keymap.toml").exists());
 
         let jbgit_content = fs::read_to_string(target_dir.join("jbgit.toml")).unwrap();
-        assert!(jbgit_content.contains("language = \"zh-CN\""));
+        assert!(jbgit_content.contains("language = \"auto\""));
         assert!(jbgit_content.contains("[keymap]"));
 
         // Second run with force=false skips all existing files

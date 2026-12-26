@@ -4,6 +4,7 @@
 //! repositories, linked working trees and submodules with fuzzy filtering.
 
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use jbgit_core::{fuzzy_indices, same_path};
@@ -172,6 +173,9 @@ struct RecentReposFile {
 #[derive(Debug, Default, Clone)]
 pub struct RecentRepos {
     file: Option<PathBuf>,
+    // Clones handed to the next repository share the publication order.
+    revision: u64,
+    written: Arc<Mutex<u64>>,
     entries: Vec<RecentRepo>,
     /// Names of entries dropped because their directory no longer exists
     /// (reported once by the switcher).
@@ -185,24 +189,47 @@ impl RecentRepos {
 
     /// `$JBGIT_CONFIG_DIR/recent-repos.toml`, else the user config directory.
     pub fn default_file() -> PathBuf {
-        std::env::var_os(crate::config::discovery::JBGIT_CONFIG_DIR_ENV)
-            .map(PathBuf::from)
-            .unwrap_or_else(crate::config::discovery::global_config_dir)
-            .join(RECENT_REPOS_FILE)
+        crate::config::user_dir().join(RECENT_REPOS_FILE)
+    }
+
+    pub(crate) fn load_user_store(workdir: &Path) -> Self {
+        match crate::config::writable_dir(workdir) {
+            Ok(dir) => Self::load(dir.path.join(RECENT_REPOS_FILE)),
+            Err(_) => Self::in_memory(),
+        }
+    }
+
+    pub(crate) fn protect_repository(&mut self, workdir: &Path) {
+        if let Some(dir) = self.file.as_deref().and_then(Path::parent)
+            && !crate::config::writable_dir(workdir).is_ok_and(|p| same_path(&p.path, dir))
+        {
+            self.file = None;
+        }
+    }
+
+    fn writable_file(file: &Path) -> bool {
+        match std::fs::symlink_metadata(file) {
+            Ok(meta) => meta.is_file() && !meta.permissions().readonly(),
+            Err(err) => err.kind() == std::io::ErrorKind::NotFound,
+        }
     }
 
     /// Loads `file`, dropping entries whose directory no longer exists or that
     /// belong to a submodule / linked worktree (those are shown under their own
     /// project-local tags instead of the global recent list).
     pub fn load(file: PathBuf) -> Self {
+        let writable = match std::fs::symlink_metadata(&file) {
+            Ok(meta) if meta.is_file() => !meta.permissions().readonly(),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => true,
+            _ => return Self::in_memory(),
+        };
         let parsed: RecentReposFile = std::fs::read_to_string(&file)
             .ok()
             .and_then(|t| toml::from_str(&t).ok())
             .unwrap_or_default();
         let mut store = Self {
-            file: Some(file),
-            entries: Vec::new(),
-            pruned: Vec::new(),
+            file: writable.then_some(file),
+            ..Self::default()
         };
         let mut entries = parsed.repos;
         entries.sort_by_key(|a| std::cmp::Reverse(a.last_opened));
@@ -260,16 +287,39 @@ impl RecentRepos {
         std::mem::take(&mut self.pruned)
     }
 
-    fn save(&self) {
-        let Some(file) = &self.file else { return };
+    fn save(&mut self) {
+        let Some(file) = self.file.clone() else {
+            return;
+        };
+        self.revision += 1;
+        let revision = self.revision;
+        let written = self.written.clone();
         let body = RecentReposFile {
             repos: self.entries.clone(),
         };
-        if let Ok(text) = toml::to_string_pretty(&body) {
-            if let Some(dir) = file.parent() {
-                let _ = std::fs::create_dir_all(dir);
+        let publish = move || {
+            let mut last = written.lock().unwrap_or_else(|e| e.into_inner());
+            if *last >= revision {
+                return;
             }
-            let _ = std::fs::write(file, text);
+            *last = revision;
+            // Recheck the leaf after queueing. Atomic replacement also protects
+            // existing hard links from truncation.
+            if let Ok(text) = toml::to_string_pretty(&body)
+                && let Some(dir) = file.parent()
+                && std::fs::create_dir_all(dir).is_ok()
+                && Self::writable_file(&file)
+                && let Ok(staged) = crate::config::update::stage(&file, text.as_bytes())
+            {
+                let _ = staged.persist(&file);
+            }
+        };
+        // Tokio drains blocking writes on shutdown. Standalone synchronous
+        // callers without a runtime can read the file immediately after save.
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn_blocking(publish);
+        } else {
+            publish();
         }
     }
 }
@@ -793,6 +843,39 @@ pub fn render_repo_switcher_modal(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recent_writes_keep_the_last_snapshot_across_repository_switches() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join(RECENT_REPOS_FILE);
+        let mut store = RecentRepos::load(file.clone());
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        {
+            let _guard = runtime.enter();
+            store.record(tmp.path(), "old");
+            assert!(store.forget(tmp.path()));
+            let mut next = store.clone();
+            next.record(tmp.path(), "latest");
+        }
+        drop(runtime);
+        assert_eq!(RecentRepos::load(file).entries()[0].name, "latest");
+    }
+
+    #[test]
+    fn readonly_recent_file_is_still_readable() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join(RECENT_REPOS_FILE);
+        RecentRepos::load(file.clone()).record(tmp.path(), "kept");
+        let original = std::fs::metadata(&file).unwrap().permissions();
+        let mut readonly = original.clone();
+        readonly.set_readonly(true);
+        std::fs::set_permissions(&file, readonly).unwrap();
+        let mut store = RecentRepos::load(file.clone());
+        std::fs::set_permissions(&file, original).unwrap();
+        assert_eq!(store.entries()[0].name, "kept");
+        assert!(store.forget(tmp.path()));
+        assert_eq!(RecentRepos::load(file).entries()[0].name, "kept");
+    }
 
     #[test]
     fn recent_repos_persist_prune_and_cap() {

@@ -650,3 +650,27 @@ fn test_unwritable_target_does_not_create_or_overwrite_backup() {
     writable.set_readonly(false);
     fs::set_permissions(&jbgit_path, writable).unwrap();
 }
+
+#[test]
+fn failed_publish_restores_the_previous_backup() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("config.bak");
+    for has_backup in [false, true] {
+        if has_backup {
+            fs::write(&path, b"previous").unwrap();
+        }
+        let failure = replace_with_backup(&path, b"original", || {
+            assert_eq!(fs::read(&path).unwrap(), b"original");
+            Err(ErrorKind::PermissionDenied.into())
+        })
+        .unwrap_err();
+        assert!(
+            matches!(failure, ConfigProblem::Io(err) if err.kind() == ErrorKind::PermissionDenied)
+        );
+        if has_backup {
+            assert_eq!(fs::read(&path).unwrap(), b"previous");
+        } else {
+            assert!(!path.exists());
+        }
+    }
+}

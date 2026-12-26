@@ -115,6 +115,12 @@ fn render_output_pane(
             let room = (area.width as usize)
                 .saturating_sub(ctx.pane_title(PaneId::ConsoleOutputDetail).width() + 3);
             let time = e.timestamp_label();
+            if state
+                .console
+                .is_startup_report(state.console.selected_idx())
+            {
+                return time;
+            }
             let base = format!("#{} {time}", e.id);
             let visible_h = area.height.saturating_sub(1) as usize;
             let sv = console_scroll_view(e, visible_h, state.console.output_scroll());
@@ -182,7 +188,6 @@ fn render_command_list(
     for (vis_idx, entry) in state
         .console
         .entries()
-        .iter()
         .skip(offset)
         .take(visible_h)
         .enumerate()
@@ -198,6 +203,9 @@ fn render_command_list(
         let bg = row_background(is_sel, focused, is_hovered, ctx.theme.bg_canvas, ctx.theme);
 
         let (badge_txt, badge_fg) = match entry.exit_code {
+            _ if state.console.is_startup_report(idx) => {
+                (" ! ".into(), ctx.theme.status_conflicted)
+            }
             None => (
                 format!(" {} ", state.spinner_char()),
                 ctx.theme.border_focused,
@@ -299,6 +307,40 @@ fn render_command_output(
         frame.render_widget(Paragraph::new(lines), area);
         return;
     };
+
+    if state
+        .console
+        .is_startup_report(state.console.selected_idx())
+    {
+        // Paths and parse errors can be much wider than a split console pane.
+        let width = area.width.saturating_sub(2).max(1) as usize;
+        let mut rows = vec![Line::from(entry.command_line.as_str())];
+        for line in &entry.output_lines {
+            let color = match line.stream {
+                jbgit_core::ConsoleStream::Stdout => ctx.theme.fg_bright,
+                jbgit_core::ConsoleStream::Stderr => ctx.theme.status_conflicted,
+            };
+            rows.extend(
+                crate::views::wrap_text(&line.text, width)
+                    .into_iter()
+                    .map(|s| Line::from(Span::styled(s, Style::default().fg(color)))),
+            );
+        }
+        let max_scroll = rows.len().saturating_sub(visible_h);
+        let scroll = state.console.output_scroll().min(max_scroll);
+        ctx.record_scroll_bound(ScrollPane::ConsoleOutput, visible_h, max_scroll);
+        let body = ctx.scrollbar(frame, area, rows.len(), scroll, ScrollPane::ConsoleOutput);
+        frame.render_widget(
+            Paragraph::new(
+                rows.into_iter()
+                    .skip(scroll)
+                    .take(visible_h)
+                    .collect::<Vec<_>>(),
+            ),
+            body,
+        );
+        return;
+    }
 
     let ConsoleScrollView {
         total_lines,

@@ -242,8 +242,8 @@ impl<'a> RenderContext<'a> {
     }
 
     pub fn diff_whitespace_label(&self, mode: jbgit_core::WhitespaceMode) -> &str {
-        self.i18n.map_or_else(
-            || match mode {
+        self.i18n.map_or(
+            match mode {
                 jbgit_core::WhitespaceMode::Default => "Exact",
                 jbgit_core::WhitespaceMode::IgnoreChange => "-b",
                 jbgit_core::WhitespaceMode::IgnoreAll => "-w",

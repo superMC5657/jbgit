@@ -8,6 +8,8 @@ use crate::app::{Action, ScrollViewport};
 #[derive(Debug, Default)]
 pub struct ConsoleWorkbench {
     entries: Vec<GitConsoleEntry>,
+    // The session report is the oldest row, outside the engine's command ID space.
+    startup_report: Option<GitConsoleEntry>,
     selected_idx: usize,
     output_scroll: ScrollViewport,
 }
@@ -17,16 +19,20 @@ impl ConsoleWorkbench {
         Self::default()
     }
 
-    pub fn entries(&self) -> &[GitConsoleEntry] {
-        &self.entries
+    pub fn entries(&self) -> impl Iterator<Item = &GitConsoleEntry> {
+        self.entries.iter().chain(&self.startup_report)
+    }
+
+    pub fn is_startup_report(&self, index: usize) -> bool {
+        self.startup_report.is_some() && index == self.entries.len()
     }
 
     pub fn len(&self) -> usize {
-        self.entries.len()
+        self.entries.len() + usize::from(self.startup_report.is_some())
     }
 
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.entries.is_empty() && self.startup_report.is_none()
     }
 
     pub fn selected_idx(&self) -> usize {
@@ -34,7 +40,9 @@ impl ConsoleWorkbench {
     }
 
     pub fn selected_entry(&self) -> Option<&GitConsoleEntry> {
-        self.entries.get(self.selected_idx)
+        self.entries
+            .get(self.selected_idx)
+            .or(self.startup_report.as_ref())
     }
 
     pub fn output_viewport(&self) -> &ScrollViewport {
@@ -47,6 +55,33 @@ impl ConsoleWorkbench {
 
     pub fn has_running(&self) -> bool {
         self.entries.iter().any(GitConsoleEntry::is_running)
+    }
+
+    pub(crate) fn push_startup_report(
+        &mut self,
+        i18n: &crate::i18n::I18n,
+        errors: Vec<(std::path::PathBuf, crate::config::ConfigProblem)>,
+    ) {
+        let mut report = GitConsoleEntry {
+            id: 0, // Unused for reports.
+            started_at: chrono::Local::now(),
+            duration_ms: None,
+            command_line: i18n.t("cli.config_report").to_owned(),
+            output_lines: Vec::new(),
+            exit_code: Some(1),
+        };
+        for (path, error) in errors {
+            report.push_line(ConsoleStream::Stdout, crate::cli_path(&path));
+            for line in error.localized(i18n).lines() {
+                report.push_line(ConsoleStream::Stderr, line.to_owned());
+            }
+        }
+        self.startup_report = Some(report);
+        self.select_row(self.entries.len());
+    }
+
+    pub(crate) fn inherit_startup_report(&mut self, previous: &mut Self) {
+        self.startup_report = previous.startup_report.take();
     }
 
     pub fn push_started(&mut self, entry: GitConsoleEntry) {
@@ -69,14 +104,14 @@ impl ConsoleWorkbench {
     }
 
     pub fn select_row(&mut self, idx: usize) {
-        if !self.entries.is_empty() {
-            self.selected_idx = idx.min(self.entries.len() - 1);
+        if !self.is_empty() {
+            self.selected_idx = idx.min(self.len() - 1);
             self.output_scroll.reset();
         }
     }
 
     pub fn scroll_list(&mut self, delta: isize) {
-        let len = self.entries.len();
+        let len = self.len();
         if len > 0 {
             let next = (self.selected_idx as isize + delta).clamp(0, len as isize - 1) as usize;
             if next != self.selected_idx {
@@ -94,6 +129,11 @@ impl ConsoleWorkbench {
         let Some(entry) = self.selected_entry() else {
             return 0;
         };
+        if self.is_startup_report(self.selected_idx)
+            && let Some(bound) = self.output_scroll.max_scroll()
+        {
+            return bound; // diagnostic text wraps to the rendered pane width
+        }
         let total_lines = crate::views::console::console_entry_total_lines(entry);
         match self.output_scroll.viewport_height() {
             Some(vh) if vh > 0 => total_lines.saturating_sub(vh),

@@ -194,12 +194,7 @@ pub(super) fn merge_trailing_commented_fields(
     user_doc: &mut DocumentMut,
     template_fields: &[(Vec<String>, Vec<CommentedTemplateField>)],
     existing_trailing_gaps: &[(Vec<String>, String)],
-) -> usize {
-    if template_fields.is_empty() {
-        return 0;
-    }
-
-    let mut added = 0;
+) {
     for (table_path, fields) in template_fields {
         let trailing_gap = existing_trailing_gaps
             .iter()
@@ -223,11 +218,8 @@ pub(super) fn merge_trailing_commented_fields(
             with_last_entry_decor_mut(user_table, |decor| {
                 append_to_decor_suffix(decor, &field.block);
             });
-            added += 1;
         }
     }
-
-    added
 }
 
 /// Returns the contiguous comment lines immediately preceding an item (no blank line gap),
